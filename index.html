@@ -307,6 +307,7 @@
   <div class="row"><span>公转周期</span><span id="cPer">—</span></div>
   <div class="row"><span>自转周期</span><span id="cSpin">—</span></div>
   <div class="row"><span>距太阳</span><span id="cDist">—</span></div>
+  <div class="row"><span>已知卫星</span><span id="cMoons">—</span></div>
   <div class="fun" id="cFun">—</div>
   <div class="hist" id="cHist">—</div>
 </div>
@@ -375,30 +376,30 @@ const drag = { on: false, moved: false, sx: 0, sy: 0, cx: 0, cy: 0 };
    omega: 真实近日点经度（度），用于 2.5D 下轨道取向错落
    note:  目标音阶频率（切目标时播放） */
 const BODIES = [
-  { id:"mercury", name:"水星", en:"MERCURY", r:  78, size: 3.4, dia:"4,879 km", per:"88 天",  dist:"0.39 AU", type:"岩质行星", spin:"58.6 天",
+  { id:"mercury", name:"水星", en:"MERCURY", r:  78, size: 3.4, dia:"4,879 km", per:"88 天",  dist:"0.39 AU", type:"岩质行星", spin:"58.6 天", mcnt:"0",
     base:"#b8a798", dark:"#4a4038", glow:null, omega: 77.5, note: 440,
     marks:[[0.2,0.2,0.18,0.18,"#8a7f72",0.5],[0.65,-0.25,0.14,0.14,"#8a7f72",0.45],[0.45,-0.4,0.1,0.1,"#938879",0.4]],
     fun:"最小也最神秘的行星，一天比一年还长。",
     hist:"水手 10 号 1974 年首次飞掠；信使号 2011–15 年环绕测绘；贝皮可伦坡号 2026 年底入轨。" },
-  { id:"venus",   name:"金星", en:"VENUS",   r: 112, size: 5.6, dia:"12,104 km", per:"225 天", dist:"0.72 AU", type:"岩质行星", spin:"243 天（逆行）",
+  { id:"venus",   name:"金星", en:"VENUS",   r: 112, size: 5.6, dia:"12,104 km", per:"225 天", dist:"0.72 AU", type:"岩质行星", spin:"243 天（逆行）", mcnt:"0",
     base:"#f0d9a8", dark:"#7a5f3a", glow:"rgba(255,220,150,.16)", omega: 131.5, note: 494,
     marks:[[0.25,0,0.6,0.22,"#fff2cf",0.28],[0.7,0.3,0.5,0.2,"#e8c890",0.25]],
     fun:"温室效应失控的世界，表面 464°C，还是逆向自转。",
     hist:"金星 7 号 1970 年完成首次地外天体软着陆；麦哲伦号用雷达揭开浓云之下的地表。" },
-  { id:"earth",   name:"地球", en:"EARTH",   r: 150, size: 6.0, dia:"12,742 km", per:"365 天", dist:"1.00 AU", type:"岩质行星", spin:"23.9 小时",
+  { id:"earth",   name:"地球", en:"EARTH",   r: 150, size: 6.0, dia:"12,742 km", per:"365 天", dist:"1.00 AU", type:"岩质行星", spin:"23.9 小时", mcnt:"1 · 月球",
     base:"#6fb7e8", dark:"#123a6e", glow:"rgba(120,190,255,.22)", omega: 103, note: 523,
     marks:[[0.15,0.1,0.55,0.5,"#3f8f4f",0.55],[0.55,-0.35,0.4,0.35,"#4a9a58",0.5],[0.82,0.35,0.45,0.4,"#3a8a4a",0.5]],
     clouds:[[0.08,-0.18,0.5,0.15,"#ffffff",0.42],[0.4,0.22,0.42,0.13,"#ffffff",0.36],[0.7,-0.32,0.34,0.11,"#ffffff",0.32],[0.92,0.05,0.3,0.1,"#ffffff",0.3]],
-    cap:true,
+    cap:true, city:true,
     fun:"目前已知唯一存在生命的星球，也是我们的一切。",
     hist:"不必派探测器——我们就住在这里。1961 年加加林成为第一个从太空回望全貌的人类。",
     moons:[{ r: 13, size: 1.7, period: 0.25, base:"#c9c9d4", dark:"#555560" }] },
-  { id:"mars",    name:"火星", en:"MARS",    r: 192, size: 4.6, dia:"6,779 km", per:"687 天", dist:"1.52 AU", type:"岩质行星", spin:"24.6 小时",
+  { id:"mars",    name:"火星", en:"MARS",    r: 192, size: 4.6, dia:"6,779 km", per:"687 天", dist:"1.52 AU", type:"岩质行星", spin:"24.6 小时", mcnt:"2 · 火卫一二",
     base:"#e8825a", dark:"#6e2c1a", glow:"rgba(255,140,100,.12)", omega: 336, note: 587,
     marks:[[0.3,0.15,0.5,0.3,"#8a3c22",0.4],[0.7,-0.3,0.35,0.25,"#7a3220",0.35]], cap:true,
     fun:"奥林帕斯山高约 22 km，是太阳系最高的山峰。",
     hist:"海盗 1 号 1976 年首次着陆；如今毅力号与直升机机智号仍在杰泽罗陨石坑工作。" },
-  { id:"jupiter", name:"木星", en:"JUPITER", r: 268, size: 15,  dia:"139,820 km", per:"11.9 年", dist:"5.20 AU", type:"气态巨行星", spin:"9.9 小时",
+  { id:"jupiter", name:"木星", en:"JUPITER", r: 268, size: 15,  dia:"139,820 km", per:"11.9 年", dist:"5.20 AU", type:"气态巨行星", spin:"9.9 小时", mcnt:"95",
     base:"#e8c39a", dark:"#7a4a2c", glow:null, omega: 14.7, note: 659,
     bands: true,
     marks:[[0.3,-0.45,0.3,0.12,"#f0e0c8",0.4],[0.75,0.4,0.25,0.1,"#e8d0b0",0.35],[0.67,0.3,0.22,0.13,"#c2523a",0.5]],
@@ -410,23 +411,23 @@ const BODIES = [
       { r: 32, size: 1.5, period: 0.32, base:"#c8b890", dark:"#5a4a32" },
       { r: 39, size: 1.3, period: 0.6,  base:"#b0a898", dark:"#4a4438" },
     ] },
-  { id:"saturn",  name:"土星", en:"SATURN",  r: 340, size: 12.5,dia:"116,460 km", per:"29.5 年", dist:"9.58 AU", type:"气态巨行星", spin:"10.7 小时",
+  { id:"saturn",  name:"土星", en:"SATURN",  r: 340, size: 12.5,dia:"116,460 km", per:"29.5 年", dist:"9.58 AU", type:"气态巨行星", spin:"10.7 小时", mcnt:"146 · 含土卫六",
     base:"#eeddb2", dark:"#8a6f42", glow:null, omega: 92.4, note: 784,
     marks:[[0.3,0.1,0.55,0.16,"#d8c090",0.3],[0.75,-0.3,0.45,0.14,"#c8b080",0.25]],
     ring: true,
     fun:"平均密度比水还低——如果有足够大的浴缸，它能浮起来。",
     hist:"卡西尼号 2004–2017 年环绕十三年，最终冲入土星大气化作流星谢幕；惠更斯号则登陆了土卫六。" },
-  { id:"uranus",  name:"天王星", en:"URANUS", r: 408, size: 9,  dia:"50,724 km", per:"84 年",  dist:"19.2 AU", type:"冰巨行星", spin:"17.2 小时（侧躺）",
+  { id:"uranus",  name:"天王星", en:"URANUS", r: 408, size: 9,  dia:"50,724 km", per:"84 年",  dist:"19.2 AU", type:"冰巨行星", spin:"17.2 小时（侧躺）", mcnt:"28",
     base:"#a8e6e2", dark:"#2c6a72", glow:"rgba(150,235,230,.14)", omega: 171, note: 880,
     ring: { rot: -1.32, thin: true },
     fun:"自转轴倾斜 98°，几乎是「躺着」绕太阳滚动。",
     hist:"1986 年旅行者 2 号迄今唯一一次到访——短短几小时飞掠，改写了我们对它的全部认知。" },
-  { id:"neptune", name:"海王星", en:"NEPTUNE", r: 470, size: 8.6,dia:"49,244 km", per:"164.8 年", dist:"30.1 AU", type:"冰巨行星", spin:"16.1 小时",
+  { id:"neptune", name:"海王星", en:"NEPTUNE", r: 470, size: 8.6,dia:"49,244 km", per:"164.8 年", dist:"30.1 AU", type:"冰巨行星", spin:"16.1 小时", mcnt:"16",
     base:"#6f8fe8", dark:"#1c2a6e", glow:"rgba(120,150,255,.16)", omega: 45, note: 988,
     marks:[[0.35,0.05,0.3,0.18,"#2a3a9a",0.6]],
     fun:"风速可达 2,100 km/h，是太阳系最狂暴的大气。",
     hist:"1989 年旅行者 2 号飞掠，至今仍是唯一访客，它带回的特写仍是海王星最好的照片。" },
-  { id:"pluto",   name:"冥王星", en:"PLUTO",  r: 530, size: 2.2, dia:"2,376 km", per:"248 年", dist:"39.5 AU", type:"矮行星", spin:"6.4 天",
+  { id:"pluto",   name:"冥王星", en:"PLUTO",  r: 530, size: 2.2, dia:"2,376 km", per:"248 年", dist:"39.5 AU", type:"矮行星", spin:"6.4 天", mcnt:"5 · 冥卫一等",
     base:"#cbb8a0", dark:"#5a4a3a", glow:null, omega: 224, note: 1046,
     marks:[[0.4,0.1,0.45,0.3,"#b09a80",0.4],[0.25,-0.3,0.2,0.2,"#e8dcc8",0.3]],
     fun:"2006 年被「降级」为矮行星，但心形冰原让它始终最受欢迎。",
@@ -495,6 +496,7 @@ const kuiper = [];
 
 /* ---------- 星空层（预渲染 + 视差） ---------- */
 const starLayers = [];
+const twinkles = [];        // 顶层亮星:实时呼吸闪烁(带视差)
 // 固定种子伪随机:窗口 resize 重建星空时布局比例不变,星星不会"洗牌"跳动
 function mulberry32(seed) {
   return function () {
@@ -506,6 +508,7 @@ function mulberry32(seed) {
 }
 function buildStars() {
   starLayers.length = 0;
+  twinkles.length = 0;
   const rng = mulberry32(20260902);
   const rr = (a, b) => a + rng() * (b - a);
   const defs = [
@@ -519,6 +522,22 @@ function buildStars() {
     const g = c.getContext("2d");
     // 银河尘埃带（仅最远层）：沿对角线的星云团块 + 密集星尘
     if (d.f === 0.030) {
+      // 深空背景星系:三个细小椭圆雾斑,给背景加纵深
+      for (let i = 0; i < 3; i++) {
+        const gx = rr(0, W), gy = rr(0, H);
+        const gr = rr(16, 30), ga = rr(0.05, 0.11);
+        const col = rng() < 0.5 ? "190, 205, 255" : "255, 222, 200";
+        g.save(); g.translate(gx, gy); g.rotate(rr(0, Math.PI)); g.scale(1, rr(0.32, 0.55));
+        const ggx = g.createRadialGradient(0, 0, 0, 0, 0, gr);
+        ggx.addColorStop(0, `rgba(${col}, ${ga})`);
+        ggx.addColorStop(0.6, `rgba(${col}, ${ga * 0.45})`);
+        ggx.addColorStop(1, "rgba(0,0,0,0)");
+        g.fillStyle = ggx;
+        g.beginPath(); g.arc(0, 0, gr, 0, TAU); g.fill();
+        g.globalAlpha = Math.min(1, ga * 1.8); g.fillStyle = "#fff";
+        g.beginPath(); g.arc(0, 0, 1.1, 0, TAU); g.fill();
+        g.globalAlpha = 1; g.restore();
+      }
       const bandN = 46;
       for (let i = 0; i < bandN; i++) {
         const t = i / bandN + rr(-0.03, 0.03);
@@ -550,6 +569,12 @@ function buildStars() {
       g.beginPath(); g.arc(x, y, s, 0, TAU); g.fill();
       if (s > 1.6) { g.globalAlpha *= 0.25; g.beginPath(); g.arc(x, y, s * 2.4, 0, TAU); g.fill(); }
     }
+    // 顶层星再挑 34 颗做实时闪烁(位置/相位同种子,resize 稳定)
+    if (d.f === 0.130) {
+      for (let i = 0; i < 34; i++) {
+        twinkles.push({ x: rr(0, W), y: rr(0, H), r: rr(0.8, 1.5), a: rr(0.5, 0.95), ph: rr(0, TAU), spd: rr(0.8, 2.2) });
+      }
+    }
     starLayers.push({ canvas: c, f: d.f });
   }
 }
@@ -573,6 +598,30 @@ const flares = [];
   }
 })();
 
+/* ---------- 偶发流星 & 电影感暗角 ---------- */
+const meteor = { active: false, x: 0, y: 0, vx: 0, vy: 0, t: 0, life: 1, len: 120, next: rand(4, 9) };
+function spawnMeteor() {
+  const sp = rand(700, 1100);
+  const ang = rand(0.5, 0.9);                        // 向下的斜向轨迹
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  meteor.active = true; meteor.t = 0;
+  meteor.life = rand(0.8, 1.3); meteor.len = rand(90, 170);
+  meteor.x = rand(W * 0.15, W * 0.85); meteor.y = rand(-30, H * 0.22);
+  meteor.vx = Math.cos(ang) * sp * dir;
+  meteor.vy = Math.sin(ang) * sp;
+  meteor.next = animT + rand(7, 18);
+}
+let vignette = null;                                  // 暗角(按尺寸预渲染,每帧一次 drawImage)
+function buildVignette() {
+  vignette = document.createElement("canvas");
+  vignette.width = W; vignette.height = H;
+  const g = vignette.getContext("2d");
+  const rg = g.createRadialGradient(CX, CY, Math.min(W, H) * 0.42, CX, CY, Math.hypot(CX, CY) * 1.02);
+  rg.addColorStop(0, "rgba(2,3,10,0)");
+  rg.addColorStop(1, "rgba(2,3,10,0.42)");
+  g.fillStyle = rg; g.fillRect(0, 0, W, H);
+}
+
 /* ---------- 尺寸 ---------- */
 function resize() {
   W = window.innerWidth; H = window.innerHeight;
@@ -582,6 +631,7 @@ function resize() {
   canvas.style.width = W + "px"; canvas.style.height = H + "px";
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   buildStars();
+  buildVignette();
 }
 let resizeTimer = 0;
 window.addEventListener("resize", () => {
@@ -723,6 +773,14 @@ function update(dtSec) {
     if (p.r > 486) { p.r = rand(38, 60); p.ang = rand(0, TAU); }
   }
 
+  // 偶发流星(animT 驱动:暂停冻结;系统减弱动效时不生成)
+  if (!meteor.active && !REDUCE_MOTION && animT >= meteor.next) spawnMeteor();
+  if (meteor.active) {
+    const md = paused ? 0 : dtSec;
+    meteor.x += meteor.vx * md; meteor.y += meteor.vy * md; meteor.t += md;
+    if (meteor.t >= meteor.life || meteor.x < -180 || meteor.x > W + 180 || meteor.y > H + 180) meteor.active = false;
+  }
+
   // 特效队列推进
   for (let i = fx.length - 1; i >= 0; i--) {
     fx[i].t += dtSec / (fx[i].type === "flash" ? 1.4 : 0.75);
@@ -793,13 +851,18 @@ function updateCometTail(c, dtSec, dtEff) {
   const dir = Math.atan2(c.y, c.x);                       // 背向太阳
   for (let i = 0; i < emit; i++) {
     const spread = rand(-0.30, 0.30);
+    const warm = Math.random() < 0.28;             // 尘尾粒子:暖色、更慢更持久
+    const v = rand(18, 58) * (0.4 + near) * (warm ? 0.7 : 1);
+    const hue = warm ? rand(32, 48) : rand(185, 205);
     cometParts.push({
       x: c.x, y: c.y,
-      vx: Math.cos(dir + spread) * rand(18, 58) * (0.4 + near),
-      vy: Math.sin(dir + spread) * rand(18, 58) * (0.4 + near),
-      life: 1, decay: rand(0.38, 0.85),
-      size: rand(0.8, 2.2),
-      hue: rand(185, 205),
+      vx: Math.cos(dir + spread) * v,
+      vy: Math.sin(dir + spread) * v,
+      life: 1,
+      decay: warm ? rand(0.26, 0.5) : rand(0.38, 0.85),
+      size: warm ? rand(1.2, 2.6) : rand(0.8, 2.2),
+      col: warm ? (hue < 40 ? "hsl(35, 80%, 70%)" : "hsl(42, 85%, 72%)")
+                : ["hsl(188, 90%, 76%)", "hsl(197, 90%, 74%)", "hsl(205, 90%, 72%)"][Math.min(2, (hue - 185) / 7 | 0)],
     });
   }
   for (let i = cometParts.length - 1; i >= 0; i--) {
@@ -827,6 +890,39 @@ function render(now) {
     ctx.drawImage(L.canvas, ox - W, oy);
     ctx.drawImage(L.canvas, ox, oy - H);
     ctx.drawImage(L.canvas, ox - W, oy - H);
+  }
+
+  /* --- 闪烁星（顶层视差 + animT 呼吸;暂停冻结） --- */
+  if (twinkles.length) {
+    const f = 0.13;
+    const ox = ((-cam.x * cam.zoom * f) % W + W) % W;
+    const oy = ((-cam.y * cam.zoom * f) % H + H) % H;
+    const amp = REDUCE_MOTION ? 0 : 0.45;
+    ctx.fillStyle = "#ffffff";
+    for (const t of twinkles) {
+      const sx = ((t.x + ox) % W + W) % W;
+      const sy = ((t.y + oy) % H + H) % H;
+      ctx.globalAlpha = t.a * (1 - amp + amp * (0.5 + 0.5 * Math.sin(animT * t.spd + t.ph)));
+      ctx.beginPath(); ctx.arc(sx, sy, t.r, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* --- 偶发流星:白亮头部 + 渐隐尾迹 --- */
+  if (meteor.active) {
+    const a = Math.sin(Math.PI * clamp(meteor.t / meteor.life, 0, 1)) * 0.9;
+    const sp = Math.hypot(meteor.vx, meteor.vy);
+    const dx = meteor.vx / sp, dy = meteor.vy / sp;
+    const x1 = meteor.x - dx * meteor.len, y1 = meteor.y - dy * meteor.len;
+    const lg = ctx.createLinearGradient(meteor.x, meteor.y, x1, y1);
+    lg.addColorStop(0, `rgba(255,255,255,${a})`);
+    lg.addColorStop(0.3, `rgba(190,215,255,${a * 0.5})`);
+    lg.addColorStop(1, "rgba(150,180,255,0)");
+    ctx.strokeStyle = lg; ctx.lineWidth = 1.6; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(meteor.x, meteor.y); ctx.lineTo(x1, y1); ctx.stroke();
+    ctx.lineCap = "butt";
+    ctx.fillStyle = `rgba(255,255,255,${a})`;
+    ctx.beginPath(); ctx.arc(meteor.x, meteor.y, 1.7, 0, TAU); ctx.fill();
   }
 
   /* --- 世界坐标 --- */
@@ -903,11 +999,10 @@ function render(now) {
   }
   ctx.globalAlpha = 1;
 
-  /* --- 彗尾粒子（hue 量化 3 档 + globalAlpha,免每粒子拼颜色串） --- */
-  const TAIL_COLORS = ["hsl(188, 90%, 74%)", "hsl(196, 90%, 74%)", "hsl(204, 90%, 74%)"];
+  /* --- 彗尾粒子(颜色在发射时定好,渲染零拼接;蓝=离子尾 暖=尘埃尾) --- */
   for (const p of cometParts) {
     ctx.globalAlpha = p.life * 0.7;
-    ctx.fillStyle = TAIL_COLORS[Math.min(2, (p.hue - 185) / 10 | 0)];
+    ctx.fillStyle = p.col;
     ctx.beginPath(); ctx.arc(p.x, p.y * tiltCur, p.size * 0.6, 0, TAU); ctx.fill();
   }
   ctx.globalAlpha = 1;
@@ -1057,6 +1152,9 @@ function render(now) {
     ctx.globalAlpha = 1;
     ctx.lineCap = "butt";
   }
+
+  /* --- 电影感暗角(预渲染,收拢视线) --- */
+  if (vignette) ctx.drawImage(vignette, 0, 0);
 }
 
 /* ---------- 行星绘制 ---------- */
@@ -1118,6 +1216,23 @@ function drawPlanet(b, x, y) {
     ctx.beginPath(); ctx.ellipse(x, y - R * 0.86, R * 0.62, R * 0.3, 0, 0, TAU); ctx.fill();
     ctx.globalAlpha = 0.55;
     ctx.beginPath(); ctx.ellipse(x, y + R * 0.88, R * 0.5, R * 0.24, 0, 0, TAU); ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  // 地球夜面城市灯光:暗半球微光点,轻微闪烁(animT,暂停冻结)
+  if (b.city) {
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, R, 0, TAU); ctx.clip();
+    const dcx = x - Math.cos(sunDir) * R * 0.5, dcy = y - Math.sin(sunDir) * R * 0.5;
+    ctx.fillStyle = "#ffd9a0";
+    const CITY = [[0, 0, .9], [.34, -.22, .6], [-.28, .3, .7], [.16, .38, .5], [-.36, -.16, .55], [.42, .16, .5], [-.1, -.42, .6], [.26, -.34, .45]];
+    CITY.forEach(([ux, uy, us], i) => {
+      ctx.globalAlpha = 0.72 * (0.8 + 0.2 * Math.sin(animT * 3 + i * 1.3));
+      ctx.beginPath();
+      ctx.arc(dcx + ux * R * 0.5, dcy + uy * R * 0.5, us * R * 0.16, 0, TAU);
+      ctx.fill();
+    });
     ctx.restore();
     ctx.globalAlpha = 1;
   }
@@ -1313,6 +1428,7 @@ function fillCard(b) {
   document.getElementById("cPer").textContent = b.per;
   document.getElementById("cSpin").textContent = b.spin || "—";
   document.getElementById("cDist").textContent = b.dist;
+  document.getElementById("cMoons").textContent = b.mcnt || "—";
   document.getElementById("cFun").textContent = b.fun;
   document.getElementById("cHist").textContent = b.hist || "—";
 }
@@ -1622,6 +1738,7 @@ requestAnimationFrame(tick);
 // 只读调试/自动化接口（不影响行为）
 window.__solar = { w2s, s2w, BODIES, bodyPos, sun, comet,
   getHover: () => hoverBody, getFocus: () => focusBody, cam, setFocus, warp, fx,
+  meteor, spawnMeteor, twinkles,
   getSimT: () => simT, getSpeed: () => speed };
 })();
 </script>

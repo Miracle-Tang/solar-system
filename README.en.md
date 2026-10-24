@@ -20,11 +20,11 @@
 ## ✨ Features
 
 - **8 planets + Pluto**: lit-side radial gradients, Kepler-like orbital speeds, motion trails; surface markings drift with rotation (Earth continents + a separate drifting cloud layer, Venus retrograde, Mars polar caps, Neptune's Great Dark Spot), Jupiter's Great Red Spot orbits with the spin; day-side rim light; the sunlit hemisphere always faces the Sun (in 2.5D too)
-- **Time freeze is real**: pausing halts spin, cloud drift, band ripple, corona pulse & prominences (simT/animT-driven)
+- **Time freeze is real**: pausing halts spin, cloud drift, band ripple, corona pulse & prominences (simT/animT-driven); Earth's night side glows with faint flickering city lights
 - **2.5D view**: smooth transition between top-down disc and tilted perspective; each orbit oriented by its **real longitude of perihelion**
 - **Moons**: Earth's Moon + the four Galilean moons of Jupiter; Uranus rolls on its side with a near-vertical ring
 - **Details**: Saturn's 3-layer rings with occlusion, Jupiter's bands & Great Red Spot, asteroid belt (760), Kuiper belt (520)
-- **Comet**: elliptical focus orbit (dθ/dt ∝ 1/r², accelerates at perihelion), anti-solar tail that brightens near the Sun, perihelion flash easter egg
+- **Comet**: elliptical focus orbit (dθ/dt ∝ 1/r², accelerates at perihelion), anti-solar **two-tone tail** (blue ion + warm dust) that brightens near the Sun, perihelion flash easter egg
 - **Sun**: pulsing multi-layer corona, eruptive prominences, solar wind particles
 - **Interaction**: click any body to fly & follow (lock animation, warp streaks on long jumps, dossier card); nav bar / `←` `→` cycling across 11 targets with a pentatonic note per body (hovering a nav button highlights that body on canvas); wheel / `+` `−` / pinch zoom (0.25×–10×); drag pans with UI fading out for immersion; simulated date (click to reset to today) + `+1y / +10y` time jumps; `V` toggles 2.5D; settings persist via localStorage; auto-mute when tab is hidden; honors `prefers-reduced-motion`
 - **Audio**: 100% synthesized with Web Audio (ambient pad, whoosh, blips)
@@ -60,6 +60,7 @@ python -m http.server 8000
 - Planet angular speed ∝ r^-1.5; comet uses a constant-area-rate approximation (dθ/dt ∝ 1/r²)
 - Unified `fx` queue drives lock rings / perihelion flash; camera speed maps to warp streak intensity
 - Pre-rendered parallax star layers, bounded particle counts, devicePixelRatio capped at 2× — solid 60fps
+- Living backdrop: 34 twinkling stars, occasional meteors, faint distant galaxies, cinematic vignette
 - All audio synthesized: detuned sine ambient pad, noise-buffer + band-pass whoosh
 
 ## 📊 Data
