@@ -2,7 +2,7 @@
 
 A true 3D keyboard-piloted Solar System stage adventure built with **Three.js + Vite**. Zero external image or audio assets—featuring procedural 3D planetary textures, custom GLSL shaders, synthesized Web Audio soundscapes, **12 multi-phase orbital missions across 3 chapters**, and an unlockable **30-entry Deep-Space Codex** powered by real NASA / ESA science & mission archives.
 
-[Live demo (GitHub Pages)](https://miracle-tang.github.io/solar-system/) · [中文说明](README.md) · [MIT License](LICENSE)
+[Live demo (GitHub Pages)](https://miracle-tang.github.io/solar-system/) · [Offline Single-File (`play.html`)](play.html) · [中文说明](README.md) · [MIT License](LICENSE)
 
 ![SOLARIS 3D Solar System Title Screen](screenshots/title.png)
 
@@ -32,7 +32,13 @@ A true 3D keyboard-piloted Solar System stage adventure built with **Three.js + 
 | `R` | Quick restart current stage |
 | `P` / `Esc` | Pause menu / close dialog |
 
-## Development, Build & Tests
+## Quick Play, Build & Tests
+
+### Option 1: Double-Click Offline (`play.html`)
+
+Open [`play.html`](play.html) directly in any modern browser (`file://`) to play all 12 3D stages offline with zero terminal commands or local servers required.
+
+### Option 2: Local Dev, Build & GitHub Pages
 
 ```bash
 # Install dependencies
@@ -40,6 +46,9 @@ npm install
 
 # Start Vite dev server
 npm run dev
+
+# Rebuild standalone offline play.html
+npm run build:offline
 
 # Build static production bundle into dist/ (relative base './' for GitHub Pages / static hosting)
 npm run build
@@ -50,6 +59,8 @@ npm run preview
 # Run Node native unit tests (orbits, flight physics, 12-stage campaign & 30-entry codex)
 npm test
 ```
+
+> **GitHub Pages Auto-Deploy**: `.github/workflows/deploy-pages.yml` automatically tests, builds `dist/`, and deploys to GitHub Pages on every push to `main` (set `Settings → Pages → Build and deployment → Source` to **GitHub Actions**).
 
 ## Architecture
 

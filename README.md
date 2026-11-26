@@ -2,7 +2,7 @@
 
 基于 **Three.js + Vite** 打造的真 3D 太阳系键盘操控关卡制星际航行网页游戏。零外部图片与音频依赖，纯程序化 3D 星球纹理、GLSL 自定义着色器、Web Audio 动态合成音效与 **3 大章节 12 大星域**阶段冒险；同时将真实 NASA / ESA 太阳系科普与探测史重构为**通关/扫描解锁的「深空档案」30 条目彩蛋图鉴**。
 
-[在线试玩（GitHub Pages）](https://miracle-tang.github.io/solar-system/) · [English](README.en.md) · [MIT License](LICENSE)
+[在线试玩（GitHub Pages）](https://miracle-tang.github.io/solar-system/) · [离线双击游玩（`play.html`）](play.html) · [English](README.en.md) · [MIT License](LICENSE)
 
 ![SOLARIS 主界面 3D 太阳系全景](screenshots/title.png)
 
@@ -34,12 +34,21 @@
 
 ## 本地运行、构建与测试
 
+### 方式一：双击离线直接玩（推荐）
+
+直接双击项目根目录的 [`play.html`](play.html) 即可在浏览器中以 `file://` 协议完整运行全部 3D 画面、音效与 12 关游戏（已将 Three.js、样式与全部模块打包为单文件，无需开终端或服务器）。
+
+### 方式二：开发者本地服务、构建与 GitHub Pages 部署
+
 ```bash
 # 安装依赖
 npm install
 
 # 启动本地开发服务器
 npm run dev
+
+# 重新生成单文件离线版 play.html
+npm run build:offline
 
 # 构建静态站点产物至 dist/（相对路径 base: './'，可直接部署静态托管或 GitHub Pages）
 npm run build
@@ -50,6 +59,8 @@ npm run preview
 # 运行 Node 原生单元测试（轨道、物理、12 关流程、存档与 30 条目图鉴解锁）
 npm test
 ```
+
+> **GitHub Pages 自动部署**：仓库已内置 `.github/workflows/deploy-pages.yml`。只需在 GitHub 仓库 `Settings → Pages → Build and deployment → Source` 选择 **GitHub Actions**，每次推送 `main` 分支即会自动测试并发布 `dist/`。
 
 ## 项目架构
 
