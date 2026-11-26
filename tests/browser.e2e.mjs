@@ -443,23 +443,31 @@ async function run() {
     await page.keyboard.down('KeyD');
     await page.waitForTimeout(850);
     await page.keyboard.up('KeyD');
-    const speedWhileThrusting = parseFloat((await page.textContent('#hudSpeedVal')) || '0');
-    assert.ok(speedWhileThrusting > 5, `Expected speed > 5 km/s during thrust, got ${speedWhileThrusting}`);
-
-    await page.keyboard.down('ShiftLeft');
-    await page.waitForTimeout(220);
-    await page.keyboard.up('ShiftLeft');
+    const readSpeed = () => parseFloat(document.querySelector('#hudSpeedVal').textContent);
+    const thrustSpeed = await page.waitForFunction(() => {
+      const speed = parseFloat(document.querySelector('#hudSpeedVal').textContent);
+      return speed > 5 ? speed : false;
+    });
+    const speedWhileThrusting = await thrustSpeed.jsonValue();
     await page.keyboard.up('KeyW');
-    const energyAfterDash = parseInt((await page.textContent('#hudEnergyVal')) || '100', 10);
-    assert.ok(energyAfterDash < 100, `Expected warp energy < 100% after Shift dash, got ${energyAfterDash}%`);
+
+    await page.keyboard.press('ShiftLeft');
+    const dashEnergy = await page.waitForFunction(() => {
+      const energy = parseInt(document.querySelector('#hudEnergyVal').textContent, 10);
+      return energy < 100 ? energy : false;
+    });
+    const energyAfterDash = await dashEnergy.jsonValue();
 
     await page.keyboard.press('Space');
     await page.waitForTimeout(140);
     await saveShot(page, '03_earth_moon_chase.png');
 
-    await holdKey(page, 'KeyS', 550);
-    const speedAfterBrake = parseFloat((await page.textContent('#hudSpeedVal')) || '999');
-    assert.ok(speedAfterBrake < speedWhileThrusting, `Expected S brake (${speedAfterBrake}) < thrust (${speedWhileThrusting})`);
+    await page.keyboard.down('KeyS');
+    await page.waitForFunction((beforeBrake) => (
+      parseFloat(document.querySelector('#hudSpeedVal').textContent) < beforeBrake
+    ), speedWhileThrusting);
+    const speedAfterBrake = await page.evaluate(readSpeed);
+    await page.keyboard.up('KeyS');
 
     const t1 = await page.textContent('#hudTimer');
     assert.notEqual(t0, t1, 'HUD timer should advance during gameplay');
