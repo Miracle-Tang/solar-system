@@ -131,7 +131,6 @@ export function createGameSession(level, { onEvent } = {}) {
   let result = null;
   let trajectory = [];
   let scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: SCAN_DEFAULT_RADIUS, timer: 0 };
-  let activePrimaryTarget = null;
   let dockTickTimer = 0;
   const inRangeLockIds = new Set();
 
@@ -319,12 +318,6 @@ export function createGameSession(level, { onEvent } = {}) {
         h.forceX = tx * (h.forceTangent || 0) + rx * (h.forceRadial || 0);
         h.forceZ = tz * (h.forceTangent || 0) + rz * (h.forceRadial || 0);
         h.active = true;
-      } else if (h.type === 'boost_ring') {
-        const anchor = bodyPositions.get(h.anchorBodyId) || { x: 0, y: 0, z: 0 };
-        const basis = getRadialTangentBasis(anchor);
-        h.dirX = basis.tx;
-        h.dirZ = basis.tz;
-        h.active = true;
       } else if (h.type === 'heatwave') {
         const period = h.period || 4.8;
         const t = (elapsedSec % period) / period;
@@ -404,7 +397,6 @@ export function createGameSession(level, { onEvent } = {}) {
     probeFound = false;
     result = null;
     trajectory = [];
-    activePrimaryTarget = null;
     dockTickTimer = 0;
     inRangeLockIds.clear();
     scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: SCAN_DEFAULT_RADIUS, timer: 0 };
@@ -659,15 +651,6 @@ export function createGameSession(level, { onEvent } = {}) {
   function step(dt = 0.016, input = {}) {
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.05);
 
-    if (state === 'briefing') {
-      simTimeSec += safeDt * 0.25;
-      updateDynamicPositions(safeDt);
-      const spawnPos = resolveOffset(level.spawn.anchorBodyId, level.spawn.offset, bodyPositions, 0);
-      ship.x = spawnPos.x;
-      ship.z = spawnPos.z;
-      return getHudSnapshot();
-    }
-
     if (state !== 'playing') {
       return getHudSnapshot();
     }
@@ -717,7 +700,7 @@ export function createGameSession(level, { onEvent } = {}) {
 
     // Trigger scan on rising edge of input.scan
     const scanPressed = Boolean(input.scan);
-    if (scanPressed && !prevScanInput) {
+    if (input.scanPressed || (scanPressed && !prevScanInput)) {
       triggerScan();
     }
     prevScanInput = scanPressed;
@@ -845,11 +828,18 @@ export function createGameSession(level, { onEvent } = {}) {
         if (dist <= (obj.radius || 9.5)) {
           obj.completed = true;
           obj.progress = 1;
-          ship.boostTimer = 5.0;
-          ship.boostMaxSpeed = obj.boostSpeed || 54;
-          const boostSpeed = ship.boostMaxSpeed;
-          ship.vx = ship.forwardX * boostSpeed;
-          ship.vz = ship.forwardZ * boostSpeed;
+          const exit = objectives.find((target) => target.id === obj.boostTowardObjectiveId);
+          const basis = getRadialTangentBasis(bodyPositions.get(obj.anchorBodyId));
+          const dx = exit ? exit.x - obj.x : basis.tx;
+          const dz = exit ? exit.z - obj.z : basis.tz;
+          const heading = Math.atan2(dz, dx);
+
+          ship.dashTimer = 0;
+          ship.boostTimer = obj.boostDuration;
+          ship.boostMaxSpeed = obj.boostSpeed;
+          ship.vx = Math.cos(heading) * obj.boostSpeed;
+          ship.vz = Math.sin(heading) * obj.boostSpeed;
+          ship.speed = obj.boostSpeed;
           ship.energy = clamp(ship.energy + 40, 0, ship.maxEnergy);
           score += 400;
           emit('boost', { id: obj.id, x: obj.x, z: obj.z });
@@ -1004,7 +994,7 @@ export function createGameSession(level, { onEvent } = {}) {
       }
     }
     for (const h of hazards) {
-      if (!h.visible || h.type === 'boost_ring') continue;
+      if (!h.visible) continue;
       const dx = h.x - ship.x;
       const dz = h.z - ship.z;
       if (Math.hypot(dx, dz) <= RADAR_MAX_RANGE) {
@@ -1067,7 +1057,6 @@ export function createGameSession(level, { onEvent } = {}) {
         };
       }
     }
-    activePrimaryTarget = primary;
 
     const scanHintVisible =
       activeTargets.some((t) => t.kind === 'scan' && t.inRange && !t.locked) ||
@@ -1091,7 +1080,7 @@ export function createGameSession(level, { onEvent } = {}) {
       comboTimer01,
       shieldRegenProgress: ship.shieldRegenProgress || 0,
       slingshotActive: Boolean(ship.slingshotActive),
-      activePrimaryTarget,
+      activePrimaryTarget: primary,
       ship: { ...ship },
       stardustCollected,
       stardustTotal,
@@ -1157,9 +1146,6 @@ export function createGameSession(level, { onEvent } = {}) {
     },
     get nearestGravityBody() {
       return ship ? ship.nearestGravityBody : null;
-    },
-    get activePrimaryTarget() {
-      return activePrimaryTarget;
     },
     get trajectory() {
       return trajectory;

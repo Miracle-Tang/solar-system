@@ -16,6 +16,7 @@ export const LEVELS = [
   // =========================================================================
   {
     id: 1,
+    saveId: 'earth-moon',
     code: '01',
     chapter: 1,
     chapterName: '内太阳系启航',
@@ -119,6 +120,7 @@ export const LEVELS = [
 
   {
     id: 2,
+    saveId: 'mercury',
     code: '02',
     chapter: 1,
     chapterName: '内太阳系启航',
@@ -244,6 +246,7 @@ export const LEVELS = [
 
   {
     id: 3,
+    saveId: 'venus',
     code: '03',
     chapter: 1,
     chapterName: '内太阳系启航',
@@ -377,6 +380,7 @@ export const LEVELS = [
 
   {
     id: 4,
+    saveId: 'mars',
     code: '04',
     chapter: 1,
     chapterName: '内太阳系启航',
@@ -394,7 +398,7 @@ export const LEVELS = [
     hiddenProbeId: 'ingenuity',
     briefing:
       '绕红色行星火星部署 α / β / γ 三座轨道通信中继站，随后在慢速火卫碎石流间穿梭并回收火星气象探针。',
-    tip: '火卫碎石沿轨道规律运行，提前预判轨迹或按 Tab 切换战术俯视视角规划路线。',
+    tip: '火卫碎石沿轨道规律运行，提前预判轨迹或按 V 切换战术俯视视角规划路线。',
     spawn: {
       anchorBodyId: 'mars',
       offset: { radial: 16, tangent: -17 },
@@ -508,6 +512,7 @@ export const LEVELS = [
   // =========================================================================
   {
     id: 5,
+    saveId: 'asteroid-belt',
     code: '05',
     chapter: 2,
     chapterName: '气态巨星航道',
@@ -662,6 +667,7 @@ export const LEVELS = [
 
   {
     id: 6,
+    saveId: 'jupiter',
     code: '06',
     chapter: 2,
     chapterName: '气态巨星航道',
@@ -720,6 +726,7 @@ export const LEVELS = [
             offset: { radial: 21, tangent: 2 },
             radius: 9.5,
             boostSpeed: 54,
+            boostDuration: 5,
           },
         ],
       },
@@ -765,15 +772,6 @@ export const LEVELS = [
     ],
     hazards: [
       {
-        id: 'l6j_boost_ring',
-        type: 'boost_ring',
-        anchorBodyId: 'jupiter',
-        offset: { radial: 21, tangent: 2 },
-        radius: 9.5,
-        boostSpeed: 54,
-        duration: 5.0,
-      },
-      {
         id: 'l6j_io_plume',
         type: 'plume',
         anchorBodyId: 'io',
@@ -788,6 +786,7 @@ export const LEVELS = [
 
   {
     id: 7,
+    saveId: 'saturn',
     code: '07',
     chapter: 2,
     chapterName: '气态巨星航道',
@@ -937,6 +936,7 @@ export const LEVELS = [
 
   {
     id: 8,
+    saveId: 'titan',
     code: '08',
     chapter: 2,
     chapterName: '气态巨星航道',
@@ -1090,6 +1090,7 @@ export const LEVELS = [
   // =========================================================================
   {
     id: 9,
+    saveId: 'uranus',
     code: '09',
     chapter: 3,
     chapterName: '深空冰原终章',
@@ -1235,6 +1236,7 @@ export const LEVELS = [
 
   {
     id: 10,
+    saveId: 'neptune',
     code: '10',
     chapter: 3,
     chapterName: '深空冰原终章',
@@ -1387,6 +1389,7 @@ export const LEVELS = [
 
   {
     id: 11,
+    saveId: 'pluto',
     code: '11',
     chapter: 3,
     chapterName: '深空冰原终章',
@@ -1525,6 +1528,7 @@ export const LEVELS = [
 
   {
     id: 12,
+    saveId: 'comet-finale',
     code: '12',
     chapter: 3,
     chapterName: '深空冰原终章',
@@ -1621,6 +1625,8 @@ export const LEVELS = [
             offset: { radial: 18, tangent: 12 },
             radius: 9.5,
             boostSpeed: 56,
+            boostDuration: 4.5,
+            boostTowardObjectiveId: 'l12c_home',
           },
           {
             id: 'l12c_home',
@@ -1672,16 +1678,6 @@ export const LEVELS = [
         cycle: 5.2,
         warningDuration: 1.5,
         activeDuration: 1.35,
-      },
-      {
-        id: 'l12c_escape_ring',
-        type: 'boost_ring',
-        phaseMin: 2,
-        anchorBodyId: 'comet',
-        offset: { radial: 18, tangent: 12 },
-        radius: 9.5,
-        boostSpeed: 56,
-        duration: 4.5,
       },
     ],
   },

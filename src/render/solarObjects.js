@@ -598,8 +598,9 @@ export function createSolarSystem(scene) {
   const dummy = new THREE.Object3D();
   let animTime = 0;
   let lastSimTime = null;
+  let lastDecorationUpdate = -Infinity;
 
-  function update(simTimeSec, dt = 0.016, bodiesSnapshot = null, gravityInfo = null, reducedMotion = false) {
+  function update(simTimeSec, dt = 0.016, bodiesSnapshot = null, gravityInfo = null, reducedMotion = false, standardQuality = false) {
     animTime += dt;
     const jumped = lastSimTime === null || Math.abs(simTimeSec - lastSimTime) > 8;
     lastSimTime = simTimeSec;
@@ -679,6 +680,10 @@ export function createSolarSystem(scene) {
         }
       }
     }
+
+    // Evaluate decorative motion at 30 Hz in standard quality.
+    if (standardQuality && !jumped && animTime - lastDecorationUpdate < 1 / 30 - 0.001) return;
+    lastDecorationUpdate = animTime;
 
     // Update InstancedMesh Saturn ring ice pebbles
     if (saturnPebbles) {
@@ -1264,19 +1269,6 @@ function buildHazardMesh(h) {
     }
     group.add(streamGroup);
     meta.refs = { streamGroup, ribbons, radius: r, chevMat, zoneMat };
-  } else if (type === 'boost_ring') {
-    const r = (h.radius || 9) * 0.65;
-    const torusGeo = new THREE.TorusGeometry(r, 0.36, 12, 40);
-    const torusMat = new THREE.MeshStandardMaterial({
-      color: 0xffd27a,
-      emissive: 0xffa62b,
-      emissiveIntensity: 1.2,
-      metalness: 0.65,
-      roughness: 0.2,
-    });
-    const torus = new THREE.Mesh(torusGeo, torusMat);
-    group.add(torus);
-    meta.refs = { torus };
   } else {
     // rock / asteroid / ice_shard
     const isIce = type === 'ice_shard';
@@ -1588,11 +1580,6 @@ export function createSessionPropsManager(scene) {
         if (chevMat) {
           chevMat.color.setHex(forceMag > 16 ? 0xffd27a : 0x8ef0ff);
         }
-      } else if (h.type === 'boost_ring') {
-        const { torus } = entry.refs;
-        const dirAngle = Math.atan2(h.dirZ || 0, h.dirX || 1);
-        torus.rotation.y = -dirAngle + Math.PI / 2;
-        torus.rotation.z = elapsed * 1.4;
       } else if (entry.refs.rock) {
         entry.refs.rock.rotation.x += dt * 0.85;
         entry.refs.rock.rotation.y += dt * 1.15;

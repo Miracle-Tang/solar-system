@@ -27,6 +27,19 @@ function createUnsupportedFallback() {
   };
 }
 
+export function projectViewPoint(point, camera, width, height) {
+  const depth = -point.z;
+  const projection = camera.projectionMatrix.elements;
+  const distance = Math.max(Math.abs(depth), camera.near);
+  const x = (0.5 + (point.x * projection[0]) / (2 * distance)) * width;
+  const y = (0.5 - (point.y * projection[5]) / (2 * distance)) * height;
+  const inFront = depth > 0;
+  const margin = 26;
+  const visible = depth >= camera.near && depth <= camera.far &&
+    x >= margin && x <= width - margin && y >= margin && y <= height - margin;
+  return { x, y, visible, inFront };
+}
+
 /**
  * Main Three.js Scene Manager for SOLARIS: Orbital Odyssey.
  * Handles renderer, ACES Filmic tone mapping, optional UnrealBloomPass postprocessing,
@@ -54,7 +67,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   let isReducedMotion = Boolean(reducedMotion);
   let width = Math.max(1, canvas.clientWidth || window.innerWidth || 1280);
   let height = Math.max(1, canvas.clientHeight || window.innerHeight || 800);
-  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let dpr = Math.min(window.devicePixelRatio || 1, currentQuality === 'standard' ? 1.25 : 2);
 
   renderer.setPixelRatio(dpr);
   renderer.setSize(width, height, false);
@@ -84,16 +97,17 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
 
   // ---------------- Post-Processing (High Quality Bloom) ----------------
   let composer = null;
-  let bloomPass = null;
+
+  function disposeComposer() {
+    if (!composer) return;
+    for (const pass of composer.passes) pass.dispose();
+    composer.dispose();
+    composer = null;
+  }
 
   function buildComposer() {
-    if (composer) {
-      composer.dispose();
-      composer = null;
-      bloomPass = null;
-    }
     const renderPass = new RenderPass(scene, camera);
-    bloomPass = new UnrealBloomPass(
+    const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
       0.46, // Subtle cinema bloom strength (never washes out details)
       0.42, // Radius
@@ -230,7 +244,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   function resize() {
     width = Math.max(1, canvas.clientWidth || window.innerWidth || 1280);
     height = Math.max(1, canvas.clientHeight || window.innerHeight || 800);
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = Math.min(window.devicePixelRatio || 1, currentQuality === 'standard' ? 1.25 : 2);
 
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -242,9 +256,6 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       composer.setPixelRatio(dpr);
       composer.setSize(width, height);
     }
-    if (bloomPass) {
-      bloomPass.resolution.set(width, height);
-    }
     solarSystem.setPixelRatio(dpr);
     vfx.setPixelRatio(dpr);
   }
@@ -253,13 +264,9 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     const next = q === 'standard' ? 'standard' : 'high';
     if (next === currentQuality) return;
     currentQuality = next;
-    if (currentQuality === 'high') {
-      buildComposer();
-    } else if (composer) {
-      composer.dispose();
-      composer = null;
-      bloomPass = null;
-    }
+    disposeComposer();
+    resize();
+    if (currentQuality === 'high') buildComposer();
   }
 
   function setReducedMotion(flag) {
@@ -308,12 +315,12 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
 
   let syncedThisFrame = false;
 
-  function syncSolarSystem(simTimeSec, bodiesSnapshot = null) {
+  function syncSolarSystem(simTimeSec, dt = 0.016) {
     syncedThisFrame = true;
-    solarSystem.update(simTimeSec, 0.016, bodiesSnapshot, lastGravityInfo, isReducedMotion);
+    solarSystem.update(simTimeSec, dt, null, lastGravityInfo, isReducedMotion, currentQuality === 'standard');
   }
 
-  function syncSession(session, dt = 0.016) {
+  function syncSession(session, dt = 0.016, primaryTarget = null) {
     syncedThisFrame = true;
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.05);
     if (!session) {
@@ -335,7 +342,8 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       safeDt,
       session.bodyPositions || session.bodies || null,
       lastGravityInfo,
-      isReducedMotion
+      isReducedMotion,
+      currentQuality === 'standard'
     );
 
     if (cameraMode === 'briefing') {
@@ -353,34 +361,6 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       shipMesh.group.visible = true;
       shipMesh.update(ship, safeDt, isReducedMotion);
 
-      // Resolve primary objective target for the 3D holographic compass chevron
-      let primaryTarget = session.activePrimaryTarget || null;
-      if (!primaryTarget && session.state === 'playing') {
-        const objs = session.objectives || [];
-        let bestDist = Infinity;
-        for (let i = 0; i < objs.length; i++) {
-          const o = objs[i];
-          if (o.completed || o.locked) continue;
-          if (o.kind === 'collect_stardust') {
-            const dustList = session.stardust || [];
-            for (let j = 0; j < dustList.length; j++) {
-              const d = dustList[j];
-              if (d.collected) continue;
-              const dd = Math.hypot(d.x - ship.x, d.z - ship.z);
-              if (dd < bestDist) {
-                bestDist = dd;
-                primaryTarget = { x: d.x, z: d.z, kind: 'stardust' };
-              }
-            }
-          } else {
-            const od = Math.hypot(o.x - ship.x, o.z - ship.z);
-            if (od < bestDist) {
-              bestDist = od;
-              primaryTarget = { x: o.x, z: o.z, kind: o.kind };
-            }
-          }
-        }
-      }
       shipMesh.setCompassTarget(
         ship,
         session.state === 'playing' ? primaryTarget : null,
@@ -501,27 +481,8 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   }
 
   function projectToScreen(x, y = 0, z = 0) {
-    projVec.set(x, y, z);
-    projVec.project(camera);
-    const inFront = projVec.z >= -1 && projVec.z <= 1;
-    let sx = (projVec.x * 0.5 + 0.5) * width;
-    let sy = (-projVec.y * 0.5 + 0.5) * height;
-
-    if (!inFront) {
-      // Mirror behind-camera coordinates so HUD edge pointers still indicate true direction
-      sx = width - sx;
-      sy = height - sy;
-    }
-
-    const margin = 26;
-    const visible =
-      inFront &&
-      sx >= margin &&
-      sx <= width - margin &&
-      sy >= margin &&
-      sy <= height - margin;
-
-    return { x: sx, y: sy, visible, inFront };
+    projVec.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+    return projectViewPoint(projVec, camera, width, height);
   }
 
   let passiveSimTime = 0;
@@ -532,7 +493,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     // When on Title / Map screen without external sync, keep the 3D Solar System gracefully alive
     if (!syncedThisFrame && !lastShip) {
       passiveSimTime += safeDt * 0.6;
-      solarSystem.update(passiveSimTime, safeDt, null, null, isReducedMotion);
+      solarSystem.update(passiveSimTime, safeDt, null, null, isReducedMotion, currentQuality === 'standard');
     }
     syncedThisFrame = false;
 
@@ -568,10 +529,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     shipMesh.dispose();
     vfx.dispose();
     solarSystem.dispose();
-    if (composer) {
-      composer.dispose();
-      composer = null;
-    }
+    disposeComposer();
     renderer.dispose();
   }
 

@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { SAVE_KEY } from '../src/core/save.js';
+import { LEVELS } from '../src/game/levels.js';
+import { createGameSession } from '../src/game/gameSession.js';
+import { pilotFirstMission } from './first-mission-pilot.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -21,38 +25,6 @@ const ALL_30_CODEX_IDS = [
   'apollo11', 'bepicolombo', 'magellan', 'ingenuity', 'dawn', 'juno',
   'cassini', 'huygens', 'voyager2', 'voyager1', 'newhorizons', 'parker',
 ];
-
-async function loadPlaywright() {
-  const candidates = [];
-  if (process.env.PLAYWRIGHT_MODULE) {
-    candidates.push(process.env.PLAYWRIGHT_MODULE);
-  }
-  candidates.push('playwright', 'playwright-core');
-
-  const npxRoot = path.join(os.homedir(), '.npm', '_npx');
-  if (fs.existsSync(npxRoot)) {
-    for (const entry of fs.readdirSync(npxRoot)) {
-      const mjs = path.join(npxRoot, entry, 'node_modules', 'playwright', 'index.mjs');
-      if (fs.existsSync(mjs)) {
-        candidates.push(pathToFileURL(mjs).href);
-      }
-    }
-  }
-
-  for (const mod of candidates) {
-    try {
-      const pw = await import(mod);
-      if (pw?.chromium) return pw;
-      if (pw?.default?.chromium) return pw.default;
-    } catch {
-      // Try next candidate
-    }
-  }
-
-  throw new Error(
-    'Playwright not found. Install playwright or set PLAYWRIGHT_MODULE to its index.mjs path.'
-  );
-}
 
 async function waitForServer(url, timeoutMs = 15000) {
   const start = Date.now();
@@ -78,15 +50,14 @@ function startVitePreview() {
 }
 
 async function stopChildProcess(child) {
-  if (!child || child.exitCode !== null || child.killed) return;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   await new Promise((resolve) => {
     const timer = setTimeout(() => {
       try {
         child.kill('SIGKILL');
       } catch {
-        // Ignore
+        // The exit event may already be queued.
       }
-      resolve();
     }, 3000);
 
     child.once('exit', () => {
@@ -201,8 +172,168 @@ async function returnToMapFromPlaying(page) {
   assert.ok(await page.isVisible('#mapScreen'), 'Star Map should be visible after returning from pause');
 }
 
+const FLIGHT_KEYS = {
+  thrust: 'KeyW', brake: 'KeyS', left: 'KeyA', right: 'KeyD', dash: 'ShiftLeft', scan: 'Space',
+};
+
+async function checkFirstMission(browser, pageErrors) {
+  const context = await browser.newContext({ viewport: { width: 768, height: 520 } });
+  try {
+    const page = await context.newPage();
+    page.on('pageerror', (error) => pageErrors.push(`[first mission] ${error.message}`));
+    const epoch = Date.now();
+    await page.clock.install({ time: epoch });
+    await page.clock.pauseAt(epoch + 5000);
+    await page.goto(BASE_URL, { waitUntil: 'load' });
+    await page.clock.runFor(32);
+    await page.locator('#titleSettingsBtn').dispatchEvent('click');
+    await page.locator('[data-quality="standard"]').dispatchEvent('click');
+    await page.locator('#settingsDialog [data-close-dialog]').dispatchEvent('click');
+    await page.locator('#titleStartBtn').dispatchEvent('click');
+    await page.keyboard.press('Enter');
+
+    const mission = createGameSession(LEVELS[0]);
+    mission.start();
+    const segments = [];
+    const frameMs = 16;
+    for (let frame = 0; frame < 55_000 / frameMs && mission.state === 'playing'; frame++) {
+      const input = pilotFirstMission(mission);
+      const keys = Object.keys(FLIGHT_KEYS).filter((action) => input[action]).map((action) => FLIGHT_KEYS[action]);
+      const previous = segments.at(-1);
+      if (previous && keys.join() === previous.keys.join()) {
+        previous.ms += frameMs;
+      } else {
+        segments.push({ keys, ms: frameMs });
+      }
+      mission.step(frameMs / 1000, input);
+    }
+    assert.equal(mission.state, 'victory', 'Keyboard replay must complete the reference flight');
+
+    let held = [];
+    for (const { keys, ms } of segments) {
+      for (const key of held) if (!keys.includes(key)) await page.keyboard.up(key);
+      for (const key of keys) if (!held.includes(key)) await page.keyboard.down(key);
+      held = keys;
+      await page.clock.runFor(ms);
+    }
+    for (const key of held) await page.keyboard.up(key);
+    assert.ok(await page.isVisible('#resultScreen'), 'Real browser flight reaches the results screen');
+    assert.ok(await page.isVisible('#resultNextBtn'), 'Victory offers the next mission');
+    const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), SAVE_KEY);
+    assert.equal(saved.levels[LEVELS[0].saveId].completed, true);
+    assert.ok(saved.unlockedCodex.includes('apollo11'));
+
+    await page.locator('#resultMapBtn').focus();
+    await page.keyboard.press('Enter');
+    assert.ok(await page.isVisible('#mapScreen'), 'Enter on result Return opens the star map');
+    await page.reload({ waitUntil: 'load' });
+    await page.clock.runFor(32);
+    await page.locator('#titleMapBtn').dispatchEvent('click');
+    assert.equal(await page.locator('[data-level-id="2"]').isEnabled(), true, 'Next level remains unlocked after reload');
+    assert.equal(await page.locator('[data-level-id="3"]').isDisabled(), true);
+    console.log('✓ Fresh-save keyboard flight: victory, Apollo 11, next level and reload persistence');
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkMobileFlight(context, page) {
+  const cdp = await context.newCDPSession(page);
+  async function point(selector, id) {
+    const bounds = await page.locator(selector).boundingBox();
+    assert.ok(bounds, `Missing touch button ${selector}`);
+    return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, id };
+  }
+  const thrust = await point('#touchControls [data-key="KeyW"]', 1);
+  const right = await point('#touchControls [data-key="KeyD"]', 2);
+  const scan = await point('#touchControls [data-key="Space"]', 3);
+  const dash = await point('#touchControls [data-key="ShiftLeft"]', 4);
+  const sendTouch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  try {
+    // Apollo 11 is in scanning range at the start of the first mission.
+    await page.waitForFunction(() => document.querySelector('#hudScanPrompt.is-relic:not([hidden])'));
+    await page.touchscreen.tap(scan.x, scan.y);
+    await page.waitForFunction((key) => {
+      const saved = JSON.parse(localStorage.getItem(key));
+      return saved?.unlockedCodex.includes('apollo11');
+    }, SAVE_KEY);
+
+    const steeringButton = page.locator('#touchControls [data-key="KeyD"]');
+    await steeringButton.evaluate((button) => {
+      button.addEventListener('pointerdown', (event) => {
+        button.dataset.testPointerId = event.pointerId;
+      }, { once: true });
+    });
+    await sendTouch('touchStart', [thrust, right]);
+    assert.equal(await page.locator('#touchControls .is-pressed').count(), 2, 'Two fingers hold flight controls simultaneously');
+    await page.waitForFunction(() => parseFloat(document.querySelector('#hudSpeedVal').textContent) > 5);
+    // CDP ends all touches together. Cancel one DOM pointer to verify the other stays pressed.
+    await steeringButton.evaluate((button) => button.dispatchEvent(new PointerEvent('pointercancel', {
+      pointerId: Number(button.dataset.testPointerId), pointerType: 'touch',
+    })));
+    assert.equal(await page.locator('#touchControls [data-key="KeyW"].is-pressed').count(), 1);
+    assert.equal(await page.locator('#touchControls [data-key="KeyD"].is-pressed').count(), 0);
+    await sendTouch('touchEnd');
+    assert.equal(await page.locator('#touchControls .is-pressed').count(), 0);
+
+    await page.touchscreen.tap(dash.x, dash.y);
+    await page.waitForFunction(() => parseInt(document.querySelector('#hudEnergyVal').textContent, 10) < 100);
+    console.log('✓ Mobile touch: Apollo 11 scan, held thrust + steering, independent release and tap dash');
+  } finally {
+    await sendTouch('touchCancel').catch(() => {});
+    await cdp.detach();
+  }
+}
+
+async function checkMigratedSaveAndRenderer(browser, pageErrors) {
+  const context = await browser.newContext({ viewport: { width: 768, height: 520 }, deviceScaleFactor: 2 });
+  try {
+    const page = await context.newPage();
+    page.on('pageerror', (error) => pageErrors.push(`[migration/renderer] ${error.message}`));
+    await page.addInitScript(() => {
+      localStorage.setItem('solaris-odyssey-save-v1', JSON.stringify({
+        levels: { 2: { completed: true, stars: 3, bestTimeSec: 37, probeFound: true } },
+        unlockedCodex: ['venus', 'magellan', 'apollo11'],
+        settings: { sound: false, unlockAll: true },
+      }));
+      window.liveFramebuffers = 0;
+      for (const name of ['createFramebuffer', 'deleteFramebuffer']) {
+        const original = WebGL2RenderingContext.prototype[name];
+        WebGL2RenderingContext.prototype[name] = function (...args) {
+          const result = original.apply(this, args);
+          if (name === 'createFramebuffer' && result) window.liveFramebuffers++;
+          if (name === 'deleteFramebuffer' && args[0]) window.liveFramebuffers--;
+          return result;
+        };
+      }
+    });
+    await page.goto(BASE_URL);
+    assert.match(await page.locator('#titleProbeCount').innerText(), /2 \/ 12/);
+    await page.click('#titleMapBtn');
+    assert.equal(await page.locator('[data-level-id="1"] .relic-badge.is-found').count(), 1);
+    assert.equal(await page.locator('[data-level-id="2"] .relic-badge.is-found').count(), 0);
+    assert.match(await page.locator('[data-level-id="3"]').innerText(), /00:37/);
+    await page.click('#mapSettingsBtn');
+    const standardCounts = [];
+    for (const quality of ['standard', 'high', 'standard', 'high', 'standard']) {
+      await page.click(`[data-quality="${quality}"]`);
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const { width, framebufferCount } = await page.evaluate(() => ({
+        width: document.querySelector('#stage').width, framebufferCount: window.liveFramebuffers,
+      }));
+      assert.equal(width, quality === 'standard' ? 960 : 1536);
+      if (quality === 'standard') standardCounts.push(framebufferCount);
+    }
+    assert.ok(standardCounts.every((count) => count === standardCounts[0]), `Framebuffer count grew: ${standardCounts}`);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction(() => document.body.classList.contains('reduced-motion'));
+    console.log(`✓ Legacy save, discovered probe without victory, system motion preference and framebuffer cleanup (${standardCounts.join(' → ')})`);
+  } finally {
+    await context.close();
+  }
+}
+
 async function run() {
-  const playwright = await loadPlaywright();
   const server = startVitePreview();
   let browser = null;
 
@@ -229,7 +360,7 @@ async function run() {
       launchOpts.channel = 'chrome';
     }
 
-    browser = await playwright.chromium.launch(launchOpts);
+    browser = await chromium.launch(launchOpts);
 
     // =========================================================================
     // 1. DESKTOP E2E (1280 x 800) — 12 Stages, 3 Chapters, 30 Codex Entries
@@ -296,6 +427,10 @@ async function run() {
 
     // 1c. Stage 01 Earth-Moon Launch -> Controls, Engine Ribbon Trails, Compass, Braking, Tactical View
     await openStageFromMap(page, 1);
+    await page.locator('#briefingBackBtn').focus();
+    await page.keyboard.press('Enter');
+    assert.ok(await page.isVisible('#mapScreen'), 'Enter activates the focused Return button');
+    await openStageFromMap(page, 1);
     await checkVisibleRectsInViewport(page, ['.briefing-card', '#briefingLaunchBtn'], 'desktop-briefing-l1');
     await page.keyboard.press('Space');
     await page.waitForTimeout(450);
@@ -330,11 +465,14 @@ async function run() {
     assert.notEqual(t0, t1, 'HUD timer should advance during gameplay');
 
     await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'hudViewBtn', 'Tab reaches flight toolbar');
+    await page.keyboard.press('Enter');
     await page.waitForTimeout(900);
-    assert.equal((await page.textContent('#hudViewLabel'))?.trim(), '战术', 'Tab should switch to 战术');
+    assert.equal((await page.textContent('#hudViewLabel'))?.trim(), '战术', 'Focused view button switches to 战术');
     await saveShot(page, '04_earth_moon_tactical.png');
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('KeyV');
     await page.waitForTimeout(500);
+    assert.equal((await page.textContent('#hudViewLabel'))?.trim(), '追踪', 'V switches camera view');
     console.log(`✓ Stage 01 controls verified (thrust=${speedWhileThrusting} km/s, brake=${speedAfterBrake} km/s, energy=${energyAfterDash}%)`);
 
     // 1d. Pause -> Settings (Unlock All 12) -> Codex (0/30 locked, 18 bodies + 12 probes)
@@ -351,7 +489,10 @@ async function run() {
 
     await page.click('#pauseCodexBtn');
     await page.waitForTimeout(250);
-    assert.ok((await page.textContent('#codexCountText'))?.includes('0 / 30'), 'Codex should start at 0 / 30');
+    const unlockedDuringFlight = await page.evaluate(
+      (key) => JSON.parse(localStorage.getItem(key)).unlockedCodex.length, SAVE_KEY
+    );
+    assert.match(await page.locator('#codexCountText').innerText(), new RegExp(`${unlockedDuringFlight} / 30`));
     await page.click('[data-codex-tab="body"]');
     await page.waitForTimeout(100);
     assert.equal(await page.locator('#codexGrid .codex-card').count(), 18, 'Body tab should list 18 bodies');
@@ -437,16 +578,15 @@ async function run() {
     console.log('✓ Visual audit stages captured: Mercury (02), Jupiter (06), Saturn (07), Titan (08), Uranus (09), Pluto (11), Comet (12)');
 
     // 1g. Full 30/30 Codex Completion Badge + Titan & Huygens Dossiers
-    await page.evaluate((allIds) => {
-      const key = 'solaris-odyssey-save-v1';
+    await page.evaluate(({ key, allIds, levelKeys }) => {
       const raw = JSON.parse(localStorage.getItem(key) || '{}');
       raw.unlockedCodex = allIds;
       raw.levels = raw.levels || {};
-      for (let i = 1; i <= 12; i++) {
-        raw.levels[String(i)] = { completed: true, stars: 3, bestTimeSec: 52.4, bestScore: 3980, probeFound: true };
+      for (const levelKey of levelKeys) {
+        raw.levels[levelKey] = { completed: true, stars: 3, bestTimeSec: 52.4, bestScore: 3980 };
       }
       localStorage.setItem(key, JSON.stringify(raw));
-    }, ALL_30_CODEX_IDS);
+    }, { key: SAVE_KEY, allIds: ALL_30_CODEX_IDS, levelKeys: LEVELS.map((level) => level.saveId) });
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForTimeout(700);
     await page.click('#titleCodexBtn');
@@ -484,6 +624,7 @@ async function run() {
       }
     });
 
+    mobilePage.setDefaultTimeout(12000);
     await mobilePage.goto(BASE_URL, { waitUntil: 'networkidle' });
     await mobilePage.waitForTimeout(1000);
     await checkNoHorizontalOverflow(mobilePage, 'mobile-title');
@@ -524,6 +665,7 @@ async function run() {
     });
     assert.equal(mobileOverlap.overlap, false, `Mobile HUD overlap detected: ${JSON.stringify(mobileOverlap)}`);
     await saveShot(mobilePage, '18_mobile_hud.png');
+    await checkMobileFlight(mobileContext, mobilePage);
 
     await mobilePage.click('#hudCodexBtn');
     await mobilePage.waitForTimeout(300);
@@ -533,10 +675,13 @@ async function run() {
     await mobileContext.close();
     console.log('✓ Mobile 390x844 Star Map, HUD (0 overlaps), and 30-entry Codex verified');
 
+    await checkFirstMission(browser, pageErrors);
+    await checkMigratedSaveAndRenderer(browser, pageErrors);
+
     assert.equal(pageErrors.length, 0, `Uncaught pageerrors:\n${pageErrors.join('\n')}`);
     assert.equal(consoleErrors.length, 0, `Console errors:\n${consoleErrors.join('\n')}`);
 
-    console.log('\n✅ ALL ROUND 2 BROWSER E2E ASSERTIONS PASSED (0 pageerrors, 0 console.errors)');
+    console.log('\n✅ Browser E2E passed (0 page errors, 0 console errors)');
   } finally {
     if (browser) {
       await browser.close().catch(() => {});

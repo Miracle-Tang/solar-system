@@ -425,7 +425,6 @@ export function createCodexAndModals(callbacks = {}) {
   setReducedMotion?.addEventListener('change', () => {
     clickSfx();
     const enabled = Boolean(setReducedMotion.checked);
-    document.body.classList.toggle('reduced-motion', enabled);
     callbacks.onUpdateSetting?.('reducedMotion', enabled);
   });
 
@@ -500,7 +499,6 @@ export function createCodexAndModals(callbacks = {}) {
 
     const rm = Boolean(settings.reducedMotion);
     if (setReducedMotion) setReducedMotion.checked = rm;
-    document.body.classList.toggle('reduced-motion', rm);
 
     if (setUnlockAll) setUnlockAll.checked = Boolean(settings.unlockAll);
 

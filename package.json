@@ -9,12 +9,14 @@
     "build": "vite build",
     "build:offline": "node scripts/build-offline.mjs",
     "preview": "vite preview",
-    "test": "node --test tests/game.test.mjs"
+    "test": "node --test tests/game.test.mjs",
+    "test:e2e": "npm run build && node tests/browser.e2e.mjs"
   },
   "dependencies": {
     "three": "^0.174.0"
   },
   "devDependencies": {
+    "playwright": "1.58.2",
     "vite": "^6.2.0"
   }
 }

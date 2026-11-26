@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { angleDiff } from '../src/core/math.js';
+import { PerspectiveCamera, Vector3 } from 'three';
+import { projectViewPoint } from '../src/render/sceneManager.js';
+import { pilotFirstMission } from './first-mission-pilot.mjs';
 import { BODIES, BODIES_BY_ID, PROBES, ALL_CODEX, CODEX_BY_ID } from '../src/core/codexData.js';
 import {
   SAVE_KEY,
   DEFAULT_SETTINGS,
   loadSave,
+  getLevelRecord,
   writeSave,
   recordLevelResult,
   unlockCodexIds,
@@ -34,26 +37,6 @@ function createMemoryStorage() {
     removeItem(k) {
       map.delete(k);
     },
-  };
-}
-
-function steerTowards(ship, tx, tz, stopRadius = 0) {
-  const dx = tx - ship.x;
-  const dz = tz - ship.z;
-  const dist = Math.hypot(dx, dz);
-  if (dist <= stopRadius) {
-    return { thrust: false, brake: true, left: false, right: false, dash: false, scan: false };
-  }
-  const desired = Math.atan2(dz, dx);
-  const diff = angleDiff(ship.angle, desired);
-  const aligned = Math.abs(diff) < 0.42;
-  return {
-    thrust: aligned,
-    brake: !aligned && ship.speed > 10,
-    left: diff < -0.06,
-    right: diff > 0.06,
-    dash: aligned && dist > 30 && ship.energy >= SHIP_CONFIG.dashCost,
-    scan: false,
   };
 }
 
@@ -207,7 +190,7 @@ test('levels: all 12 stages (3 chapters) valid, safe spawns across all 18 bodies
     }
 
     const session = createGameSession(lvl);
-    assert.ok(session.activePrimaryTarget, `L${lvl.id} initializes activePrimaryTarget`);
+    assert.ok(session.getHudSnapshot().activePrimaryTarget, `L${lvl.id} initializes activePrimaryTarget`);
     for (const body of session.bodies) {
       const dist = Math.hypot(session.ship.x - body.x, session.ship.z - body.z);
       assert.ok(
@@ -258,47 +241,15 @@ test('gameSession: full Level 1 playthrough with lock_ready, dock_tick, comboTim
   session.resume();
 
   const dt = 1 / 60;
-  let scannedProbe = false;
   let sawComboTimer = false;
   let sawPrimaryTarget = false;
 
   for (let frame = 0; frame < 55 * 60 && session.state === 'playing'; frame++) {
     const snap = session.getHudSnapshot();
     if (snap.comboTimer01 > 0) sawComboTimer = true;
-    if (snap.activePrimaryTarget && session.activePrimaryTarget) sawPrimaryTarget = true;
+    if (snap.activePrimaryTarget) sawPrimaryTarget = true;
 
-    let input = { thrust: false, brake: false, left: false, right: false, dash: false, scan: false };
-
-    if (session.phaseIndex === 0) {
-      const target = session.objectives.find((o) => !o.completed);
-      if (target) {
-        input = steerTowards(session.ship, target.x, target.z, 6);
-        if (Math.hypot(target.x - session.ship.x, target.z - session.ship.z) <= target.scanRadius - 2) {
-          input.scan = true;
-        }
-      }
-    } else if (session.phaseIndex === 1) {
-      const dust = session.stardust
-        .filter((d) => !d.collected)
-        .sort(
-          (a, b) =>
-            Math.hypot(a.x - session.ship.x, a.z - session.ship.z) -
-            Math.hypot(b.x - session.ship.x, b.z - session.ship.z)
-        )[0];
-      if (dust) input = steerTowards(session.ship, dust.x, dust.z, 1);
-    } else if (session.phaseIndex === 2) {
-      if (!scannedProbe && session.probe && !session.probe.found) {
-        input = steerTowards(session.ship, session.probe.x, session.probe.z, 5);
-        if (Math.hypot(session.probe.x - session.ship.x, session.probe.z - session.ship.z) <= 10) {
-          input.scan = true;
-          scannedProbe = true;
-        }
-      } else {
-        const dock = session.objectives[0];
-        input = steerTowards(session.ship, dock.x, dock.z, dock.radius * 0.55);
-      }
-    }
-
+    const input = pilotFirstMission(session);
     session.step(dt, input);
   }
 
@@ -430,7 +381,6 @@ test('save: persistence, level records, codex deduplication, and reset', () => {
     stars: 3,
     timeSec: 54.2,
     score: 6100,
-    probeFound: true,
     unlockIds: ['titan', 'huygens'],
   });
   assert.deepEqual(rec.newlyUnlocked, ['titan', 'huygens']);
@@ -438,14 +388,109 @@ test('save: persistence, level records, codex deduplication, and reset', () => {
 
   const reloaded = loadSave(storage);
   assert.ok(storage.getItem(SAVE_KEY));
-  assert.equal(reloaded.levels['8'].stars, 3);
-  assert.equal(reloaded.levels['8'].bestTimeSec, 54.2);
-  assert.equal(reloaded.levels['8'].bestScore, 6100);
-  assert.equal(reloaded.levels['8'].probeFound, true);
+  assert.equal(getLevelRecord(reloaded, getLevelById(8)).stars, 3);
+  assert.equal(getLevelRecord(reloaded, getLevelById(8)).bestTimeSec, 54.2);
+  assert.equal(getLevelRecord(reloaded, getLevelById(8)).bestScore, 6100);
   assert.deepEqual(reloaded.unlockedCodex, ['titan', 'huygens']);
 
   assert.deepEqual(unlockCodexIds(reloaded, ['titan', 'pluto']), ['pluto']);
   const wiped = resetSave(storage);
   assert.deepEqual(wiped.unlockedCodex, []);
   assert.deepEqual(loadSave(storage).levels, {});
+});
+
+test('save: migrates both numbered campaigns without reassigning ambiguous results', () => {
+  const storage = createMemoryStorage();
+  const legacyKey = 'solaris-odyssey-save-v1';
+  const record = { completed: true, stars: 3, bestTimeSec: 37, probeFound: true };
+  const original = JSON.stringify({
+    version: 1, levels: { 2: record }, unlockedCodex: ['venus', 'magellan'],
+    settings: { quality: 'standard' },
+  });
+  storage.setItem(legacyKey, original);
+  const migrated = loadSave(storage);
+  assert.equal(migrated.version, 2);
+  assert.equal(getLevelRecord(migrated, getLevelById(2)), undefined);
+  assert.equal(getLevelRecord(migrated, getLevelById(3)).bestTimeSec, 37);
+  assert.deepEqual(migrated.unlockedCodex, ['venus', 'magellan']);
+  assert.equal(migrated.settings.quality, 'standard');
+  assert.equal(storage.getItem(legacyKey), original);
+  assert.deepEqual(loadSave(storage), migrated);
+
+  resetSave(storage);
+  assert.equal(storage.getItem(legacyKey), null);
+  storage.setItem(legacyKey, JSON.stringify({
+    levels: { 2: record }, unlockedCodex: ['mercury', 'bepicolombo'],
+  }));
+  assert.equal(getLevelRecord(loadSave(storage), getLevelById(2)).stars, 3);
+
+  resetSave(storage);
+  const ambiguous = JSON.stringify({
+    levels: { 2: { ...record, probeFound: false } }, unlockedCodex: ['mercury', 'venus'],
+  });
+  storage.setItem(legacyKey, ambiguous);
+  assert.deepEqual(loadSave(storage).levels, {});
+  assert.equal(storage.getItem(legacyKey), ambiguous);
+});
+
+test('mission briefing leaves the same spawn and trajectory as an immediate launch', () => {
+  for (const level of LEVELS) {
+    const ready = createGameSession(level);
+    const afterBriefing = createGameSession(level);
+    for (let frame = 0; frame < 405; frame++) afterBriefing.step(1 / 60);
+    assert.equal(afterBriefing.simTimeSec, ready.simTimeSec, level.name);
+    ready.start();
+    afterBriefing.start();
+    assert.deepEqual(afterBriefing.step(1 / 60).ship, ready.step(1 / 60).ship, level.name);
+  }
+});
+
+test('cold sector consumes energy without charging a depleted ship or going below its reserve', () => {
+  const ship = createShipState();
+  ship.energy = 50;
+  const options = { energyDrainPerSec: getLevelById(10).energyDrainPerSec };
+  for (let i = 0; i < 600; i++) stepShipPhysics(ship, {}, 1 / 60, [], [], options);
+  assert.equal(ship.energy, 15);
+  ship.energy = 10;
+  stepShipPhysics(ship, {}, 1 / 60, [], [], options);
+  assert.equal(ship.energy, 10);
+});
+
+test('Jupiter and finale launch only once from each boost ring in its intended direction', () => {
+  for (const id of [6, 12]) {
+    const boosts = [];
+    const run = createGameSession(getLevelById(id), {
+      onEvent(type, payload) {
+        if (type === 'boost') boosts.push(payload);
+      },
+    });
+    run.start();
+    while (!run.objectives.some((objective) => objective.kind === 'boost')) {
+      for (const objective of run.objectives) objective.completed = true;
+      run.step(1 / 60);
+    }
+    const ring = run.objectives.find((objective) => objective.kind === 'boost');
+    const exit = run.objectives.find((objective) => objective.id === ring.boostTowardObjectiveId);
+    Object.assign(run.ship, { x: ring.x, z: ring.z, vx: 0, vz: 0, energy: 10 });
+    run.step(1 / 60);
+    assert.equal(boosts.length, 1);
+    assert.ok(run.ship.energy >= 50 && run.ship.energy < 51);
+    const anchor = run.bodyPositions.get(ring.anchorBodyId);
+    const dx = exit ? exit.x - ring.x : -anchor.z;
+    const dz = exit ? exit.z - ring.z : anchor.x;
+    assert.ok((run.ship.vx * dx + run.ship.vz * dz) / Math.hypot(dx, dz) > ring.boostSpeed - 0.01);
+    run.step(1 / 60);
+    assert.equal(boosts.length, 1);
+  }
+});
+
+test('projection preserves left/right behind the camera and distinguishes depth clipping', () => {
+  const camera = new PerspectiveCamera(52, 1, 0.5, 100);
+  const project = (x, y, z) => projectViewPoint(new Vector3(x, y, z), camera, 100, 100);
+  assert.ok(project(2, 0, 5).x > 50);
+  assert.ok(project(-2, 0, 5).x < 50);
+  assert.equal(project(2, 0, 5).inFront, false);
+  assert.equal(project(2, 0, -105).inFront, true);
+  assert.equal(project(2, 0, -105).visible, false);
+  assert.ok(Number.isFinite(project(2, 0, 0).x));
 });

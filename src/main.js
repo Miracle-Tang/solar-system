@@ -1,6 +1,7 @@
 import { CODEX_BY_ID } from './core/codexData.js';
 import {
   loadSave,
+  getLevelRecord,
   writeSave,
   recordLevelResult,
   unlockCodexIds,
@@ -16,7 +17,7 @@ import { createCodexAndModals } from './ui/codexModal.js';
 
 function getNextUnfinishedLevel(save) {
   for (const lv of LEVELS) {
-    if (!save?.levels?.[String(lv.id)]?.completed) {
+    if (!getLevelRecord(save, lv)?.completed) {
       return lv;
     }
   }
@@ -29,7 +30,9 @@ function initApp() {
   const titleScreenEl = document.getElementById('titleScreen');
 
   let save = loadSave();
-  document.body.classList.toggle('reduced-motion', Boolean(save.settings.reducedMotion));
+  const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const reducedMotionEnabled = () => save.settings.reducedMotion || motionPreference.matches;
+  document.body.classList.toggle('reduced-motion', reducedMotionEnabled());
 
   const sound = createSoundEngine();
   sound.setEnabled(save.settings.sound);
@@ -37,7 +40,7 @@ function initApp() {
 
   const scene = createSceneManager(canvas, {
     quality: save.settings.quality,
-    reducedMotion: save.settings.reducedMotion,
+    reducedMotion: reducedMotionEnabled(),
   });
 
   if (!scene.supported) {
@@ -56,6 +59,20 @@ function initApp() {
   let lastResultVictory = false;
 
   const keysDown = new Set();
+  const touchKeys = new Map();
+  let scanPressed = false;
+  let dashPressed = false;
+  let rafId = 0;
+  let lastFrameTime = 0;
+
+  function syncReducedMotion() {
+    const enabled = reducedMotionEnabled();
+    document.body.classList.toggle('reduced-motion', enabled);
+    scene.setReducedMotion(enabled);
+    requestFrame();
+  }
+
+  motionPreference.addEventListener('change', syncReducedMotion);
 
   // First gesture unlocks Web Audio cleanly
   let audioActivated = false;
@@ -80,20 +97,19 @@ function initApp() {
         sound.setVolume(val);
       } else if (key === 'quality') {
         scene.setQuality(val);
+        requestFrame();
       } else if (key === 'reducedMotion') {
-        document.body.classList.toggle('reduced-motion', Boolean(val));
-        scene.setReducedMotion(Boolean(val));
+        syncReducedMotion();
       } else if (key === 'unlockAll') {
         menus.updateSave(save);
       }
     },
     onResetSave() {
       save = resetSave();
-      document.body.classList.toggle('reduced-motion', Boolean(save.settings.reducedMotion));
       sound.setEnabled(save.settings.sound);
       sound.setVolume(save.settings.volume);
       scene.setQuality(save.settings.quality);
-      scene.setReducedMotion(save.settings.reducedMotion);
+      syncReducedMotion();
       menus.updateSave(save);
       modals.updateCodex(save.unlockedCodex);
       modals.closeAll();
@@ -108,6 +124,14 @@ function initApp() {
   });
 
   const hud = createHud({
+    onTouchInput(code, pointerId, pressed) {
+      if (!pressed) {
+        touchKeys.delete(pointerId);
+      } else if (appState === 'playing' && !pausedByDialog) {
+        touchKeys.set(pointerId, code);
+        queueFlightPress(code);
+      }
+    },
     onPause() {
       if (appState === 'playing') {
         sound.playClick();
@@ -206,6 +230,7 @@ function initApp() {
         if (session && session.state === 'paused') {
           session.resume();
           appState = 'playing';
+          startLoop();
         }
       }
     });
@@ -221,7 +246,7 @@ function initApp() {
 
   function clearSession() {
     sound.setThrust(0);
-    keysDown.clear();
+    clearFlightInput();
     if (session) {
       session = null;
       scene.disposeSession();
@@ -236,6 +261,7 @@ function initApp() {
     menus.updateSave(save);
     menus.showScreen('title');
     scene.setCameraMode('title');
+    startLoop();
   }
 
   function enterMap() {
@@ -245,6 +271,7 @@ function initApp() {
     menus.updateSave(save);
     menus.showScreen('map');
     scene.setCameraMode('title');
+    startLoop();
   }
 
   function goToNextLevel() {
@@ -332,14 +359,13 @@ function initApp() {
       sound.setThrust(0);
       sound.playVictory();
       scene.emitVfx('victory', { x: session.ship.x, z: session.ship.z });
-      keysDown.clear();
+      clearFlightInput();
       lastResultVictory = true;
 
       const res = recordLevelResult(save, currentLevel.id, {
         stars: payload.stars,
         timeSec: payload.elapsedSec,
         score: payload.score,
-        probeFound: payload.probeFound,
         unlockIds: payload.unlockIds || [],
       });
       for (const id of res.newlyUnlocked) newlyUnlockedInRun.add(id);
@@ -357,7 +383,7 @@ function initApp() {
     } else if (type === 'failed') {
       sound.setThrust(0);
       sound.playFail();
-      keysDown.clear();
+      clearFlightInput();
       lastResultVictory = false;
 
       const unlockedItems = Array.from(newlyUnlockedInRun)
@@ -375,7 +401,7 @@ function initApp() {
     currentLevel = level;
     pausedByDialog = false;
     newlyUnlockedInRun = new Set();
-    keysDown.clear();
+    clearFlightInput();
     sound.setThrust(0);
 
     scene.disposeSession();
@@ -385,13 +411,14 @@ function initApp() {
 
     appState = 'briefing';
     hud.setVisible(false);
-    menus.showBriefing(level, save.levels[String(level.id)] || null);
+    menus.showBriefing(level);
+    startLoop();
   }
 
   function launchCurrentMission() {
     if (!session || appState !== 'briefing') return;
     unlockAudioOnGesture();
-    keysDown.clear();
+    clearFlightInput();
     appState = 'playing';
     menus.showScreen('none');
     hud.setVisible(true);
@@ -399,12 +426,14 @@ function initApp() {
     scene.syncSession(session, 0.016);
     scene.setCameraMode(cameraViewMode, currentLevel?.focusBodyId);
     hud.update(session.getHudSnapshot(), scene.projectToScreen, save.settings.sound, cameraViewMode);
+    canvas.focus({ preventScroll: true });
+    startLoop();
   }
 
   function enterPause() {
     if (appState !== 'playing' || !session) return;
     pausedByDialog = false;
-    keysDown.clear();
+    clearFlightInput();
     sound.setThrust(0);
     session.pause();
     appState = 'paused';
@@ -414,17 +443,19 @@ function initApp() {
   function resumeMission() {
     if (appState !== 'paused' || !session) return;
     pausedByDialog = false;
-    keysDown.clear();
+    clearFlightInput();
     session.resume();
     appState = 'playing';
     menus.showScreen('none');
+    canvas.focus({ preventScroll: true });
+    startLoop();
   }
 
   function restartMission() {
     if (!currentLevel) return;
     pausedByDialog = false;
     newlyUnlockedInRun = new Set();
-    keysDown.clear();
+    clearFlightInput();
     sound.setThrust(0);
 
     scene.disposeSession();
@@ -436,6 +467,8 @@ function initApp() {
     scene.syncSession(session, 0.016);
     scene.setCameraMode(cameraViewMode, currentLevel.focusBodyId);
     hud.update(session.getHudSnapshot(), scene.projectToScreen, save.settings.sound, cameraViewMode);
+    canvas.focus({ preventScroll: true });
+    startLoop();
   }
 
   function toggleCameraView() {
@@ -447,7 +480,7 @@ function initApp() {
   function pauseIfPlayingForDialog() {
     if (appState === 'playing' && session) {
       pausedByDialog = true;
-      keysDown.clear();
+      clearFlightInput();
       sound.setThrust(0);
       session.pause();
     }
@@ -476,7 +509,6 @@ function initApp() {
     'ArrowDown',
     'ArrowLeft',
     'ArrowRight',
-    'Tab',
   ]);
 
   function isEditableTarget(target) {
@@ -485,10 +517,29 @@ function initApp() {
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
   }
 
+  const FLIGHT_CODES = new Set([
+    'KeyW', 'KeyS', 'KeyA', 'KeyD', 'ShiftLeft', 'ShiftRight', ...PREVENT_SCROLL_CODES,
+  ]);
+
+  function queueFlightPress(code) {
+    if (code === 'Space') scanPressed = true;
+    if (code === 'ShiftLeft' || code === 'ShiftRight') dashPressed = true;
+  }
+
+  function clearFlightInput() {
+    keysDown.clear();
+    touchKeys.clear();
+    scanPressed = false;
+    dashPressed = false;
+    hud.clearTouchControls();
+  }
+
   window.addEventListener('keydown', (e) => {
     const code = e.code;
+    const activatesButton =
+      (code === 'Space' || code === 'Enter') && e.target?.closest?.('button, a[href], [role="button"]');
 
-    if (isEditableTarget(e.target)) return;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isEditableTarget(e.target)) return;
 
     // When native <dialog> is open, let native Escape close it; allow C to toggle Codex
     if (modals.isOpen()) {
@@ -503,6 +554,7 @@ function initApp() {
     }
 
     if (appState === 'briefing') {
+      if (activatesButton) return;
       if ((code === 'Space' || code === 'Enter') && !e.repeat) {
         e.preventDefault();
         sound.playClick();
@@ -521,9 +573,7 @@ function initApp() {
         sound.playClick();
         restartMission();
       } else if ((code === 'Space' || code === 'Enter') && !e.repeat) {
-        // Don't hijack Space/Enter if user specifically focused an unlock chip or another button
-        const active = document.activeElement;
-        if (active && active.classList?.contains('unlock-chip')) return;
+        if (activatesButton) return;
         e.preventDefault();
         sound.playClick();
         if (lastResultVictory) {
@@ -566,11 +616,12 @@ function initApp() {
     }
 
     if (appState === 'playing') {
+      if (activatesButton) return;
       if (PREVENT_SCROLL_CODES.has(code)) {
         e.preventDefault();
       }
 
-      if (code === 'Tab' && !e.repeat) {
+      if (code === 'KeyV' && !e.repeat) {
         sound.playClick();
         toggleCameraView();
         return;
@@ -592,7 +643,10 @@ function initApp() {
         return;
       }
 
-      keysDown.add(code);
+      if (FLIGHT_CODES.has(code)) {
+        if (!e.repeat) queueFlightPress(code);
+        keysDown.add(code);
+      }
     }
   });
 
@@ -601,27 +655,40 @@ function initApp() {
   });
 
   window.addEventListener('blur', () => {
-    keysDown.clear();
+    clearFlightInput();
     sound.setThrust(0);
   });
 
   // ---------------- Resize & M4 Thermal Visibility Pause ----------------
   window.addEventListener('resize', () => {
     scene.resize();
+    requestFrame();
   });
 
-  let rafId = 0;
-  let lastFrameTime = 0;
+  function isFlightKeyHeld(code) {
+    if (keysDown.has(code)) return true;
+    for (const touchCode of touchKeys.values()) {
+      if (touchCode === code) return true;
+    }
+    return false;
+  }
 
   function readFlightInput() {
-    return {
-      thrust: keysDown.has('KeyW') || keysDown.has('ArrowUp'),
-      brake: keysDown.has('KeyS') || keysDown.has('ArrowDown'),
-      left: keysDown.has('KeyA') || keysDown.has('ArrowLeft'),
-      right: keysDown.has('KeyD') || keysDown.has('ArrowRight'),
-      dash: keysDown.has('ShiftLeft') || keysDown.has('ShiftRight'),
-      scan: keysDown.has('Space'),
+    const input = {
+      thrust: isFlightKeyHeld('KeyW') || isFlightKeyHeld('ArrowUp'),
+      brake: isFlightKeyHeld('KeyS') || isFlightKeyHeld('ArrowDown'),
+      left: isFlightKeyHeld('KeyA') || isFlightKeyHeld('ArrowLeft'),
+      right: isFlightKeyHeld('KeyD') || isFlightKeyHeld('ArrowRight'),
+      dash: dashPressed || isFlightKeyHeld('ShiftLeft') || isFlightKeyHeld('ShiftRight'),
+      scanPressed,
     };
+    scanPressed = false;
+    dashPressed = false;
+    return input;
+  }
+
+  function isSceneFrozen() {
+    return appState === 'paused' || appState === 'result' || pausedByDialog;
   }
 
   function tick(now) {
@@ -634,28 +701,31 @@ function initApp() {
     if (session) {
       if (appState === 'playing' && !pausedByDialog) {
         const snapshot = session.step(dt, readFlightInput());
-        sound.setThrust(session.ship?.thrustLevel || 0);
-        scene.syncSession(session, dt);
-        hud.update(snapshot, scene.projectToScreen, save.settings.sound, cameraViewMode);
+        sound.setThrust(appState === 'playing' ? session.ship.thrustLevel : 0);
+        scene.syncSession(session, dt, snapshot.activePrimaryTarget);
+        if (appState === 'playing') {
+          hud.update(snapshot, scene.projectToScreen, save.settings.sound, cameraViewMode);
+        }
       } else if (appState === 'briefing') {
-        session.step(dt, {});
         scene.syncSession(session, dt);
       }
     } else {
       titleSimTime += dt * 0.65;
-      scene.syncSolarSystem(titleSimTime);
+      scene.syncSolarSystem(titleSimTime, dt);
     }
 
-    const renderDt = appState === 'paused' || pausedByDialog ? 0 : dt;
-    scene.render(renderDt);
+    const frozen = isSceneFrozen();
+    scene.render(frozen ? 0 : dt);
+    if (!frozen) requestFrame();
+  }
 
-    rafId = requestAnimationFrame(tick);
+  function requestFrame() {
+    if (!rafId && !document.hidden) rafId = requestAnimationFrame(tick);
   }
 
   function startLoop() {
-    if (rafId || document.hidden) return;
     lastFrameTime = 0;
-    rafId = requestAnimationFrame(tick);
+    requestFrame();
   }
 
   function stopLoop() {
@@ -668,7 +738,7 @@ function initApp() {
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      keysDown.clear();
+      clearFlightInput();
       sound.setThrust(0);
       sound.suspend();
       stopLoop();

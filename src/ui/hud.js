@@ -97,47 +97,47 @@ export function createHud(callbacks = {}) {
   codexBtn?.addEventListener('click', () => callbacks.onOpenCodex?.());
   pauseBtn?.addEventListener('click', () => callbacks.onPause?.());
 
-  // Wire compact mobile touch controls -> synthetic KeyboardEvents on window
-  if (touchControlsEl) {
-    const activeTouchKeys = new Map();
-    const dispatchKey = (type, code) => {
-      try {
-        const keyMap = {
-          KeyW: 'w',
-          KeyA: 'a',
-          KeyS: 's',
-          KeyD: 'd',
-          ShiftLeft: 'Shift',
-          Space: ' ',
-        };
-        window.dispatchEvent(
-          new KeyboardEvent(type, { code, key: keyMap[code] || code, bubbles: true })
-        );
-      } catch {
-        // Ignore synthetic event errors
-      }
-    };
+  const pressedPointers = new Map();
 
-    touchControlsEl.querySelectorAll('[data-key]').forEach((btn) => {
-      const code = btn.dataset.key;
-      const release = (e) => {
-        if (!activeTouchKeys.has(e.pointerId)) return;
-        activeTouchKeys.delete(e.pointerId);
-        btn.classList.remove('is-pressed');
-        dispatchKey('keyup', code);
-      };
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        btn.setPointerCapture?.(e.pointerId);
-        activeTouchKeys.set(e.pointerId, code);
-        btn.classList.add('is-pressed');
-        dispatchKey('keydown', code);
-      });
-      btn.addEventListener('pointerup', release);
-      btn.addEventListener('pointercancel', release);
-      btn.addEventListener('lostpointercapture', release);
-    });
+  function clearTouchControls() {
+    for (const button of pressedPointers.values()) button.classList.remove('is-pressed');
+    pressedPointers.clear();
   }
+
+  touchControlsEl?.querySelectorAll('[data-key]').forEach((button) => {
+    const code = button.dataset.key;
+    const release = (event) => {
+      if (pressedPointers.get(event.pointerId) !== button) return;
+      pressedPointers.delete(event.pointerId);
+      if (![...pressedPointers.values()].includes(button)) button.classList.remove('is-pressed');
+      callbacks.onTouchInput?.(code, event.pointerId, false);
+    };
+    button.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      button.setPointerCapture(event.pointerId);
+      pressedPointers.set(event.pointerId, button);
+      button.classList.add('is-pressed');
+      callbacks.onTouchInput?.(code, event.pointerId, true);
+    });
+    button.addEventListener('pointerup', release);
+    button.addEventListener('pointercancel', release);
+    button.addEventListener('lostpointercapture', release);
+  });
+
+  let bottomLeftRect = null;
+  const pointerWidths = new WeakMap();
+  const layoutObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.target === bottomLeftCluster) {
+        bottomLeftRect = null;
+      } else {
+        pointerWidths.set(entry.target, entry.borderBoxSize?.[0]?.inlineSize || entry.contentRect.width + 20);
+      }
+    }
+  });
+  if (bottomLeftCluster) layoutObserver.observe(bottomLeftCluster);
+  window.addEventListener('resize', () => { bottomLeftRect = null; });
 
   // Pooled offscreen directional pointer DOM elements
   const pointerPool = [];
@@ -159,6 +159,7 @@ export function createHud(callbacks = {}) {
 
     el.append(arrow, label, dist);
     targetPointersEl?.appendChild(el);
+    layoutObserver.observe(el);
     const entry = { el, arrow, label, dist };
     pointerPool[index] = entry;
     return entry;
@@ -253,6 +254,7 @@ export function createHud(callbacks = {}) {
   }
 
   function setVisible(bool) {
+    bottomLeftRect = null;
     visible = Boolean(bool);
     if (hudRoot) hudRoot.hidden = !visible;
     if (!visible) {
@@ -518,8 +520,9 @@ export function createHud(callbacks = {}) {
     const cx = vw / 2;
     const cy = vh / 2;
 
-    // Measure bottom-left HUD panel so pointers never overlap it
-    const blRect = bottomLeftCluster ? bottomLeftCluster.getBoundingClientRect() : null;
+    // Re-measure only when the viewport or panel dimensions change.
+    if (bottomLeftCluster && !bottomLeftRect) bottomLeftRect = bottomLeftCluster.getBoundingClientRect();
+    const blRect = bottomLeftRect;
     const blAvoidRight = blRect && blRect.width > 0 ? blRect.right + 14 : 0;
     const blAvoidTop = blRect && blRect.height > 0 ? blRect.top - 18 : vh;
 
@@ -574,16 +577,11 @@ export function createHud(callbacks = {}) {
 
       if (inBounds) continue;
 
-      let dx = proj.x - cx;
-      let dy = proj.y - cy;
-      if (proj.inFront === false) {
-        dx = -dx;
-        dy = -dy;
-      }
-
-      const len = Math.hypot(dx, dy) || 1;
-      const ux = dx / len;
-      const uy = dy / len;
+      const dx = proj.x - cx;
+      const dy = proj.y - cy;
+      const len = Math.hypot(dx, dy);
+      const ux = len > 0.001 ? dx / len : 0;
+      const uy = len > 0.001 ? dy / len : 1;
 
       const halfW = Math.max(60, cx - padX);
       const halfHTop = Math.max(60, cy - padTop);
@@ -609,7 +607,7 @@ export function createHud(callbacks = {}) {
       node.label.textContent = item.label;
       node.dist.textContent = distText;
 
-      const pillHalfW = Math.min(104, Math.max(58, (node.el.offsetWidth || 160) * 0.5 + 8));
+      const pillHalfW = Math.min(104, Math.max(58, (pointerWidths.get(node.el) || 192) / 2 + 8));
       const pillHalfH = 16;
       px = Math.max(pillHalfW + 8, Math.min(vw - pillHalfW - 8, px));
       py = Math.max(padTop, Math.min(vh - padBottom, py));
@@ -824,6 +822,7 @@ export function createHud(callbacks = {}) {
 
   return {
     setVisible,
+    clearTouchControls,
     update,
     spawnCallout,
     showPhaseBanner,

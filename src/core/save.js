@@ -1,4 +1,23 @@
-export const SAVE_KEY = 'solaris-odyssey-save-v1';
+import { LEVELS, getLevelById } from '../game/levels.js';
+
+export const SAVE_KEY = 'solaris-odyssey-save-v2';
+const LEGACY_SAVE_KEY = 'solaris-odyssey-save-v1';
+
+// The two campaigns both wrote v1 with numbered slots. Each completed
+// mission atomically wrote its dossier unlocks, which identify the layout.
+const EIGHT_STAGE_CAMPAIGN = [
+  ['earth-moon', 'apollo11', ['earth', 'moon']],
+  ['venus', 'magellan', ['venus']],
+  ['mars', 'ingenuity', ['mars']],
+  ['asteroid-belt', 'bepicolombo', ['mercury']],
+  ['jupiter', 'juno', ['jupiter', 'io', 'europa', 'ganymede', 'callisto']],
+  ['saturn', 'cassini', ['saturn']],
+  [null, 'voyager2', ['uranus', 'neptune']],
+  [null, 'parker', ['comet', 'sun', 'pluto']],
+];
+const TWELVE_STAGE_CAMPAIGN = LEVELS.map((level) => [
+  level.saveId, level.hiddenProbeId, level.unlockBodyIds,
+]);
 
 export const DEFAULT_SETTINGS = {
   sound: true,
@@ -24,27 +43,31 @@ function resolveStorage(storage) {
 
 function createEmptySave() {
   return {
-    version: 1,
+    version: 2,
     levels: {},
     unlockedCodex: [],
     settings: { ...DEFAULT_SETTINGS },
   };
 }
 
-function normalizeSave(raw) {
+function normalizeSave(raw, { legacy = false } = {}) {
   const base = createEmptySave();
   if (!raw || typeof raw !== 'object') return base;
 
   if (raw.levels && typeof raw.levels === 'object') {
-    for (const [key, val] of Object.entries(raw.levels)) {
+    const keys = legacy
+      ? Object.keys(raw.levels).filter((key) => /^[1-9]\d*$/.test(key))
+      : LEVELS.map((level) => level.saveId);
+    for (const key of keys) {
+      const val = raw.levels[key];
       if (!val || typeof val !== 'object') continue;
       base.levels[key] = {
         completed: Boolean(val.completed),
         stars: Math.max(0, Math.min(3, Math.floor(Number(val.stars) || 0))),
         bestTimeSec: Number.isFinite(val.bestTimeSec) ? val.bestTimeSec : null,
         bestScore: Number.isFinite(val.bestScore) ? Math.max(0, Math.floor(val.bestScore)) : 0,
-        probeFound: Boolean(val.probeFound),
       };
+      if (legacy) base.levels[key].probeFound = Boolean(val.probeFound);
     }
   }
 
@@ -73,13 +96,46 @@ function normalizeSave(raw) {
   return base;
 }
 
+function migrateLegacySave(raw) {
+  const save = normalizeSave(raw, { legacy: true });
+  const records = save.levels;
+  const unlocked = new Set(save.unlockedCodex);
+  const fitsCampaign = (campaign) => Object.entries(records).every(([id, record]) => {
+    const stage = campaign[Number(id) - 1];
+    return Boolean(stage) &&
+      (!record.completed || stage[2].every((body) => unlocked.has(body))) &&
+      (!record.probeFound || unlocked.has(stage[1]));
+  });
+  const fitsEight = fitsCampaign(EIGHT_STAGE_CAMPAIGN);
+  const fitsTwelve = fitsCampaign(TWELVE_STAGE_CAMPAIGN);
+  const campaign = fitsEight === fitsTwelve
+    ? EIGHT_STAGE_CAMPAIGN.slice(0, 1)
+    : fitsEight
+      ? EIGHT_STAGE_CAMPAIGN
+      : TWELVE_STAGE_CAMPAIGN;
+
+  save.levels = {};
+  for (const [id, record] of Object.entries(records)) {
+    const saveId = campaign[Number(id) - 1]?.[0];
+    if (saveId) save.levels[saveId] = record;
+  }
+  return save;
+}
+
+export function getLevelRecord(save, level) {
+  return save.levels?.[level.saveId];
+}
+
 export function loadSave(storage) {
   const target = resolveStorage(storage);
   if (!target) return createEmptySave();
   try {
     const raw = target.getItem(SAVE_KEY);
-    if (!raw) return createEmptySave();
-    return normalizeSave(JSON.parse(raw));
+    if (raw) return normalizeSave(JSON.parse(raw));
+    const legacy = target.getItem(LEGACY_SAVE_KEY);
+    if (!legacy) return createEmptySave();
+    // Keep the original as a backup, including scores for redesigned or ambiguous stages.
+    return writeSave(migrateLegacySave(JSON.parse(legacy)), target);
   } catch {
     return createEmptySave();
   }
@@ -117,16 +173,17 @@ export function unlockCodexIds(save, ids = []) {
 export function recordLevelResult(
   save,
   levelId,
-  { stars = 1, timeSec = 0, score = 0, probeFound = false, unlockIds = [] } = {}
+  { stars = 1, timeSec = 0, score = 0, unlockIds = [] } = {}
 ) {
   if (!save.levels || typeof save.levels !== 'object') save.levels = {};
-  const key = String(levelId);
+  const level = getLevelById(levelId);
+  if (!level) throw new RangeError(`Unknown level: ${levelId}`);
+  const key = level.saveId;
   const prev = save.levels[key] || {
     completed: false,
     stars: 0,
     bestTimeSec: null,
     bestScore: 0,
-    probeFound: false,
   };
 
   const clampedStars = Math.max(0, Math.min(3, Math.floor(Number(stars) || 0)));
@@ -143,7 +200,6 @@ export function recordLevelResult(
           ? cleanTime
           : Math.min(prev.bestTimeSec, cleanTime),
     bestScore: Math.max(prev.bestScore, cleanScore),
-    probeFound: Boolean(prev.probeFound || probeFound),
   };
 
   save.levels[key] = updatedRecord;
@@ -156,6 +212,7 @@ export function resetSave(storage) {
   if (target) {
     try {
       if (typeof target.removeItem === 'function') {
+        target.removeItem(LEGACY_SAVE_KEY);
         target.removeItem(SAVE_KEY);
       } else {
         target.setItem(SAVE_KEY, JSON.stringify(createEmptySave()));

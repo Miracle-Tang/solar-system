@@ -14,7 +14,7 @@
 </head>
 <body>
   <!-- Full-viewport 3D Solar System Canvas -->
-  <canvas id="stage" role="img" aria-label="SOLARIS 3D 太阳系星际航行画布"></canvas>
+  <canvas id="stage" tabindex="-1" role="img" aria-label="SOLARIS 3D 太阳系星际航行画布"></canvas>
 
   <!-- Subtle atmospheric & damage edge vignette -->
   <div id="damageVignette" aria-hidden="true"></div>
@@ -271,7 +271,7 @@
       </div>
 
       <div class="hud-tools glass-panel" role="toolbar" aria-label="飞行工具栏">
-        <button id="hudViewBtn" type="button" class="hud-tool-btn" title="切换视角 (Tab)" aria-label="切换视角">
+        <button id="hudViewBtn" type="button" class="hud-tool-btn" title="切换视角 (V)" aria-label="切换视角">
           <span class="hud-tool-icon" aria-hidden="true">⌖</span>
           <span class="hud-tool-text" id="hudViewLabel">追踪</span>
         </button>
@@ -350,7 +350,7 @@
       <span class="dot-sep">·</span>
       <span><kbd>Space</kbd> 扫描</span>
       <span class="dot-sep">·</span>
-      <span><kbd>Tab</kbd> 视角</span>
+      <span><kbd>V</kbd> 视角</span>
     </div>
 
     <!-- Coarse-Pointer Only Compact Touch Controls (Hidden on Desktop) -->
@@ -571,7 +571,7 @@
           <div class="help-item"><div class="help-keys"><kbd>S</kbd> / <kbd>↓</kbd></div><div><strong>惯性制动</strong><p>约 0.4 秒内稳速急刹，告别太空漂移</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>Shift</kbd></div><div><strong>曲速冲刺</strong><p>爆发加速并短时穿透热浪与碎石边缘</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>Space</kbd></div><div><strong>深空扫描脉冲</strong><p>激活信标、采样点与隐藏历史探测器</p></div></div>
-          <div class="help-item"><div class="help-keys"><kbd>Tab</kbd></div><div><strong>双视角切换</strong><p>在近距追踪与高空战术俯瞰间平滑切换</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>V</kbd></div><div><strong>双视角切换</strong><p>在近距追踪与高空战术俯瞰间平滑切换</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>C</kbd></div><div><strong>深空档案</strong><p>随时翻阅已解锁的 NASA 天体与彩蛋</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>R</kbd> / <kbd>Esc</kbd></div><div><strong>重开与暂停</strong><p>一键重开当前星域或唤出暂停菜单</p></div></div>
         </div>

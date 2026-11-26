@@ -1,5 +1,6 @@
 import { ALL_CODEX, CODEX_BY_ID, BODIES, PROBES } from '../core/codexData.js';
 import { LEVELS, getLevelById } from '../game/levels.js';
+import { getLevelRecord } from '../core/save.js';
 
 const BODY_MAP = new Map(BODIES.map((b) => [b.id, b]));
 const CHAPTER_ROMAN = { 1: 'I', 2: 'II', 3: 'III' };
@@ -306,17 +307,17 @@ export function createMenus(callbacks = {}) {
 
   function isLevelUnlocked(level, index, save) {
     if (index === 0 || save?.settings?.unlockAll) return true;
-    const rec = save?.levels?.[String(level.id)];
+    const rec = getLevelRecord(save, level);
     if (rec?.completed) return true;
     const prevLevel = LEVELS[index - 1];
     if (!prevLevel) return true;
-    return Boolean(save?.levels?.[String(prevLevel.id)]?.completed);
+    return Boolean(getLevelRecord(save, prevLevel)?.completed);
   }
 
   function getContinueLevel(save) {
     for (let i = 0; i < LEVELS.length; i++) {
       const lv = LEVELS[i];
-      if (!save?.levels?.[String(lv.id)]?.completed) {
+      if (!getLevelRecord(save, lv)?.completed) {
         return { level: lv, index: i, hasProgress: i > 0 };
       }
     }
@@ -329,6 +330,7 @@ export function createMenus(callbacks = {}) {
     mapLevelGrid.innerHTML = '';
 
     const nextInfo = getContinueLevel(save);
+    const unlockedIds = new Set(save.unlockedCodex);
 
     LEVELS.forEach((level, index) => {
       const chapter = getLevelChapter(level, index);
@@ -336,7 +338,7 @@ export function createMenus(callbacks = {}) {
         return;
       }
 
-      const rec = save?.levels?.[String(level.id)] || null;
+      const rec = getLevelRecord(save, level) || null;
       const unlocked = isLevelUnlocked(level, index, save);
       const isNext = !nextInfo.allCleared && nextInfo.level?.id === level.id;
       const focusId = getFocusBodyId(level);
@@ -418,10 +420,11 @@ export function createMenus(callbacks = {}) {
           rec?.bestTimeSec != null ? formatTime(rec.bestTimeSec) : formatTime(level.recommendedTimeSec);
         timeSpan.title = rec?.bestTimeSec != null ? '最佳用时' : '推荐时限';
 
+        const foundProbe = unlockedIds.has(level.hiddenProbeId);
         const relic = document.createElement('span');
-        relic.className = `relic-badge${rec?.probeFound ? ' is-found' : ''}`;
+        relic.className = `relic-badge${foundProbe ? ' is-found' : ''}`;
         relic.textContent = '◆';
-        relic.title = rec?.probeFound ? '已扫描隐藏历史探测器彩蛋' : '隐藏历史探测器尚未发现';
+        relic.title = foundProbe ? '已扫描隐藏历史探测器彩蛋' : '隐藏历史探测器尚未发现';
 
         metaRight.append(timeSpan, relic);
         footer.append(starsWrap, metaRight);
@@ -446,7 +449,6 @@ export function createMenus(callbacks = {}) {
 
   function updateSave(save) {
     currentSave = save || currentSave;
-    const levelsRec = currentSave.levels || {};
     const unlockedIds = new Set(currentSave.unlockedCodex || []);
 
     let totalStars = 0;
@@ -454,10 +456,10 @@ export function createMenus(callbacks = {}) {
     let completedCount = 0;
 
     for (const lv of LEVELS) {
-      const rec = levelsRec[String(lv.id)];
+      const rec = getLevelRecord(currentSave, lv);
       if (rec?.completed) completedCount += 1;
       totalStars += Math.max(0, Math.min(3, Number(rec?.stars) || 0));
-      if (rec?.probeFound) totalProbes += 1;
+      if (unlockedIds.has(lv.hiddenProbeId)) totalProbes += 1;
     }
 
     const maxStars = LEVELS.length * 3;
@@ -501,9 +503,9 @@ export function createMenus(callbacks = {}) {
     renderMapCards(currentSave);
   }
 
-  function showBriefing(level, levelRecord) {
+  function showBriefing(level) {
     if (!level) return;
-    const rec = levelRecord || currentSave?.levels?.[String(level.id)] || null;
+    const rec = getLevelRecord(currentSave, level);
     const idx = Math.max(0, LEVELS.findIndex((l) => l.id === level.id));
     const numStr = getStageNumStr(level, idx);
     const focusId = getFocusBodyId(level);
@@ -574,7 +576,7 @@ export function createMenus(callbacks = {}) {
     }
 
     if (briefingRelicStatus) {
-      if (rec?.probeFound) {
+      if (currentSave.unlockedCodex.includes(level.hiddenProbeId)) {
         briefingRelicStatus.textContent = '◆ 已解锁';
         briefingRelicStatus.style.color = 'var(--violet)';
       } else {
@@ -704,12 +706,11 @@ export function createMenus(callbacks = {}) {
 
     // Campaign / Codex 100% Milestone celebration
     if (resultMilestone) {
-      const levelsRec = currentSave?.levels || {};
       const unlockedSet = new Set(currentSave?.unlockedCodex || []);
       const allCleared =
-        victory && LEVELS.every((lv) => lv.id === level?.id || levelsRec[String(lv.id)]?.completed);
+        victory && LEVELS.every((lv) => lv.id === level?.id || getLevelRecord(currentSave, lv)?.completed);
       const totalStars = LEVELS.reduce(
-        (acc, lv) => acc + Math.max(lv.id === level?.id ? stars : 0, Number(levelsRec[String(lv.id)]?.stars) || 0),
+        (acc, lv) => acc + Math.max(lv.id === level?.id ? stars : 0, Number(getLevelRecord(currentSave, lv)?.stars) || 0),
         0
       );
       const allStars = victory && totalStars >= LEVELS.length * 3;

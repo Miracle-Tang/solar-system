@@ -9,7 +9,7 @@ A true 3D keyboard-piloted Solar System stage adventure built with **Three.js + 
 ## Highlights
 
 - **Cinematic True-3D Solar System**: Procedural offscreen Canvas textures (albedo, bump, roughness, clouds, night city lights) paired with custom GLSL shaders—boiling granulated Sun with 3D prominence arcs, Earth day/night city-light terminator & Rayleigh halo, turbulent domain-warped Jupiter with Great Red Spot, Saturn rings with real geometric planet-shadow projection & Cassini Division, amber-haze Titan & tiger-stripe Enceladus, 98°-tilted Uranus, Pluto's Tombaugh Regio heart plain, dual ion/dust comet tails, and `InstancedMesh` Main Asteroid Belt, Saturn Ring Pebbles, and outer Kuiper Belt.
-- **Accessible Arcade-Sim Flight & Micro-Details**: Locked XZ-plane navigation with 3D roll banking, twin glowing engine ribbon trails, forward retro-brake jets, world-space holographic compass chevron, active inertial braking (`S` / `↓` stops cleanly in ~0.4s), softened gravity wells with natural tangential slingshot boosts, 3-bar regenerating ion shields, `Shift` warp dashes, `Tab` Chase / Tactical dual camera modes, and pooled 3D→2D floating telemetry callouts.
+- **Accessible Arcade-Sim Flight & Micro-Details**: Locked XZ-plane navigation with 3D roll banking, twin glowing engine ribbon trails, forward retro-brake jets, world-space holographic compass chevron, active inertial braking (`S` / `↓` stops cleanly in ~0.4s), softened gravity wells with natural tangential slingshot boosts, 3-bar regenerating ion shields, `Shift` warp dashes, `V` Chase / Tactical dual camera modes, and pooled 3D→2D floating telemetry callouts.
 - **12 Multi-Phase Solar Sectors (3 Chapters · 36 Stars)**:
   - **Chapter I · Inner Solar System**: `01 Earth–Moon Launch` → `02 Mercury Solar Scorch` → `03 Venus Golden Storm` → `04 Mars Relay Corridor`
   - **Chapter II · Gas Giant Corridor**: `05 Asteroid Belt Crossing` → `06 Jupiter Gravity Slingshot` → `07 Saturn Ring Waltz` → `08 Titan Haze Descent`
@@ -27,7 +27,7 @@ A true 3D keyboard-piloted Solar System stage adventure built with **Three.js + 
 | `S` / `↓` | Inertial brake (rapid stabilization) |
 | `Shift` | Warp dash (speed burst + brief hazard immunity) |
 | `Space` | Deep-space scan pulse (beacons, samples & hidden probes) |
-| `Tab` | Toggle Chase / Tactical camera view |
+| `V` | Toggle Chase / Tactical camera view |
 | `C` | Open / close Deep-Space Codex (auto-pauses gameplay) |
 | `R` | Quick restart current stage |
 | `P` / `Esc` | Pause menu / close dialog |
@@ -58,7 +58,13 @@ npm run preview
 
 # Run Node native unit tests (orbits, flight physics, 12-stage campaign & 30-entry codex)
 npm test
+
+# Install Playwright Chromium (optional on macOS with Chrome) and test the production build
+npx playwright install chromium
+npm run test:e2e
 ```
+
+The game migrates identifiable mission records on first load and keeps unlocked dossiers and settings. The original browser save keeps records for redesigned missions and any results whose mission cannot be identified reliably.
 
 > **GitHub Pages Auto-Deploy**: `.github/workflows/deploy-pages.yml` automatically tests, builds `dist/`, and deploys to GitHub Pages on every push to `main` (set `Settings → Pages → Build and deployment → Source` to **GitHub Actions**).
 

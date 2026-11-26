@@ -37,6 +37,14 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
+      - name: Install Chromium for browser tests
+        run: npx playwright install chromium
+
+      - name: Run browser tests
+        run: node tests/browser.e2e.mjs
+        env:
+          USE_SWIFTSHADER: '1'
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

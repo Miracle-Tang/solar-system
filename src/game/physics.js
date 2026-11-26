@@ -231,9 +231,8 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
   // Energy recharge / deep-space drain
   if (ship.dashTimer <= 0) {
     if (energyDrainPerSec > 0) {
-      // Gentle drain in deep-space warp sector (retains minimum floor so player is never soft-locked)
-      const netRate = SHIP_CONFIG.energyRegen * 0.35 - energyDrainPerSec;
-      ship.energy = clamp(ship.energy + netRate * safeDt, 15, ship.maxEnergy);
+      // Cold sectors suspend passive recharge. The drain stops at 15 energy.
+      if (ship.energy > 15) ship.energy = Math.max(15, ship.energy - energyDrainPerSec * safeDt);
     } else {
       ship.energy = clamp(ship.energy + SHIP_CONFIG.energyRegen * safeDt, 0, ship.maxEnergy);
     }
@@ -364,19 +363,6 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
         const falloff = clamp(1 - dist / ((h.radius || 22) * 1.15), 0.25, 1);
         ship.vx += (h.forceX || 0) * falloff * safeDt;
         ship.vz += (h.forceZ || 0) * falloff * safeDt;
-      }
-    } else if (h.type === 'boost_ring') {
-      const dist = Math.hypot(ship.x - h.x, ship.z - h.z);
-      if (dist <= (h.radius || 9) && ship.boostTimer < 3.6) {
-        ship.boostTimer = h.duration || 4.8;
-        ship.boostMaxSpeed = h.boostSpeed || 54;
-        const dirX = Number.isFinite(h.dirX) ? h.dirX : ship.forwardX;
-        const dirZ = Number.isFinite(h.dirZ) ? h.dirZ : ship.forwardZ;
-        const mag = Math.hypot(dirX, dirZ) || 1;
-        ship.vx = (dirX / mag) * ship.boostMaxSpeed;
-        ship.vz = (dirZ / mag) * ship.boostMaxSpeed;
-        ship.energy = clamp(ship.energy + 35, 0, ship.maxEnergy);
-        events.push({ type: 'boost', id: h.id, x: ship.x, z: ship.z });
       }
     } else if (h.type === 'heatwave' && h.active) {
       const dist = Math.hypot(ship.x - h.x, ship.z - h.z);
