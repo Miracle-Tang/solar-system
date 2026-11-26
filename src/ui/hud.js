@@ -73,6 +73,8 @@ export function createHud(callbacks = {}) {
 
   const shieldValEl = document.getElementById('hudShieldVal');
   const shieldBarsEl = document.getElementById('hudShieldBars');
+  const flightStateEl = document.getElementById('hudFlightState');
+  const energyTrackEl = document.getElementById('hudEnergyTrack');
   const energyValEl = document.getElementById('hudEnergyVal');
   const energyBarEl = document.getElementById('hudEnergyBar');
   const speedValEl = document.getElementById('hudSpeedVal');
@@ -82,6 +84,9 @@ export function createHud(callbacks = {}) {
 
   const keyHintEl = document.getElementById('hudKeyHint');
   const scanPromptEl = document.getElementById('hudScanPrompt');
+  const scanPromptTextEl = document.getElementById('hudScanPromptText');
+  const dockBarEl = document.getElementById('hudDockBar');
+  const dockFillEl = document.getElementById('hudDockFill');
   const targetPointersEl = document.getElementById('targetPointers');
   const floatingCalloutsEl = document.getElementById('floatingCallouts');
   const phaseBannerEl = document.getElementById('phaseBanner');
@@ -160,7 +165,17 @@ export function createHud(callbacks = {}) {
     el.append(arrow, label, dist);
     targetPointersEl?.appendChild(el);
     layoutObserver.observe(el);
-    const entry = { el, arrow, label, dist };
+    const entry = {
+      el,
+      arrow,
+      label,
+      dist,
+      lastClass: 'target-pointer',
+      lastLabel: '',
+      lastDist: '',
+      lastTransform: '',
+      lastArrowTransform: '',
+    };
     pointerPool[index] = entry;
     return entry;
   }
@@ -176,7 +191,7 @@ export function createHud(callbacks = {}) {
     el.className = 'floating-callout tone-cyan';
     el.hidden = true;
     floatingCalloutsEl?.appendChild(el);
-    const entry = { el, timer: null };
+    const entry = { el, timer: null, anim: null, x: 0, y: 0, expiresAt: 0 };
     calloutPool[index] = entry;
     return entry;
   }
@@ -187,8 +202,20 @@ export function createHud(callbacks = {}) {
         clearTimeout(c.timer);
         c.timer = null;
       }
+      if (c.anim) {
+        c.anim.cancel();
+        c.anim = null;
+      }
+      c.expiresAt = 0;
       c.el.hidden = true;
     }
+  }
+
+  function isReducedMotionActive() {
+    return (
+      document.body.classList.contains('reduced-motion') ||
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
+    );
   }
 
   function spawnCallout(screenX, screenY, text, tone = 'cyan') {
@@ -197,9 +224,24 @@ export function createHud(callbacks = {}) {
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const x = Math.max(58, Math.min(vw - 58, screenX));
-    const y = Math.max(70, Math.min(vh - 76, screenY));
+    let x = Math.max(64, Math.min(vw - 64, screenX));
+    let y = Math.max(70, Math.min(vh - 76, screenY));
     const safeTone = VALID_TONES.has(tone) ? tone : 'cyan';
+
+    // De-overlap against recent active callouts so combo pickups stack cleanly
+    const now = performance.now();
+    for (let pass = 0; pass < 5; pass++) {
+      let collided = false;
+      for (const other of calloutPool) {
+        if (other.el.hidden || now > other.expiresAt) continue;
+        if (Math.abs(x - other.x) < 118 && Math.abs(y - other.y) < 30) {
+          y = Math.max(66, other.y - 30);
+          collided = true;
+          break;
+        }
+      }
+      if (!collided) break;
+    }
 
     const entry = ensureCalloutNode(calloutCursor);
     calloutCursor = (calloutCursor + 1) % MAX_CALLOUTS;
@@ -208,19 +250,46 @@ export function createHud(callbacks = {}) {
       clearTimeout(entry.timer);
       entry.timer = null;
     }
+    if (entry.anim) {
+      entry.anim.cancel();
+      entry.anim = null;
+    }
 
+    entry.x = x;
+    entry.y = y;
+    entry.expiresAt = now + 680;
     entry.el.hidden = false;
     entry.el.className = `floating-callout tone-${safeTone}`;
     entry.el.textContent = String(text);
     entry.el.style.left = `${Math.round(x)}px`;
     entry.el.style.top = `${Math.round(y)}px`;
-    entry.el.style.animation = 'none';
-    void entry.el.offsetWidth;
-    entry.el.style.animation = '';
+
+    if (typeof entry.el.animate === 'function') {
+      const reduced = isReducedMotionActive();
+      const keyframes = reduced
+        ? [
+            { opacity: 0, transform: 'translate(-50%, -100%)' },
+            { opacity: 1, transform: 'translate(-50%, -100%)', offset: 0.16 },
+            { opacity: 1, transform: 'translate(-50%, -100%)', offset: 0.8 },
+            { opacity: 0, transform: 'translate(-50%, -100%)' },
+          ]
+        : [
+            { opacity: 0, transform: 'translate(-50%, -20%) scale(0.88)' },
+            { opacity: 1, transform: 'translate(-50%, -62%) scale(1.04)', offset: 0.18 },
+            { opacity: 0.95, transform: 'translate(-50%, -135%) scale(1)', offset: 0.75 },
+            { opacity: 0, transform: 'translate(-50%, -185%) scale(0.96)' },
+          ];
+      entry.anim = entry.el.animate(keyframes, {
+        duration: 940,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'forwards',
+      });
+    }
 
     entry.timer = setTimeout(() => {
       entry.el.hidden = true;
       entry.timer = null;
+      entry.anim = null;
     }, 960);
   }
 
@@ -236,15 +305,89 @@ export function createHud(callbacks = {}) {
   let hasFlown = false;
   let bannerTimer = null;
   let toastTimer = null;
+  let deniedTimer = null;
   let radarDpr = 1;
+  let radarBgCanvas = null;
+  let radarBgDpr = 0;
+  let lastRadarDrawMs = 0;
+
+  let lastPhaseTitle = '';
+  let lastPhaseProgText = '';
+  let lastPhaseBarPct = -1;
+  let lastScanKey = '';
+  let lastDockPct = -1;
+  let lastTimerText = '';
+  let lastTimerTone = '';
+  let lastScoreText = '';
+  let lastComboVal = -1;
+  let lastComboPct = -1;
+  let lastEnergyPct = -1;
+  let lastEnergyLow = null;
+  let lastDashing = null;
+  let lastSpeedText = '';
+  let lastSpeedTone = '';
+  let lastStardustText = '';
+  let lastRelicKey = '';
+  let lastFlightStateKey = '';
+
+  function resetValueCaches() {
+    lastPhaseTitle = '';
+    lastPhaseProgText = '';
+    lastPhaseBarPct = -1;
+    lastScanKey = '';
+    lastDockPct = -1;
+    lastTimerText = '';
+    lastTimerTone = '';
+    lastScoreText = '';
+    lastComboVal = -1;
+    lastComboPct = -1;
+    lastEnergyPct = -1;
+    lastEnergyLow = null;
+    lastDashing = null;
+    lastSpeedText = '';
+    lastSpeedTone = '';
+    lastStardustText = '';
+    lastRelicKey = '';
+    lastFlightStateKey = '';
+    lastRadarDrawMs = 0;
+  }
 
   function setupRadarDpi() {
     if (!radarCanvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (dpr === radarDpr && radarCanvas.width === Math.round(112 * dpr)) return;
+    const targetSize = Math.round(112 * dpr);
+    if (dpr === radarDpr && radarCanvas.width === targetSize && radarBgDpr === dpr) return;
     radarDpr = dpr;
-    radarCanvas.width = Math.round(112 * dpr);
-    radarCanvas.height = Math.round(112 * dpr);
+    radarCanvas.width = targetSize;
+    radarCanvas.height = targetSize;
+
+    // Pre-render static concentric radar rings & crosshairs offscreen
+    radarBgCanvas = document.createElement('canvas');
+    radarBgCanvas.width = targetSize;
+    radarBgCanvas.height = targetSize;
+    const bgCtx = radarBgCanvas.getContext('2d');
+    if (bgCtx) {
+      const size = 112;
+      const cx = size / 2;
+      const cy = size / 2;
+      const radius = 50;
+      bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      bgCtx.strokeStyle = 'rgba(103, 232, 249, 0.16)';
+      bgCtx.lineWidth = 1;
+      for (const frac of [0.36, 0.7, 1]) {
+        bgCtx.beginPath();
+        bgCtx.arc(cx, cy, radius * frac, 0, Math.PI * 2);
+        bgCtx.stroke();
+      }
+      bgCtx.strokeStyle = 'rgba(170, 200, 255, 0.1)';
+      bgCtx.beginPath();
+      bgCtx.moveTo(cx - radius, cy);
+      bgCtx.lineTo(cx + radius, cy);
+      bgCtx.moveTo(cx, cy - radius);
+      bgCtx.lineTo(cx, cy + radius);
+      bgCtx.stroke();
+      radarBgDpr = dpr;
+    }
   }
 
   function clearPointers() {
@@ -262,10 +405,13 @@ export function createHud(callbacks = {}) {
       clearCallouts();
       if (phaseBannerEl) phaseBannerEl.hidden = true;
       if (scanPromptEl) scanPromptEl.hidden = true;
+      if (flightStateEl) flightStateEl.hidden = true;
+      resetValueCaches();
     } else {
       hasFlown = false;
       keyHintEl?.classList.remove('is-faded');
       setupRadarDpi();
+      lastRadarDrawMs = 0;
     }
   }
 
@@ -339,6 +485,9 @@ export function createHud(callbacks = {}) {
 
   function drawMiniRadar(snapshot) {
     if (!radarCtx || !radarCanvas) return;
+    const now = performance.now();
+    if (lastRadarDrawMs > 0 && now - lastRadarDrawMs < 33) return;
+    lastRadarDrawMs = now;
     setupRadarDpi();
 
     const size = 112;
@@ -350,23 +499,9 @@ export function createHud(callbacks = {}) {
     radarCtx.save();
     radarCtx.setTransform(radarDpr, 0, 0, radarDpr, 0, 0);
     radarCtx.clearRect(0, 0, size, size);
-
-    // Concentric subtle range rings & crosshair
-    radarCtx.strokeStyle = 'rgba(103, 232, 249, 0.16)';
-    radarCtx.lineWidth = 1;
-    for (const frac of [0.36, 0.7, 1]) {
-      radarCtx.beginPath();
-      radarCtx.arc(cx, cy, radius * frac, 0, Math.PI * 2);
-      radarCtx.stroke();
+    if (radarBgCanvas) {
+      radarCtx.drawImage(radarBgCanvas, 0, 0, size, size);
     }
-
-    radarCtx.strokeStyle = 'rgba(170, 200, 255, 0.1)';
-    radarCtx.beginPath();
-    radarCtx.moveTo(cx - radius, cy);
-    radarCtx.lineTo(cx + radius, cy);
-    radarCtx.moveTo(cx, cy - radius);
-    radarCtx.lineTo(cx, cy + radius);
-    radarCtx.stroke();
 
     const ship = snapshot?.ship || {};
     const shipX = Number(ship.x) || 0;
@@ -601,11 +736,21 @@ export function createHud(callbacks = {}) {
       const node = ensurePointerNode(used);
       const worldDist = Math.hypot(item.coords.x - shipX, item.coords.z - shipZ);
       const distText = `${Math.round(worldDist * 12)} km`;
+      const nextClass = `target-pointer kind-${item.kind}`;
 
-      node.el.hidden = false;
-      node.el.className = `target-pointer kind-${item.kind}`;
-      node.label.textContent = item.label;
-      node.dist.textContent = distText;
+      if (node.el.hidden) node.el.hidden = false;
+      if (node.lastClass !== nextClass) {
+        node.lastClass = nextClass;
+        node.el.className = nextClass;
+      }
+      if (node.lastLabel !== item.label) {
+        node.lastLabel = item.label;
+        node.label.textContent = item.label;
+      }
+      if (node.lastDist !== distText) {
+        node.lastDist = distText;
+        node.dist.textContent = distText;
+      }
 
       const pillHalfW = Math.min(104, Math.max(58, (pointerWidths.get(node.el) || 192) / 2 + 8));
       const pillHalfH = 16;
@@ -628,8 +773,16 @@ export function createHud(callbacks = {}) {
       placed.push({ x: px, y: py });
 
       const angleDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
-      node.el.style.transform = `translate3d(${Math.round(px)}px, ${Math.round(py)}px, 0) translate(-50%, -50%)`;
-      node.arrow.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
+      const nextTransform = `translate3d(${Math.round(px)}px, ${Math.round(py)}px, 0) translate(-50%, -50%)`;
+      const nextArrowTransform = `rotate(${angleDeg.toFixed(1)}deg)`;
+      if (node.lastTransform !== nextTransform) {
+        node.lastTransform = nextTransform;
+        node.el.style.transform = nextTransform;
+      }
+      if (node.lastArrowTransform !== nextArrowTransform) {
+        node.lastArrowTransform = nextArrowTransform;
+        node.arrow.style.transform = nextArrowTransform;
+      }
       used += 1;
     }
 
@@ -657,7 +810,10 @@ export function createHud(callbacks = {}) {
 
     const phaseTitleStr = snapshot.phaseTitle || '执行星域任务';
     const rawProgress = snapshot.phaseProgressText || '';
-    if (phaseTitleEl) phaseTitleEl.textContent = phaseTitleStr;
+    if (phaseTitleEl && phaseTitleStr !== lastPhaseTitle) {
+      lastPhaseTitle = phaseTitleStr;
+      phaseTitleEl.textContent = phaseTitleStr;
+    }
     if (phaseProgressEl) {
       let compactProg = rawProgress;
       if (rawProgress.startsWith(phaseTitleStr)) {
@@ -666,23 +822,70 @@ export function createHud(callbacks = {}) {
         const m = rawProgress.match(/(\d+\s*\/\s*\d+|\d+%)$/);
         if (m) compactProg = m[1];
       }
-      phaseProgressEl.textContent = compactProg || rawProgress;
+      const nextProgText = compactProg || rawProgress;
+      if (nextProgText !== lastPhaseProgText) {
+        lastPhaseProgText = nextProgText;
+        phaseProgressEl.textContent = nextProgText;
+      }
     }
 
     if (phaseBarEl) {
       const frac = Number.isFinite(snapshot.phaseProgress01)
         ? Math.max(0, Math.min(1, snapshot.phaseProgress01))
         : parseProgressFraction(rawProgress, (phaseIndex + 0.15) / totalPhases);
-      phaseBarEl.style.width = `${Math.round(frac * 100)}%`;
+      const nextBarPct = Math.round(frac * 100);
+      if (nextBarPct !== lastPhaseBarPct) {
+        lastPhaseBarPct = nextBarPct;
+        phaseBarEl.style.width = `${nextBarPct}%`;
+      }
     }
 
-    // Scan-ready prompt pill
+    // Scan-ready / Docking prompt pill
     if (scanPromptEl) {
       const showScan = Boolean(snapshot.scanHintVisible);
-      scanPromptEl.hidden = !showScan;
+      const dockInfo = !showScan ? snapshot.dockingTarget : null;
+      const relicInRange = Boolean(snapshot.probePos && !snapshot.probeFound && snapshot.probePos.inRange);
+
+      const isCoarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+
       if (showScan) {
-        const relicInRange = Boolean(snapshot.probePos && !snapshot.probeFound && snapshot.probePos.inRange);
-        scanPromptEl.classList.toggle('is-relic', relicInRange);
+        const label = snapshot.scanTargetLabel || (relicInRange ? snapshot.probePos?.name : '目标') || '目标';
+        const scanKey = `scan:${relicInRange ? 'relic' : 'obj'}:${label}:${isCoarse ? 't' : 'k'}`;
+        if (scanKey !== lastScanKey) {
+          lastScanKey = scanKey;
+          scanPromptEl.hidden = false;
+          scanPromptEl.classList.toggle('is-relic', relicInRange);
+          scanPromptEl.classList.remove('is-dock');
+          if (dockBarEl) dockBarEl.hidden = true;
+          if (scanPromptTextEl) {
+            const actionCue = isCoarse ? '点击「扫描」' : '按 <kbd>Space</kbd> 扫描';
+            scanPromptTextEl.innerHTML = relicInRange
+              ? `◆ ${label} 已锁定 · ${actionCue}`
+              : `${label} 已进入范围 · ${actionCue}`;
+          }
+        }
+      } else if (dockInfo) {
+        const pct = Math.max(0, Math.min(100, Math.round((dockInfo.progress || 0) * 100)));
+        const scanKey = `dock:${dockInfo.label || ''}:${isCoarse ? 't' : 'k'}`;
+        if (scanKey !== lastScanKey || pct !== lastDockPct) {
+          lastScanKey = scanKey;
+          lastDockPct = pct;
+          scanPromptEl.hidden = false;
+          scanPromptEl.classList.remove('is-relic');
+          scanPromptEl.classList.add('is-dock');
+          if (dockBarEl) dockBarEl.hidden = false;
+          if (dockFillEl) dockFillEl.style.width = `${pct}%`;
+          if (scanPromptTextEl) {
+            const holdCue = isCoarse ? '稳速悬停' : '按 S 悬停';
+            scanPromptTextEl.textContent = `◎ 正在停泊 · ${dockInfo.label || '捕获环'} ${pct}% · ${holdCue}`;
+          }
+        }
+      } else if (lastScanKey !== 'none') {
+        lastScanKey = 'none';
+        lastDockPct = -1;
+        scanPromptEl.hidden = true;
+        scanPromptEl.classList.remove('is-relic', 'is-dock');
+        if (dockBarEl) dockBarEl.hidden = true;
       }
     }
 
@@ -690,29 +893,47 @@ export function createHud(callbacks = {}) {
     const elapsed = Number(snapshot.elapsedSec) || 0;
     const rec = Number(snapshot.recommendedTimeSec ?? level?.recommendedTimeSec) || 60;
     if (timerEl) {
-      timerEl.textContent = formatHudTimer(elapsed);
-      timerEl.classList.toggle('is-warn', elapsed >= rec * 0.85 && elapsed <= rec);
-      timerEl.classList.toggle('is-over', elapsed > rec);
+      const nextTimer = formatHudTimer(elapsed);
+      if (nextTimer !== lastTimerText) {
+        lastTimerText = nextTimer;
+        timerEl.textContent = nextTimer;
+      }
+      const nextTone = elapsed > rec ? 'over' : elapsed >= rec * 0.85 ? 'warn' : 'norm';
+      if (nextTone !== lastTimerTone) {
+        lastTimerTone = nextTone;
+        timerEl.classList.toggle('is-warn', nextTone === 'warn');
+        timerEl.classList.toggle('is-over', nextTone === 'over');
+      }
     }
 
     if (scoreEl) {
-      scoreEl.textContent = Math.max(0, Math.round(Number(snapshot.score) || 0)).toLocaleString('en-US');
+      const nextScore = Math.max(0, Math.round(Number(snapshot.score) || 0)).toLocaleString('en-US');
+      if (nextScore !== lastScoreText) {
+        lastScoreText = nextScore;
+        scoreEl.textContent = nextScore;
+      }
     }
 
     // Combo badge + slim decay bar
     const combo = Number(snapshot.combo) || 0;
     const showCombo = combo > 1;
-    if (comboWrapEl) comboWrapEl.hidden = !showCombo;
-    if (comboEl) {
-      comboEl.hidden = !showCombo;
-      if (showCombo) comboEl.textContent = `×${combo}`;
+    if (combo !== lastComboVal) {
+      lastComboVal = combo;
+      if (comboWrapEl) comboWrapEl.hidden = !showCombo;
+      if (comboEl) {
+        comboEl.hidden = !showCombo;
+        if (showCombo) comboEl.textContent = `×${combo}`;
+      }
     }
     if (comboBarWrapEl && comboBarEl && showCombo) {
       const hasTimer = Number.isFinite(snapshot.comboTimer01);
       comboBarWrapEl.hidden = !hasTimer;
       if (hasTimer) {
         const pct = Math.max(0, Math.min(100, Math.round(snapshot.comboTimer01 * 100)));
-        comboBarEl.style.width = `${pct}%`;
+        if (pct !== lastComboPct) {
+          lastComboPct = pct;
+          comboBarEl.style.width = `${pct}%`;
+        }
       }
     }
 
@@ -741,36 +962,95 @@ export function createHud(callbacks = {}) {
     const energy = Math.max(0, Number(ship.energy ?? ship.warpEnergy ?? 100));
     const maxEnergy = Math.max(1, Number(ship.maxEnergy ?? 100));
     const energyPct = Math.round((energy / maxEnergy) * 100);
-    if (energyValEl) energyValEl.textContent = `${energyPct}%`;
+    const isLowEnergy = energy < 35;
+    const isDashing = (Number(ship.dashTimer) || 0) > 0;
+    if (energyPct !== lastEnergyPct) {
+      lastEnergyPct = energyPct;
+      if (energyValEl) energyValEl.textContent = `${energyPct}%`;
+      if (energyBarEl) energyBarEl.style.width = `${energyPct}%`;
+    }
     if (energyBarEl) {
-      energyBarEl.style.width = `${energyPct}%`;
-      energyBarEl.classList.toggle('is-dashing', (Number(ship.dashTimer) || 0) > 0);
+      if (isLowEnergy !== lastEnergyLow) {
+        lastEnergyLow = isLowEnergy;
+        energyBarEl.classList.toggle('is-low', isLowEnergy);
+      }
+      if (isDashing !== lastDashing) {
+        lastDashing = isDashing;
+        energyBarEl.classList.toggle('is-dashing', isDashing);
+      }
     }
 
     const speed = Number.isFinite(ship.speed)
       ? ship.speed
       : Math.hypot(Number(ship.vx) || 0, Number(ship.vz) || 0);
-    if (speedValEl) speedValEl.textContent = `${(speed * 1.8).toFixed(0)} km/s`;
+    const nextSpeedText = `${(speed * 1.8).toFixed(0)} km/s`;
+    const isBoosting = isDashing || (Number(ship.boostTimer) || 0) > 0 || Boolean(snapshot.slingshotActive);
+    const nextSpeedTone = isBoosting ? 'boost' : ship.braking ? 'brake' : 'norm';
+    if (speedValEl) {
+      if (nextSpeedText !== lastSpeedText) {
+        lastSpeedText = nextSpeedText;
+        speedValEl.textContent = nextSpeedText;
+      }
+      if (nextSpeedTone !== lastSpeedTone) {
+        lastSpeedTone = nextSpeedTone;
+        speedValEl.classList.toggle('is-boost', nextSpeedTone === 'boost');
+        speedValEl.classList.toggle('is-brake', nextSpeedTone === 'brake');
+      }
+    }
+
+    // Flight telemetry badge (Slingshot / Gravity Well / Braking)
+    if (flightStateEl) {
+      let stateText = '';
+      let stateTone = '';
+      if (snapshot.slingshotActive || (Number(ship.boostTimer) || 0) > 0) {
+        stateText = '⚡ 引力弹弓';
+        stateTone = 'tone-gold';
+      } else if (ship.braking && speed > 1.5) {
+        stateText = '惯性制动';
+        stateTone = 'tone-cyan';
+      } else if (snapshot.nearestGravityBody && (ship.gravityStrength || 0) > 0.25) {
+        stateText = `${snapshot.nearestGravityBody.name}引力`;
+        stateTone = 'tone-cyan';
+      }
+      const nextStateKey = `${stateTone}:${stateText}`;
+      if (nextStateKey !== lastFlightStateKey) {
+        lastFlightStateKey = nextStateKey;
+        if (stateText) {
+          flightStateEl.hidden = false;
+          flightStateEl.className = `gauge-flight-state ${stateTone}`;
+          flightStateEl.textContent = stateText;
+        } else {
+          flightStateEl.hidden = true;
+        }
+      }
+    }
 
     if (stardustValEl) {
-      stardustValEl.textContent = `${snapshot.stardustCollected ?? 0}/${snapshot.stardustTotal ?? 0}`;
+      const nextDustText = `${snapshot.stardustCollected ?? 0}/${snapshot.stardustTotal ?? 0}`;
+      if (nextDustText !== lastStardustText) {
+        lastStardustText = nextDustText;
+        stardustValEl.textContent = nextDustText;
+      }
     }
 
     // Relic status indicator
     if (relicPillEl && relicTextEl) {
+      let relicKey = 'far';
       if (snapshot.probeFound) {
-        relicPillEl.classList.add('is-found');
-        relicPillEl.classList.remove('is-near');
-        relicTextEl.textContent = '已解码';
+        relicKey = 'found';
       } else {
-        relicPillEl.classList.remove('is-found');
         const pCoords = readCoords(snapshot.probePos);
         const dist = pCoords
           ? Math.hypot(pCoords.x - (Number(ship.x) || 0), pCoords.z - (Number(ship.z) || 0))
           : Infinity;
-        const isNear = dist < 85;
-        relicPillEl.classList.toggle('is-near', isNear);
-        relicTextEl.textContent = isNear ? '强信号!' : '信号';
+        if (dist < 85) relicKey = 'near';
+      }
+      if (relicKey !== lastRelicKey) {
+        lastRelicKey = relicKey;
+        relicPillEl.classList.toggle('is-found', relicKey === 'found');
+        relicPillEl.classList.toggle('is-near', relicKey === 'near');
+        relicTextEl.textContent =
+          relicKey === 'found' ? '已解码' : relicKey === 'near' ? '强信号!' : '信号';
       }
     }
 
@@ -791,10 +1071,17 @@ export function createHud(callbacks = {}) {
     if (phaseBannerSubtitleEl) phaseBannerSubtitleEl.textContent = subtitle || 'MISSION PHASE';
     phaseBannerEl.hidden = false;
     const inner = phaseBannerEl.querySelector('.phase-banner-inner');
-    if (inner) {
-      inner.style.animation = 'none';
-      void inner.offsetWidth;
-      inner.style.animation = '';
+    if (inner && typeof inner.animate === 'function') {
+      const reduced = isReducedMotionActive();
+      inner.animate(
+        reduced
+          ? [{ opacity: 0 }, { opacity: 1 }]
+          : [
+              { opacity: 0, transform: 'translateY(-10px) scale(0.95)' },
+              { opacity: 1, transform: 'translateY(0) scale(1)' },
+            ],
+        { duration: reduced ? 120 : 380, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
+      );
     }
     bannerTimer = setTimeout(() => {
       phaseBannerEl.hidden = true;
@@ -815,9 +1102,38 @@ export function createHud(callbacks = {}) {
 
   function flashDamage() {
     if (!damageVignetteEl) return;
-    damageVignetteEl.classList.remove('is-flashing');
-    void damageVignetteEl.offsetWidth;
-    damageVignetteEl.classList.add('is-flashing');
+    if (typeof damageVignetteEl.animate === 'function') {
+      damageVignetteEl.animate(
+        [{ opacity: 0.92 }, { opacity: 0.52, offset: 0.4 }, { opacity: 0 }],
+        { duration: 480, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
+      );
+    } else {
+      damageVignetteEl.classList.remove('is-flashing');
+      void damageVignetteEl.offsetWidth;
+      damageVignetteEl.classList.add('is-flashing');
+    }
+  }
+
+  function flashEnergyDenied() {
+    if (!energyTrackEl) return;
+    if (deniedTimer) clearTimeout(deniedTimer);
+    energyTrackEl.classList.add('is-denied');
+    if (!isReducedMotionActive() && typeof energyTrackEl.animate === 'function') {
+      energyTrackEl.animate(
+        [
+          { transform: 'translateX(0)' },
+          { transform: 'translateX(-4px)' },
+          { transform: 'translateX(4px)' },
+          { transform: 'translateX(-2px)' },
+          { transform: 'translateX(0)' },
+        ],
+        { duration: 240, easing: 'ease-out' }
+      );
+    }
+    deniedTimer = setTimeout(() => {
+      energyTrackEl.classList.remove('is-denied');
+      deniedTimer = null;
+    }, 360);
   }
 
   return {
@@ -828,5 +1144,6 @@ export function createHud(callbacks = {}) {
     showPhaseBanner,
     showToast,
     flashDamage,
+    flashEnergyDenied,
   };
 }

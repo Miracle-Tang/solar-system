@@ -64,6 +64,8 @@ function initApp() {
   let dashPressed = false;
   let rafId = 0;
   let lastFrameTime = 0;
+  let lastBounceFeedbackMs = 0;
+  let lastDeflectFeedbackMs = 0;
 
   function syncReducedMotion() {
     const enabled = reducedMotionEnabled();
@@ -123,6 +125,18 @@ function initApp() {
     },
   });
 
+  function toggleSoundSetting() {
+    const next = !save.settings.sound;
+    save.settings.sound = next;
+    writeSave(save);
+    sound.setEnabled(next);
+    if (next) {
+      sound.activate();
+      sound.playClick();
+    }
+    hud.showToast(next ? '音效已开启' : '音效已静音');
+  }
+
   const hud = createHud({
     onTouchInput(code, pointerId, pressed) {
       if (!pressed) {
@@ -145,15 +159,7 @@ function initApp() {
       }
     },
     onToggleSound() {
-      const next = !save.settings.sound;
-      save.settings.sound = next;
-      writeSave(save);
-      sound.setEnabled(next);
-      if (next) {
-        sound.activate();
-        sound.playClick();
-      }
-      hud.showToast(next ? '音效已开启' : '音效已静音');
+      toggleSoundSetting();
     },
     onOpenCodex() {
       sound.playClick();
@@ -304,6 +310,21 @@ function initApp() {
     } else if (type === 'scan') {
       sound.playScan(Boolean(payload.foundEgg));
       scene.emitVfx('scan', payload);
+      if ((payload.hits || 0) === 0 && session?.ship) {
+        const ship = session.ship;
+        const nearObj = (session.objectives || []).some((obj) => {
+          if (obj.completed || obj.locked || obj.kind !== 'scan') return false;
+          const r = obj.scanRadius || 14.5;
+          return Math.hypot(obj.x - ship.x, obj.z - ship.z) <= r * 2.2;
+        });
+        const nearProbe =
+          session.probe &&
+          !session.probe.found &&
+          Math.hypot(session.probe.x - ship.x, session.probe.z - ship.z) <= (session.probe.scanRadius || 15) * 2.2;
+        if (nearObj || nearProbe) {
+          spawnWorldCallout(ship.x, ship.z, '再靠近一些', 'cyan');
+        }
+      }
     } else if (type === 'pickup') {
       sound.playPickup(payload.combo || 1);
       scene.emitVfx('pickup', payload);
@@ -318,13 +339,32 @@ function initApp() {
     } else if (type === 'dash') {
       sound.playDash();
       scene.emitVfx('dash', payload);
+    } else if (type === 'dash_denied') {
+      sound.playDenied();
+      hud.flashEnergyDenied();
+    } else if (type === 'dash_deflect') {
+      const now = performance.now();
+      if (now - lastDeflectFeedbackMs >= 220) {
+        lastDeflectFeedbackMs = now;
+        sound.playDeflect();
+        scene.emitVfx('dash_deflect', payload);
+        spawnWorldCallout(payload.x, payload.z, '⚡ 冲刺破障', 'gold');
+      }
+    } else if (type === 'bounce') {
+      const now = performance.now();
+      if (now - lastBounceFeedbackMs >= 450) {
+        lastBounceFeedbackMs = now;
+        sound.playBounce();
+        scene.emitVfx('bounce', payload);
+        spawnWorldCallout(payload.x, payload.z, '大气斥力偏转', 'cyan');
+      }
     } else if (type === 'boost') {
-      sound.playDash();
+      sound.playSlingshot();
       scene.emitVfx('boost', payload);
       spawnWorldCallout(payload.x, payload.z, '⚡ 超级加速!', 'gold');
       hud.showToast('✦ 引力弹弓超级加速！');
     } else if (type === 'slingshot') {
-      sound.playDash();
+      sound.playSlingshot();
       scene.emitVfx('slingshot', payload);
       spawnWorldCallout(payload.x, payload.z, '⚡ 引力弹弓!', 'gold');
       hud.showToast(`⚡ 借助${payload.bodyName || '行星'}引力弹弓加速！`);
@@ -339,6 +379,7 @@ function initApp() {
       spawnWorldCallout(payload.x, payload.z, '✦ 护盾回充', 'cyan');
       hud.showToast('离子护盾已充能恢复');
     } else if (type === 'objective_complete') {
+      if (payload.kind === 'gate') sound.playObjectiveComplete();
       scene.emitVfx('pickup', payload);
       if (payload.label) {
         spawnWorldCallout(payload.x, payload.z, `✓ ${payload.label}`, 'cyan');
@@ -354,7 +395,7 @@ function initApp() {
         menus.updateSave(save);
         modals.updateCodex(save.unlockedCodex);
       }
-      hud.showToast(`◆ 解密历史探测器彩蛋：${payload.name || '未知信号'}！`);
+      hud.showToast(`◆ 解密彩蛋：${payload.name || '未知信号'}`);
     } else if (type === 'victory') {
       sound.setThrust(0);
       sound.playVictory();
@@ -419,6 +460,8 @@ function initApp() {
     if (!session || appState !== 'briefing') return;
     unlockAudioOnGesture();
     clearFlightInput();
+    lastBounceFeedbackMs = 0;
+    lastDeflectFeedbackMs = 0;
     appState = 'playing';
     menus.showScreen('none');
     hud.setVisible(true);
@@ -457,6 +500,8 @@ function initApp() {
     newlyUnlockedInRun = new Set();
     clearFlightInput();
     sound.setThrust(0);
+    lastBounceFeedbackMs = 0;
+    lastDeflectFeedbackMs = 0;
 
     scene.disposeSession();
     session = createGameSession(currentLevel, { onEvent: handleSessionEvent });
@@ -611,6 +656,9 @@ function initApp() {
         e.preventDefault();
         sound.playClick();
         openCodexModal();
+      } else if (code === 'KeyM' && !e.repeat) {
+        e.preventDefault();
+        toggleSoundSetting();
       }
       return;
     }
@@ -624,6 +672,10 @@ function initApp() {
       if (code === 'KeyV' && !e.repeat) {
         sound.playClick();
         toggleCameraView();
+        return;
+      }
+      if (code === 'KeyM' && !e.repeat) {
+        toggleSoundSetting();
         return;
       }
       if (code === 'KeyC' && !e.repeat) {

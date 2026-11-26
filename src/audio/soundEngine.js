@@ -44,7 +44,18 @@ export function createSoundEngine() {
       ctx = new AudioCtx();
       master = ctx.createGain();
       master.gain.value = volume * 0.55;
-      master.connect(ctx.destination);
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -14;
+        compressor.knee.value = 18;
+        compressor.ratio.value = 4;
+        compressor.attack.value = 0.005;
+        compressor.release.value = 0.12;
+        master.connect(compressor);
+        compressor.connect(ctx.destination);
+      } else {
+        master.connect(ctx.destination);
+      }
       noiseBuffer = createNoiseBuffer(ctx, 2.0);
       if (ctx.state === 'suspended' && !isHidden()) {
         ctx.resume().catch(() => {});
@@ -369,6 +380,66 @@ export function createSoundEngine() {
     tone(1318.51, 1318.51, 0.34, 0.05, 'sine', 0.13);
   }
 
+  function playSlingshot() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac || !master || !noiseBuffer) return;
+    tone(320, 740, 0.34, 0.085, 'triangle', 0);
+    tone(640, 1280, 0.38, 0.05, 'sine', 0.04);
+
+    const t = ac.currentTime;
+    const dur = 0.4;
+    const src = ac.createBufferSource();
+    src.buffer = noiseBuffer;
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(320, t);
+    bp.frequency.exponentialRampToValueAtTime(1900, t + 0.22);
+    bp.frequency.exponentialRampToValueAtTime(520, t + dur);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.11, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(master);
+    src.start(t);
+    src.stop(t + dur + 0.04);
+  }
+
+  function playObjectiveComplete() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    tone(659.25, 659.25, 0.16, 0.065, 'triangle', 0);
+    tone(987.77, 987.77, 0.24, 0.06, 'sine', 0.055);
+  }
+
+  function playBounce() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    tone(140, 82, 0.22, 0.085, 'sine', 0);
+    tone(210, 290, 0.16, 0.04, 'triangle', 0.02);
+  }
+
+  function playDeflect() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    tone(920, 1480, 0.12, 0.055, 'triangle', 0);
+    tone(1840, 1200, 0.14, 0.032, 'sine', 0.02);
+  }
+
+  function playDenied() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    tone(240, 190, 0.09, 0.06, 'triangle', 0);
+    tone(200, 160, 0.11, 0.05, 'triangle', 0.08);
+  }
+
   function suspend() {
     setThrust(0);
     if (ctx && ctx.state === 'running') {
@@ -399,6 +470,11 @@ export function createSoundEngine() {
     playLockTick,
     playDockTick,
     playShieldRegen,
+    playSlingshot,
+    playObjectiveComplete,
+    playBounce,
+    playDeflect,
+    playDenied,
     suspend,
     resume,
     isEnabled: () => enabled,

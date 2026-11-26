@@ -5,6 +5,36 @@ const textureCache = new Map();
 let cachedSoftParticle = null;
 let cachedNebulaSky = null;
 const glowCache = new Map();
+const lonTrigCache = new Map();
+
+function getLonTrig(w) {
+  let entry = lonTrigCache.get(w);
+  if (entry) return entry;
+  const lon = new Float32Array(w);
+  const cosLon = new Float32Array(w);
+  const sinLon = new Float32Array(w);
+  for (let x = 0; x < w; x++) {
+    const l = ((x + 0.5) / w) * TAU;
+    lon[x] = l;
+    cosLon[x] = Math.cos(l);
+    sinLon[x] = Math.sin(l);
+  }
+  entry = { lon, cosLon, sinLon };
+  lonTrigCache.set(w, entry);
+  return entry;
+}
+
+function filterRowCraters(sy, craters, out) {
+  out.length = 0;
+  for (let i = 0; i < craters.length; i++) {
+    const c = craters[i];
+    const maxR = c.r * (c.ray > 0 ? 2.6 : 1.55);
+    if (Math.abs(sy - c.y) <= maxR) {
+      out.push(c);
+    }
+  }
+  return out;
+}
 
 // Fast deterministic 3D value noise for 100% seamless equirectangular sphere mapping
 function hash3(ix, iy, iz, seed) {
@@ -93,13 +123,20 @@ function toTexture(canvas, { srgb = true, repeat = false, anisotropy = 4 } = {})
   return tex;
 }
 
-function mixRGB(a, b, t) {
-  const k = clamp(t, 0, 1);
-  return [
-    a[0] + (b[0] - a[0]) * k,
-    a[1] + (b[1] - a[1]) * k,
-    a[2] + (b[2] - a[2]) * k,
-  ];
+function mixRGBTo(out, a, b, t) {
+  const k = t < 0 ? 0 : t > 1 ? 1 : t;
+  out[0] = a[0] + (b[0] - a[0]) * k;
+  out[1] = a[1] + (b[1] - a[1]) * k;
+  out[2] = a[2] + (b[2] - a[2]) * k;
+  return out;
+}
+
+function mixRGBScalar(out, r, g, b, t) {
+  const k = t < 0 ? 0 : t > 1 ? 1 : t;
+  out[0] += (r - out[0]) * k;
+  out[1] += (g - out[1]) * k;
+  out[2] += (b - out[2]) * k;
+  return out;
 }
 
 function smoothstep(edge0, edge1, x) {
@@ -128,7 +165,7 @@ function makeCraters(seed, count, minRad = 0.04, maxRad = 0.24) {
   return craters;
 }
 
-function sampleCraters(sx, sy, sz, craters) {
+function sampleCraters(sx, sy, sz, craters, out) {
   let height = 0;
   let ejecta = 0;
   for (let i = 0; i < craters.length; i++) {
@@ -157,7 +194,9 @@ function sampleCraters(sx, sy, sz, craters) {
       ejecta = Math.max(ejecta, fadeOut * fadeOut * c.ray);
     }
   }
-  return { height, ejecta };
+  out.height = height;
+  out.ejecta = ejecta;
+  return out;
 }
 
 function generateEarthTextures() {
@@ -189,6 +228,8 @@ function generateEarthTextures() {
   const desert = [196, 162, 108];
   const highland = [126, 114, 98];
   const snow = [238, 244, 250];
+  const rgb = [0, 0, 0];
+  const { cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
@@ -198,10 +239,8 @@ function generateEarthTextures() {
     const absLat = Math.abs(sy);
 
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       // Domain-warped continents
@@ -218,7 +257,6 @@ function generateEarthTextures() {
       const iceNoise = fbm3D(sx * 5.0, sy * 5.0, sz * 5.0, 3, 409) * 0.08;
       const iceFactor = smoothstep(0.84, 0.91, absLat + iceNoise);
 
-      let rgb;
       let bumpVal = 110;
       let roughVal = 66;
       let cityVal = 0;
@@ -226,8 +264,8 @@ function generateEarthTextures() {
       if (elevation < seaLevel) {
         const depth = clamp((seaLevel - elevation) / 0.24, 0, 1);
         const shelf = smoothstep(0.28, 0.0, depth);
-        rgb = mixRGB(deepOcean, midOcean, 1 - depth);
-        rgb = mixRGB(rgb, shallowOcean, shelf * 0.72);
+        mixRGBTo(rgb, deepOcean, midOcean, 1 - depth);
+        mixRGBScalar(rgb, shallowOcean[0], shallowOcean[1], shallowOcean[2], shelf * 0.72);
         bumpVal = 100;
         roughVal = Math.round(lerp(56, 80, detail));
       } else {
@@ -236,11 +274,10 @@ function generateEarthTextures() {
         const aridBand = smoothstep(0.14, 0.42, absLat) * smoothstep(0.68, 0.42, absLat);
         const desertness = clamp(aridBand * 1.15 + (0.55 - moisture) * 0.9, 0, 1);
 
-        let land = mixRGB(lushForest, savanna, smoothstep(0.32, 0.68, desertness));
-        land = mixRGB(land, desert, smoothstep(0.54, 0.85, desertness));
-        land = mixRGB(land, highland, smoothstep(0.45, 0.78, hNorm + ridge * 0.25));
-        land = mixRGB(land, snow, smoothstep(0.78, 0.94, hNorm + ridge * 0.3));
-        rgb = land;
+        mixRGBTo(rgb, lushForest, savanna, smoothstep(0.32, 0.68, desertness));
+        mixRGBScalar(rgb, desert[0], desert[1], desert[2], smoothstep(0.54, 0.85, desertness));
+        mixRGBScalar(rgb, highland[0], highland[1], highland[2], smoothstep(0.45, 0.78, hNorm + ridge * 0.25));
+        mixRGBScalar(rgb, snow[0], snow[1], snow[2], smoothstep(0.78, 0.94, hNorm + ridge * 0.3));
 
         bumpVal = Math.round(clamp(124 + hNorm * 95 + ridge * 36, 0, 255));
         roughVal = Math.round(lerp(195, 238, 1 - hNorm * 0.4));
@@ -259,7 +296,7 @@ function generateEarthTextures() {
       }
 
       if (iceFactor > 0.01) {
-        rgb = mixRGB(rgb, snow, iceFactor);
+        mixRGBScalar(rgb, snow[0], snow[1], snow[2], iceFactor);
         roughVal = Math.round(lerp(roughVal, 118, iceFactor));
         bumpVal = Math.round(lerp(bumpVal, 150, iceFactor));
         cityVal *= 1 - iceFactor;
@@ -345,6 +382,10 @@ function generateJupiterTextures() {
     { lon: 0.56 * TAU, lat: -0.55, rx: 0.10, ry: 0.04 },
   ];
 
+  const rgb = [0, 0, 0];
+  const spotCol = [0, 0, 0];
+  const { lon: lonArr, cosLon, sinLon } = getLonTrig(w);
+
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     const latAngle = v * Math.PI;
@@ -352,10 +393,9 @@ function generateJupiterTextures() {
     const sy = Math.cos(latAngle);
 
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const lon = lonArr[x];
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       // Domain-warped zonal flow
@@ -368,13 +408,13 @@ function generateJupiterTextures() {
       const bIdx = Math.abs(Math.floor(bandCoord)) % palette.length;
       const bNext = (bIdx + 1) % palette.length;
       const frac = smoothstep(0.15, 0.85, bandCoord - Math.floor(bandCoord));
-      let rgb = mixRGB(palette[bIdx], palette[bNext], frac);
+      mixRGBTo(rgb, palette[bIdx], palette[bNext], frac);
 
       // Subtle turbulent marbling & polar darkening
       const marble = clamp(0.5 + eddy * 0.9 + fine * 0.5, 0, 1);
-      rgb = mixRGB(rgb, [246, 234, 212], marble * 0.18);
+      mixRGBScalar(rgb, 246, 234, 212, marble * 0.18);
       const polar = smoothstep(0.68, 0.96, Math.abs(sy));
-      rgb = mixRGB(rgb, [112, 108, 122], polar * 0.55);
+      mixRGBScalar(rgb, 112, 108, 122, polar * 0.55);
 
       // Swirling Great Red Spot
       let dLon = lon - grsLon;
@@ -402,15 +442,14 @@ function generateJupiterTextures() {
           const ring = smoothstep(0.2, 0.72, gd) * smoothstep(1.0, 0.72, gd);
           const grsCore = [194, 58, 34];
           const grsSwirl = [232, 118, 62];
-          const grsEye = [245, 168, 112];
-          let spotCol = mixRGB(grsCore, grsSwirl, clamp(ring * 1.4 + swirlNoise * 0.55, 0, 1));
-          spotCol = mixRGB(spotCol, grsEye, smoothstep(0.32, 0.0, gd) * 0.45);
-          rgb = mixRGB(rgb, spotCol, smoothstep(1.0, 0.75, gd));
+          mixRGBTo(spotCol, grsCore, grsSwirl, clamp(ring * 1.4 + swirlNoise * 0.55, 0, 1));
+          mixRGBScalar(spotCol, 245, 168, 112, smoothstep(0.32, 0.0, gd) * 0.45);
+          mixRGBTo(rgb, rgb, spotCol, smoothstep(1.0, 0.75, gd));
           stormHeight = core * 70;
         } else {
           // Pale collar around GRS
           const collar = smoothstep(1.35, 1.0, gd) * 0.45;
-          rgb = mixRGB(rgb, [242, 232, 214], collar);
+          mixRGBScalar(rgb, 242, 232, 214, collar);
         }
       }
 
@@ -425,7 +464,7 @@ function generateJupiterTextures() {
         const od = Math.sqrt(ox * ox + oy * oy);
         if (od < 1.0) {
           const m = smoothstep(1.0, 0.25, od);
-          rgb = mixRGB(rgb, [246, 238, 224], m * 0.82);
+          mixRGBScalar(rgb, 246, 238, 224, m * 0.82);
           stormHeight = Math.max(stormHeight, m * 35);
         }
       }
@@ -468,6 +507,9 @@ function generateSaturnTextures() {
     [226, 202, 154],
   ];
 
+  const rgb = [0, 0, 0];
+  const { cosLon, sinLon } = getLonTrig(w);
+
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     const latAngle = v * Math.PI;
@@ -475,10 +517,8 @@ function generateSaturnTextures() {
     const sy = Math.cos(latAngle);
 
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       const gentleWarp = (fbm3D(sx * 3.0, sy * 9.0, sz * 3.0, 3, 2101) - 0.5) * 0.045;
@@ -487,13 +527,13 @@ function generateSaturnTextures() {
       const bi = Math.abs(Math.floor(coord)) % bands.length;
       const bn = (bi + 1) % bands.length;
       const f = smoothstep(0.1, 0.9, coord - Math.floor(coord));
-      let rgb = mixRGB(bands[bi], bands[bn], f);
+      mixRGBTo(rgb, bands[bi], bands[bn], f);
 
       // Subtle north polar hexagonal slate tint
       const northPole = smoothstep(0.76, 0.97, sy);
       const southPole = smoothstep(0.78, 0.97, -sy);
-      rgb = mixRGB(rgb, [132, 146, 152], northPole * 0.55);
-      rgb = mixRGB(rgb, [168, 154, 124], southPole * 0.35);
+      mixRGBScalar(rgb, 132, 146, 152, northPole * 0.55);
+      mixRGBScalar(rgb, 168, 154, 124, southPole * 0.35);
 
       aImg.data[idx] = Math.round(clamp(rgb[0], 0, 255));
       aImg.data[idx + 1] = Math.round(clamp(rgb[1], 0, 255));
@@ -527,7 +567,7 @@ function generateSaturnTextures() {
   for (let x = 0; x < rw; x++) {
     const t = x / (rw - 1);
     let alpha = 0;
-    let rgb = [226, 206, 170];
+    rgb[0] = 226; rgb[1] = 206; rgb[2] = 170;
 
     if (t < 0.04) {
       alpha = 0;
@@ -535,18 +575,18 @@ function generateSaturnTextures() {
       // Translucent dusty C-Ring (Crepe Ring)
       const edge = smoothstep(0.04, 0.09, t);
       alpha = edge * lerp(0.14, 0.34, ringletProfile[x]);
-      rgb = mixRGB([164, 150, 130], [198, 180, 152], colorShift[x]);
+      mixRGBTo(rgb, [164, 150, 130], [198, 180, 152], colorShift[x]);
     } else if (t < 0.565) {
       // Dense luminous B-Ring
       const innerRamp = smoothstep(0.21, 0.26, t);
       const outerRamp = smoothstep(0.57, 0.555, t);
       alpha = innerRamp * outerRamp * lerp(0.68, 0.96, ringletProfile[x]);
-      rgb = mixRGB([212, 186, 140], [248, 236, 210], colorShift[x]);
+      mixRGBTo(rgb, [212, 186, 140], [248, 236, 210], colorShift[x]);
     } else if (t < 0.63) {
       // Iconic Cassini Division — crisp dark translucent gap!
       const rim = Math.min(smoothstep(0.565, 0.575, t), smoothstep(0.63, 0.62, t));
       alpha = lerp(0.16, 0.045, rim);
-      rgb = [132, 124, 114];
+      rgb[0] = 132; rgb[1] = 124; rgb[2] = 114;
     } else if (t < 0.915) {
       // Crisp A-Ring with Encke Gap at ~0.845
       const inA = smoothstep(0.625, 0.64, t) * smoothstep(0.92, 0.905, t);
@@ -561,12 +601,12 @@ function generateSaturnTextures() {
         aVal *= 0.18;
       }
       alpha = aVal;
-      rgb = mixRGB([198, 182, 158], [234, 222, 198], colorShift[x]);
+      mixRGBTo(rgb, [198, 182, 158], [234, 222, 198], colorShift[x]);
     } else if (t > 0.945 && t < 0.972) {
       // Faint outer F-Ring braid
       const fBell = Math.sin(((t - 0.945) / 0.027) * Math.PI);
       alpha = fBell * 0.34;
-      rgb = [232, 224, 210];
+      rgb[0] = 232; rgb[1] = 224; rgb[2] = 210;
     }
 
     for (let y = 0; y < rh; y++) {
@@ -605,6 +645,10 @@ function generateCrateredBodyTextures({
   const bImg = bCtx.createImageData(w, h);
 
   const craters = makeCraters(seed, craterCount, 0.035, 0.22);
+  const rowCraters = [];
+  const craterOut = { height: 0, ejecta: 0 };
+  const rgb = [0, 0, 0];
+  const { lon: lonArr, cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
@@ -612,22 +656,24 @@ function generateCrateredBodyTextures({
     const sinLat = Math.sin(latAngle);
     const sy = Math.cos(latAngle);
     const absLat = Math.abs(sy);
+    filterRowCraters(sy, craters, rowCraters);
 
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const lon = lonArr[x];
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       const macro = fbm3D(sx * 2.4, sy * 2.4, sz * 2.4, 4, seed + 13);
       const micro = fbm3D(sx * 9.5, sy * 9.5, sz * 9.5, 4, seed + 71);
-      const { height: cH, ejecta } = sampleCraters(sx, sy, sz, craters);
+      sampleCraters(sx, sy, sz, rowCraters, craterOut);
+      const cH = craterOut.height;
+      const ejecta = craterOut.ejecta;
 
-      let rgb = mixRGB(baseDark, baseLight, smoothstep(0.28, 0.74, macro * 0.75 + micro * 0.25));
+      mixRGBTo(rgb, baseDark, baseLight, smoothstep(0.28, 0.74, macro * 0.75 + micro * 0.25));
       if (accentColor) {
         const dust = fbm3D(sx * 4.1 + 2.0, sy * 4.1, sz * 4.1 - 1.5, 3, seed + 131);
-        rgb = mixRGB(rgb, accentColor, smoothstep(0.48, 0.8, dust) * 0.55);
+        mixRGBScalar(rgb, accentColor[0], accentColor[1], accentColor[2], smoothstep(0.48, 0.8, dust) * 0.55);
       }
 
       // Valles Marineris canyon scar for Mars
@@ -639,28 +685,30 @@ function generateCrateredBodyTextures({
         const scarY = sy + 0.14 + Math.sin(dLon * 3.5) * 0.04;
         if (Math.abs(dLon) < 0.58 && Math.abs(scarY) < 0.055) {
           canyon = smoothstep(0.58, 0.1, Math.abs(dLon)) * smoothstep(0.055, 0.01, Math.abs(scarY));
-          rgb = mixRGB(rgb, [92, 42, 28], canyon * 0.72);
+          mixRGBScalar(rgb, 92, 42, 28, canyon * 0.72);
         }
       }
 
       // Crater floor shading + rim highlight
       if (cH < 0) {
         const shade = clamp(-cH * 0.52, 0, 0.45);
-        rgb = brightCraters
-          ? mixRGB(rgb, [235, 240, 248], shade * 0.95)
-          : mixRGB(rgb, [rgb[0] * 0.58, rgb[1] * 0.58, rgb[2] * 0.6], shade);
+        if (brightCraters) {
+          mixRGBScalar(rgb, 235, 240, 248, shade * 0.95);
+        } else {
+          mixRGBScalar(rgb, rgb[0] * 0.58, rgb[1] * 0.58, rgb[2] * 0.6, shade);
+        }
       } else if (cH > 0) {
-        rgb = mixRGB(rgb, [242, 238, 232], clamp(cH * 0.55, 0, 0.35));
+        mixRGBScalar(rgb, 242, 238, 232, clamp(cH * 0.55, 0, 0.35));
       }
 
       if (ejecta > 0) {
-        rgb = mixRGB(rgb, [235, 236, 240], ejecta * (brightCraters ? 0.65 : 0.38));
+        mixRGBScalar(rgb, 235, 236, 240, ejecta * (brightCraters ? 0.65 : 0.38));
       }
 
       if (polarCaps) {
         const capNoise = fbm3D(sx * 6.0, sy * 6.0, sz * 6.0, 3, seed + 221) * 0.06;
         const cap = smoothstep(0.87, 0.93, absLat + capNoise);
-        rgb = mixRGB(rgb, [246, 248, 252], cap);
+        mixRGBScalar(rgb, 246, 248, 252, cap);
       }
 
       aImg.data[idx] = Math.round(clamp(rgb[0], 0, 255));
@@ -695,25 +743,26 @@ function generateVenusTextures() {
   const cream = [248, 224, 158];
   const gold = [226, 174, 88];
   const amber = [184, 120, 48];
+  const rgb = [0, 0, 0];
+  const { lon: lonArr } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
+    const chevronShift = Math.abs(sy) * 1.45;
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
       // Classic Venus V-shaped chevron super-rotation shift
-      const chevronLon = lon + Math.abs(sy) * 1.45;
+      const chevronLon = lonArr[x] + chevronShift;
       const sx = Math.cos(chevronLon) * sinLat;
       const sz = Math.sin(chevronLon) * sinLat;
       const idx = (y * w + x) * 4;
 
       const w1 = fbm3D(sx * 2.5, sy * 6.0, sz * 2.5, 4, 3101);
       const w2 = fbm3D(sx * 5.2 + w1, sy * 11.0, sz * 5.2 - w1, 4, 3187);
-      let rgb = mixRGB(amber, gold, smoothstep(0.25, 0.65, w1));
-      rgb = mixRGB(rgb, cream, smoothstep(0.42, 0.82, w2));
+      mixRGBTo(rgb, amber, gold, smoothstep(0.25, 0.65, w1));
+      mixRGBScalar(rgb, cream[0], cream[1], cream[2], smoothstep(0.42, 0.82, w2));
 
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);
@@ -732,24 +781,27 @@ function generateUranusTextures() {
   const ctx = canvas.getContext('2d');
   const img = ctx.createImageData(w, h);
 
+  const rgb = [0, 0, 0];
+  const uLow = [112, 206, 218];
+  const uHigh = [168, 236, 240];
+  const { cosLon, sinLon } = getLonTrig(w);
+
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
+    const band = Math.sin(sy * 9.0) * 0.5 + 0.5;
+    const polar = smoothstep(0.55, 0.96, sy);
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
-      const band = Math.sin(sy * 9.0) * 0.5 + 0.5;
       const haze = fbm3D(sx * 2.2, sy * 5.0, sz * 2.2, 3, 4109);
-      let rgb = mixRGB([112, 206, 218], [168, 236, 240], band * 0.45 + haze * 0.55);
+      mixRGBTo(rgb, uLow, uHigh, band * 0.45 + haze * 0.55);
       // Bright polar methane hood
-      const polar = smoothstep(0.55, 0.96, sy);
-      rgb = mixRGB(rgb, [212, 248, 250], polar * 0.48);
+      mixRGBScalar(rgb, 212, 248, 250, polar * 0.48);
 
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);
@@ -801,27 +853,31 @@ function generateNeptuneTextures() {
 
   const spotLon = 0.42 * TAU;
   const spotLat = -0.34;
+  const rgb = [0, 0, 0];
+  const nepDark = [26, 62, 162];
+  const nepLight = [58, 126, 232];
+  const { lon: lonArr, cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
+    const latFade = smoothstep(0.8, 0.15, Math.abs(sy));
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const lon = lonArr[x];
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       const wind = fbm3D(sx * 3.0, sy * 10.0, sz * 3.0, 4, 5107);
       const streak = fbm3D(sx * 6.5, sy * 20.0, sz * 6.5, 3, 5209);
       const band = Math.sin(sy * 12.0 + wind * 2.2) * 0.5 + 0.5;
-      let rgb = mixRGB([26, 62, 162], [58, 126, 232], band * 0.55 + wind * 0.45);
+      mixRGBTo(rgb, nepDark, nepLight, band * 0.55 + wind * 0.45);
 
       // Bright high-altitude white methane cirrus streaks
-      const cirrus = smoothstep(0.68, 0.85, streak) * smoothstep(0.8, 0.15, Math.abs(sy));
-      rgb = mixRGB(rgb, [218, 240, 255], cirrus * 0.65);
+      const cirrus = smoothstep(0.68, 0.85, streak) * latFade;
+      mixRGBScalar(rgb, 218, 240, 255, cirrus * 0.65);
 
       // Great Dark Spot
       let dLon = lon - spotLon;
@@ -831,10 +887,10 @@ function generateNeptuneTextures() {
       const dy = (sy - spotLat) / 0.11;
       const gd = Math.sqrt(dx * dx + dy * dy);
       if (gd < 1.0) {
-        rgb = mixRGB(rgb, [14, 28, 86], smoothstep(1.0, 0.25, gd) * 0.85);
+        mixRGBScalar(rgb, 14, 28, 86, smoothstep(1.0, 0.25, gd) * 0.85);
       } else if (gd < 1.32 && dy < 0.2) {
         // White companion cloud at rim
-        rgb = mixRGB(rgb, [224, 242, 255], smoothstep(1.32, 1.0, gd) * 0.55);
+        mixRGBScalar(rgb, 224, 242, 255, smoothstep(1.32, 1.0, gd) * 0.55);
       }
 
       img.data[idx] = Math.round(rgb[0]);
@@ -858,6 +914,12 @@ function generatePlutoTextures() {
   const bImg = bCtx.createImageData(w, h);
 
   const craters = makeCraters(6011, 40, 0.04, 0.16);
+  const rowCraters = [];
+  const craterOut = { height: 0, ejecta: 0 };
+  const rgb = [0, 0, 0];
+  const plutoLight = [212, 194, 172];
+  const plutoDark = [116, 68, 52];
+  const { lon: lonArr, cosLon, sinLon } = getLonTrig(w);
   const heartLon = 0.5 * TAU;
 
   for (let y = 0; y < h; y++) {
@@ -865,19 +927,20 @@ function generatePlutoTextures() {
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
+    filterRowCraters(sy, craters, rowCraters);
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const lon = lonArr[x];
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       const n = fbm3D(sx * 3.0, sy * 3.0, sz * 3.0, 4, 6037);
-      const { height: cH } = sampleCraters(sx, sy, sz, craters);
+      sampleCraters(sx, sy, sz, rowCraters, craterOut);
+      const cH = craterOut.height;
       // Tholin reddish-brown equatorial dark belt (Cthulhu Macula)
       const macula = smoothstep(0.55, 0.1, Math.abs(sy + 0.12)) * smoothstep(0.32, 0.68, n);
-      let rgb = mixRGB([212, 194, 172], [116, 68, 52], macula * 0.85);
-      rgb = mixRGB(rgb, [232, 220, 206], smoothstep(0.6, 0.9, n) * 0.45);
+      mixRGBTo(rgb, plutoLight, plutoDark, macula * 0.85);
+      mixRGBScalar(rgb, 232, 220, 206, smoothstep(0.6, 0.9, n) * 0.45);
 
       // Iconic heart-shaped Tombaugh Regio ice plain!
       let dLon = lon - heartLon;
@@ -890,7 +953,7 @@ function generatePlutoTextures() {
       const heartVal = a * a * a - hx * hx * hy * hy * hy * 1.45;
       const heartMask = smoothstep(0.08, -0.06, heartVal);
 
-      rgb = mixRGB(rgb, [246, 240, 232], heartMask * 0.92);
+      mixRGBScalar(rgb, 246, 240, 232, heartMask * 0.92);
 
       img.data[idx] = Math.round(clamp(rgb[0], 0, 255));
       img.data[idx + 1] = Math.round(clamp(rgb[1], 0, 255));
@@ -922,31 +985,37 @@ function generateIoTextures() {
   const img = ctx.createImageData(w, h);
   const bImg = bCtx.createImageData(w, h);
   const calderas = makeCraters(7103, 24, 0.03, 0.11);
+  const rowCalderas = [];
+  const craterOut = { height: 0, ejecta: 0 };
+  const rgb = [0, 0, 0];
+  const ioYellow = [236, 206, 78];
+  const ioOrange = [216, 124, 42];
+  const { cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
+    filterRowCraters(sy, calderas, rowCalderas);
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       const n1 = fbm3D(sx * 3.8, sy * 3.8, sz * 3.8, 4, 7121);
       const n2 = fbm3D(sx * 8.5, sy * 8.5, sz * 8.5, 3, 7187);
-      let rgb = mixRGB([236, 206, 78], [216, 124, 42], smoothstep(0.32, 0.72, n1));
-      rgb = mixRGB(rgb, [142, 114, 40], smoothstep(0.55, 0.85, n2) * 0.55);
-      rgb = mixRGB(rgb, [248, 242, 204], smoothstep(0.7, 0.9, n1 * n2 * 1.6) * 0.65);
+      mixRGBTo(rgb, ioYellow, ioOrange, smoothstep(0.32, 0.72, n1));
+      mixRGBScalar(rgb, 142, 114, 40, smoothstep(0.55, 0.85, n2) * 0.55);
+      mixRGBScalar(rgb, 248, 242, 204, smoothstep(0.7, 0.9, n1 * n2 * 1.6) * 0.65);
 
-      const { height: cH } = sampleCraters(sx, sy, sz, calderas);
+      sampleCraters(sx, sy, sz, rowCalderas, craterOut);
+      const cH = craterOut.height;
       if (cH < -0.1) {
         // Dark volcanic caldera pit with orange sulfur halo
-        rgb = mixRGB(rgb, [46, 32, 22], clamp(-cH * 1.2, 0, 0.92));
+        mixRGBScalar(rgb, 46, 32, 22, clamp(-cH * 1.2, 0, 0.92));
       } else if (cH > 0.04) {
-        rgb = mixRGB(rgb, [238, 102, 34], clamp(cH * 2.2, 0, 0.7));
+        mixRGBScalar(rgb, 238, 102, 34, clamp(cH * 2.2, 0, 0.7));
       }
 
       img.data[idx] = Math.round(rgb[0]);
@@ -989,21 +1058,24 @@ function generateEuropaTextures() {
     planes.push({ x: Math.cos(a) * s, y: b, z: Math.sin(a) * s, width: lerp(0.012, 0.032, rng()) });
   }
 
+  const rgb = [0, 0, 0];
+  const eurDark = [194, 212, 226];
+  const eurLight = [236, 244, 248];
+  const { cosLon, sinLon } = getLonTrig(w);
+
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       const ice = fbm3D(sx * 3.5, sy * 3.5, sz * 3.5, 4, 7331);
       const warp = (fbm3D(sx * 6.0, sy * 6.0, sz * 6.0, 3, 7393) - 0.5) * 0.08;
-      let rgb = mixRGB([194, 212, 226], [236, 244, 248], ice);
+      mixRGBTo(rgb, eurDark, eurLight, ice);
 
       let crack = 0;
       for (let i = 0; i < planes.length; i++) {
@@ -1014,7 +1086,7 @@ function generateEuropaTextures() {
         }
       }
 
-      rgb = mixRGB(rgb, [146, 84, 56], crack * 0.85);
+      mixRGBScalar(rgb, 146, 84, 56, crack * 0.85);
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);
       img.data[idx + 2] = Math.round(rgb[2]);
@@ -1045,26 +1117,33 @@ function generateGanymedeTextures() {
   const img = ctx.createImageData(w, h);
   const bImg = bCtx.createImageData(w, h);
   const craters = makeCraters(7507, 50, 0.03, 0.16);
+  const rowCraters = [];
+  const craterOut = { height: 0, ejecta: 0 };
+  const rgb = [0, 0, 0];
+  const ganyDark = [96, 88, 78];
+  const ganyLight = [186, 178, 168];
+  const { cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
+    filterRowCraters(sy, craters, rowCraters);
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       const patch = fbm3D(sx * 2.5, sy * 2.5, sz * 2.5, 4, 7523);
       const groove = Math.sin((sx * 18 + sy * 12 + sz * 16) + patch * 5.0) * 0.5 + 0.5;
-      const { height: cH, ejecta } = sampleCraters(sx, sy, sz, craters);
+      sampleCraters(sx, sy, sz, rowCraters, craterOut);
+      const cH = craterOut.height;
+      const ejecta = craterOut.ejecta;
 
       const isLight = smoothstep(0.45, 0.62, patch);
-      let rgb = mixRGB([96, 88, 78], [186, 178, 168], isLight);
-      rgb = mixRGB(rgb, [212, 206, 198], isLight * groove * 0.25 + ejecta * 0.45);
+      mixRGBTo(rgb, ganyDark, ganyLight, isLight);
+      mixRGBScalar(rgb, 212, 206, 198, isLight * groove * 0.25 + ejecta * 0.45);
 
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);
@@ -1100,6 +1179,8 @@ function generateTitanTextures() {
   const warmAmber = [224, 152, 66];
   const deepOchre = [166, 94, 34];
   const polarHood = [118, 86, 62];
+  const rgb = [0, 0, 0];
+  const { cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
@@ -1107,10 +1188,8 @@ function generateTitanTextures() {
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       // Swirling golden-amber methane haze bands
@@ -1119,12 +1198,12 @@ function generateTitanTextures() {
       const haze2 = fbm3D(sx * 7.2, sy * 12.0, sz * 7.2, 3, 8443);
       const band = Math.sin((sy + swirl) * 10.5) * 0.5 + 0.5;
 
-      let rgb = mixRGB(deepOchre, warmAmber, smoothstep(0.2, 0.72, haze1 * 0.7 + band * 0.3));
-      rgb = mixRGB(rgb, brightGold, smoothstep(0.45, 0.85, haze2 * 0.65 + (1 - Math.abs(sy)) * 0.35));
+      mixRGBTo(rgb, deepOchre, warmAmber, smoothstep(0.2, 0.72, haze1 * 0.7 + band * 0.3));
+      mixRGBScalar(rgb, brightGold[0], brightGold[1], brightGold[2], smoothstep(0.45, 0.85, haze2 * 0.65 + (1 - Math.abs(sy)) * 0.35));
 
       // Iconic north polar dark detached haze hood
       const northHood = smoothstep(0.68, 0.94, sy + (haze1 - 0.5) * 0.08);
-      rgb = mixRGB(rgb, polarHood, northHood * 0.62);
+      mixRGBScalar(rgb, polarHood[0], polarHood[1], polarHood[2], northHood * 0.62);
 
       img.data[idx] = Math.round(clamp(rgb[0], 0, 255));
       img.data[idx + 1] = Math.round(clamp(rgb[1], 0, 255));
@@ -1156,27 +1235,32 @@ function generateEnceladusTextures() {
   const img = ctx.createImageData(w, h);
   const bImg = bCtx.createImageData(w, h);
   const craters = makeCraters(8609, 32, 0.03, 0.12);
+  const rowCraters = [];
+  const craterOut = { height: 0, ejecta: 0 };
+  const rgb = [0, 0, 0];
+  const encDark = [212, 232, 246];
+  const encLight = [248, 252, 255];
+  const { cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
+    const craterMask = smoothstep(-0.3, 0.25, sy);
+    filterRowCraters(sy, craters, rowCraters);
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       const frost = fbm3D(sx * 4.0, sy * 4.0, sz * 4.0, 4, 8627);
       const ridge = ridged3D(sx * 7.5, sy * 7.5, sz * 7.5, 3, 8693);
-      const { height: cH } = sampleCraters(sx, sy, sz, craters);
-      // Young resurfaced south polar terrain has few craters
-      const craterMask = smoothstep(-0.3, 0.25, sy);
+      sampleCraters(sx, sy, sz, rowCraters, craterOut);
+      const cH = craterOut.height;
 
-      let rgb = mixRGB([212, 232, 246], [248, 252, 255], smoothstep(0.25, 0.78, frost));
-      rgb = mixRGB(rgb, [176, 214, 238], smoothstep(0.68, 0.9, ridge) * 0.35);
+      mixRGBTo(rgb, encDark, encLight, smoothstep(0.25, 0.78, frost));
+      mixRGBScalar(rgb, 176, 214, 238, smoothstep(0.68, 0.9, ridge) * 0.35);
 
       // Iconic cyan-blue south-pole "Tiger Stripes" cryo-geyser fissures (Alexandria, Cairo, Baghdad, Damascus)
       let tigerStripe = 0;
@@ -1195,7 +1279,7 @@ function generateEnceladusTextures() {
       }
 
       if (tigerStripe > 0.01) {
-        rgb = mixRGB(rgb, [56, 186, 252], tigerStripe * 0.92);
+        mixRGBScalar(rgb, 56, 186, 252, tigerStripe * 0.92);
       }
 
       img.data[idx] = Math.round(clamp(rgb[0], 0, 255));
@@ -1230,24 +1314,27 @@ function generateCometTextures() {
   const img = ctx.createImageData(w, h);
   const bImg = bCtx.createImageData(w, h);
 
+  const rgb = [0, 0, 0];
+  const rockDark = [54, 58, 66];
+  const rockLight = [108, 114, 124];
+  const { cosLon, sinLon } = getLonTrig(w);
+
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       const rock = fbm3D(sx * 4.5, sy * 4.5, sz * 4.5, 4, 8111);
       const ridge = ridged3D(sx * 7.5, sy * 7.5, sz * 7.5, 3, 8191);
       const iceVent = smoothstep(0.73, 0.88, ridge);
 
-      let rgb = mixRGB([54, 58, 66], [108, 114, 124], rock);
-      rgb = mixRGB(rgb, [168, 228, 252], iceVent * 0.72);
+      mixRGBTo(rgb, rockDark, rockLight, rock);
+      mixRGBScalar(rgb, 168, 228, 252, iceVent * 0.72);
 
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);
@@ -1400,11 +1487,12 @@ export function getSoftParticleTexture() {
 
 export function getNebulaSkyTexture() {
   if (cachedNebulaSky) return cachedNebulaSky;
-  const w = 1024;
-  const h = 512;
+  const w = 512;
+  const h = 256;
   const canvas = createCanvas(w, h);
   const ctx = canvas.getContext('2d');
   const img = ctx.createImageData(w, h);
+  const { cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
     const v = (y + 0.5) / h;
@@ -1412,10 +1500,8 @@ export function getNebulaSkyTexture() {
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
     for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const lon = u * TAU;
-      const sx = Math.cos(lon) * sinLat;
-      const sz = Math.sin(lon) * sinLat;
+      const sx = cosLon[x] * sinLat;
+      const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
       // Tilted galactic plane

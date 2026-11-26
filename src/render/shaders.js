@@ -338,6 +338,7 @@ export function createAtmosphereMaterial(
         vec3 V = normalize(cameraPosition - vWorldPos);
         float ndotv = abs(dot(N, V));
         float fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), uPower);
+        float edgeFeather = smoothstep(0.0, 0.34, ndotv);
 
         float sunMod = 1.0;
         if (uSunAware > 0.5) {
@@ -345,8 +346,58 @@ export function createAtmosphereMaterial(
           sunMod = smoothstep(-0.35, 0.55, dot(N, L)) * 0.85 + 0.15;
         }
 
-        float alpha = fresnel * uIntensity * sunMod;
-        gl_FragColor = vec4(uColor * alpha * 1.15, alpha);
+        float alpha = fresnel * edgeFeather * uIntensity * 1.24 * sunMod;
+        gl_FragColor = vec4(uColor * alpha * 1.18, alpha);
+      }
+    `,
+  });
+}
+
+/**
+ * Feathered holographic shockwave ring shader (sharp leading edge + soft inner trail).
+ */
+export function createPulseRingMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(0x6ce5ff) },
+      uOpacity: { value: 0 },
+      uProgress: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vLocalPos;
+
+      void main() {
+        vLocalPos = position.xz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uProgress;
+
+      varying vec2 vLocalPos;
+
+      void main() {
+        if (uOpacity <= 0.005) discard;
+        float r = length(vLocalPos);
+        if (r > 1.0 || r < 0.62) discard;
+
+        // Sharp outer leading rim at r ~ 0.96, soft feathered inner wake toward 0.62
+        float t = clamp((r - 0.62) / 0.38, 0.0, 1.0);
+        float wake = pow(t, 2.4) * smoothstep(1.0, 0.96, r);
+        float crest = exp(-pow((r - 0.955) / 0.032, 2.0));
+
+        float angle = atan(vLocalPos.y, vLocalPos.x);
+        float shimmer = 0.88 + 0.12 * sin(angle * 6.0 - uProgress * 12.0);
+
+        float alpha = (wake * 0.52 + crest * 0.92) * shimmer * uOpacity;
+        vec3 col = mix(uColor, vec3(1.0), crest * 0.38) * (1.15 + crest * 0.45);
+        gl_FragColor = vec4(col * alpha, clamp(alpha, 0.0, 1.0));
       }
     `,
   });

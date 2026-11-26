@@ -124,7 +124,7 @@
   </section>
 
   <!-- =========================================================
-       2. STAR MAP LEVEL SELECT (8 Orbital Stages)
+       2. STAR MAP LEVEL SELECT (12 Orbital Stages)
        ========================================================= -->
   <section id="mapScreen" class="overlay-screen screen-map" hidden aria-label="星域选关星图">
     <div class="map-shell">
@@ -298,6 +298,7 @@
         <div class="gauge-row">
           <div class="gauge-header">
             <span class="gauge-label">SHIELD</span>
+            <span class="gauge-flight-state" id="hudFlightState" hidden></span>
             <span class="gauge-val num" id="hudShieldVal">3/3</span>
           </div>
           <div class="shield-segments" id="hudShieldBars" aria-label="离子护盾">
@@ -312,8 +313,9 @@
             <span class="gauge-label">WARP <kbd class="kbd-micro">Shift</kbd></span>
             <span class="gauge-val num" id="hudEnergyVal">100%</span>
           </div>
-          <div class="energy-track">
+          <div class="energy-track" id="hudEnergyTrack">
             <div class="energy-fill" id="hudEnergyBar" style="width: 100%"></div>
+            <span class="energy-threshold" title="冲刺最低能量 35%" aria-hidden="true"></span>
           </div>
         </div>
 
@@ -334,10 +336,13 @@
       </div>
     </div>
 
-    <!-- Live Scan-Ready Prompt Pill (Appears Only When Target/Relic in Scan Range) -->
+    <!-- Live Scan-Ready / Docking Prompt Pill -->
     <div id="hudScanPrompt" class="hud-scan-prompt glass-panel" hidden aria-live="polite">
       <span class="scan-pulse-ring" aria-hidden="true"></span>
-      <span>目标已进入扫描范围 · 按 <kbd>Space</kbd> 扫描</span>
+      <span id="hudScanPromptText">目标已进入扫描范围 · 按 <kbd>Space</kbd> 扫描</span>
+      <span class="scan-dock-bar" id="hudDockBar" hidden aria-hidden="true">
+        <span class="scan-dock-fill" id="hudDockFill" style="width: 0%"></span>
+      </span>
     </div>
 
     <!-- Bottom-Center: Auto-Fading Keycap Hint Capsule -->

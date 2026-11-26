@@ -1511,6 +1511,33 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+}
+
+.gauge-flight-state {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--cyan);
+  background: rgba(103, 232, 249, 0.12);
+  border: 1px solid rgba(103, 232, 249, 0.3);
+}
+
+.gauge-flight-state.tone-gold {
+  color: var(--gold-bright);
+  background: rgba(255, 212, 138, 0.16);
+  border-color: rgba(255, 212, 138, 0.48);
+  box-shadow: 0 0 10px rgba(255, 212, 138, 0.22);
+}
+
+.gauge-flight-state.tone-cyan {
+  color: var(--cyan);
+  background: rgba(103, 232, 249, 0.14);
+  border-color: rgba(103, 232, 249, 0.36);
 }
 
 .gauge-label {
@@ -1574,10 +1601,21 @@ a:focus-visible {
 }
 
 .energy-track {
+  position: relative;
   height: 6px;
   border-radius: var(--radius-pill);
   background: rgba(170, 200, 255, 0.12);
   overflow: hidden;
+}
+
+.energy-threshold {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 35%;
+  width: 1.5px;
+  background: rgba(255, 255, 255, 0.42);
+  pointer-events: none;
 }
 
 .energy-fill {
@@ -1585,12 +1623,30 @@ a:focus-visible {
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, var(--gold-deep), var(--gold), #fff1cc);
   box-shadow: 0 0 10px var(--gold-glow);
-  transition: width 0.08s linear;
+  transition: width 0.08s linear, background-color 0.16s ease;
+}
+
+.energy-fill.is-low {
+  background: linear-gradient(90deg, #e11d48, #fb923c);
+  box-shadow: 0 0 8px rgba(251, 113, 133, 0.34);
 }
 
 .energy-fill.is-dashing {
   background: linear-gradient(90deg, var(--cyan), #ffffff);
   box-shadow: 0 0 14px var(--cyan-glow);
+}
+
+.energy-track.is-denied {
+  box-shadow: 0 0 0 1px rgba(251, 113, 133, 0.72), 0 0 14px var(--coral-glow);
+}
+
+.mini-stat strong.is-boost {
+  color: var(--gold-bright);
+  text-shadow: 0 0 10px var(--gold-glow);
+}
+
+.mini-stat strong.is-brake {
+  color: var(--cyan);
 }
 
 .gauge-stats-row {
@@ -1674,6 +1730,11 @@ a:focus-visible {
   box-shadow: 0 0 24px rgba(196, 181, 253, 0.34), 0 8px 24px rgba(2, 4, 14, 0.55);
 }
 
+.hud-scan-prompt.is-dock {
+  border-color: rgba(110, 231, 183, 0.72);
+  box-shadow: 0 0 24px rgba(110, 231, 183, 0.3), 0 8px 24px rgba(2, 4, 14, 0.55);
+}
+
 .scan-pulse-ring {
   width: 10px;
   height: 10px;
@@ -1686,6 +1747,28 @@ a:focus-visible {
 .hud-scan-prompt.is-relic .scan-pulse-ring {
   background: var(--violet);
   box-shadow: 0 0 0 0 rgba(196, 181, 253, 0.75);
+}
+
+.hud-scan-prompt.is-dock .scan-pulse-ring {
+  background: var(--emerald);
+  box-shadow: 0 0 0 0 rgba(110, 231, 183, 0.75);
+}
+
+.scan-dock-bar {
+  width: 66px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(110, 231, 183, 0.18);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.scan-dock-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, #34d399, #bbf7d0);
+  transition: width 0.08s linear;
 }
 
 @keyframes scanRingPulse {
@@ -1915,7 +1998,8 @@ a:focus-visible {
   left: 50%;
   transform: translate(-50%, -14px);
   z-index: 60;
-  padding: 9px 18px;
+  max-width: min(380px, calc(100vw - 32px));
+  padding: 8px 16px;
   border-radius: var(--radius-pill);
   background: rgba(9, 14, 34, 0.88);
   backdrop-filter: blur(16px);
@@ -1923,9 +2007,13 @@ a:focus-visible {
   border: 1px solid rgba(103, 232, 249, 0.38);
   box-shadow: 0 10px 30px rgba(2, 4, 14, 0.56);
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.03em;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.24s ease, transform 0.24s var(--ease-out);
@@ -2258,27 +2346,58 @@ a:focus-visible {
   max-height: min(86dvh, 760px);
   width: 100%;
   overflow: hidden;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .space-dialog {
+    transform: translateY(12px) scale(0.975);
+  }
 }
 
 .space-dialog::backdrop {
-  background: rgba(2, 4, 12, 0.74);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background-color: rgba(2, 4, 12, 0);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
 }
 
 .space-dialog[open] {
   display: flex;
-  animation: dialogPop 0.28s var(--ease-out) both;
 }
 
-@keyframes dialogPop {
-  from {
+.space-dialog[open]:where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
     opacity: 0;
-    transform: translateY(12px) scale(0.975);
   }
-  to {
-    opacity: 1;
+
+  @media (prefers-reduced-motion: no-preference) {
     transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(12px) scale(0.975);
+    }
+  }
+}
+
+.space-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgba(2, 4, 12, 0.74);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+
+  @starting-style {
+    background-color: rgba(2, 4, 12, 0);
+    backdrop-filter: blur(0px);
+    -webkit-backdrop-filter: blur(0px);
   }
 }
 
@@ -3264,39 +3383,87 @@ input[type="range"] {
    ========================================================================== */
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  .overlay-screen,
+  .phase-banner-inner,
+  .hud-scan-prompt,
+  .result-star.is-earned {
+    animation: none;
   }
+
+  .hud-objective-dot,
+  .scan-pulse-ring,
+  .radar-scan-sweep {
+    animation: none;
+  }
+
   .radar-scan-sweep {
     display: none;
   }
+
+  .space-dialog,
+  .space-dialog::backdrop {
+    transition-duration: 0.08s;
+    transform: none;
+  }
+
+  .btn,
+  .stage-card,
+  .codex-card,
+  .unlock-chip {
+    transition-property: border-color, background-color, color, opacity, box-shadow;
+  }
+
+  .btn:hover:not(:disabled),
+  .stage-card:hover:not(.is-locked),
+  .codex-card:hover,
+  .unlock-chip:hover {
+    transform: none;
+  }
+
+  .floating-callout {
+    animation: none;
+    transform: translate(-50%, -100%);
+  }
 }
 
-body.reduced-motion *,
-body.reduced-motion *::before,
-body.reduced-motion *::after {
-  animation-duration: 0.01ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+body.reduced-motion .overlay-screen,
+body.reduced-motion .phase-banner-inner,
+body.reduced-motion .hud-scan-prompt,
+body.reduced-motion .result-star.is-earned {
+  animation: none;
+}
+
+body.reduced-motion .hud-objective-dot,
+body.reduced-motion .scan-pulse-ring,
+body.reduced-motion .radar-scan-sweep {
+  animation: none;
 }
 
 body.reduced-motion .radar-scan-sweep {
   display: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .floating-callout {
-    animation: none !important;
-    transform: translate(-50%, -100%);
-  }
+body.reduced-motion .space-dialog,
+body.reduced-motion .space-dialog::backdrop {
+  transition-duration: 0.08s;
+  transform: none;
+}
+
+body.reduced-motion .btn,
+body.reduced-motion .stage-card,
+body.reduced-motion .codex-card,
+body.reduced-motion .unlock-chip {
+  transition-property: border-color, background-color, color, opacity, box-shadow;
+}
+
+body.reduced-motion .btn:hover:not(:disabled),
+body.reduced-motion .stage-card:hover:not(.is-locked),
+body.reduced-motion .codex-card:hover,
+body.reduced-motion .unlock-chip:hover {
+  transform: none;
 }
 
 body.reduced-motion .floating-callout {
-  animation: none !important;
+  animation: none;
   transform: translate(-50%, -100%);
 }

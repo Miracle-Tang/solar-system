@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clamp, damp } from '../core/math.js';
 import { createSolarSystem, createSessionPropsManager } from './solarObjects.js';
+import { disposeAllCachedTextures } from './textures.js';
 import { createShipMesh } from './shipMesh.js';
 import { createVfxSystem } from './vfx.js';
 
@@ -106,6 +107,15 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   }
 
   function buildComposer() {
+    const rtWidth = Math.max(1, Math.round(width * dpr));
+    const rtHeight = Math.max(1, Math.round(height * dpr));
+    const rtOptions = { type: THREE.HalfFloatType };
+    if (renderer.capabilities.isWebGL2) {
+      rtOptions.samples = 4;
+    }
+    const renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, rtOptions);
+    renderTarget.texture.name = 'SolarisComposer.rt1';
+
     const renderPass = new RenderPass(scene, camera);
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
@@ -115,7 +125,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     );
     const outputPass = new OutputPass();
 
-    composer = new EffectComposer(renderer);
+    composer = new EffectComposer(renderer, renderTarget);
     composer.setPixelRatio(dpr);
     composer.setSize(width, height);
     composer.addPass(renderPass);
@@ -273,12 +283,27 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     isReducedMotion = Boolean(flag);
   }
 
+  function ensureFocusClusterTextures(bodyId) {
+    if (!bodyId) return;
+    solarSystem.ensureBodyTextures(bodyId);
+    if (bodyId === 'titan' || bodyId === 'enceladus') {
+      solarSystem.ensureBodyTextures(['saturn', 'titan', 'enceladus']);
+    } else if (bodyId === 'earth' || bodyId === 'moon') {
+      solarSystem.ensureBodyTextures(['earth', 'moon']);
+    } else if (bodyId === 'jupiter') {
+      solarSystem.ensureBodyTextures(['jupiter', 'io', 'europa', 'ganymede', 'callisto']);
+    } else if (bodyId === 'uranus' || bodyId === 'neptune') {
+      solarSystem.ensureBodyTextures(['uranus', 'neptune']);
+    }
+  }
+
   function setCameraMode(mode, nextFocusBodyId = null) {
     cameraMode = mode || 'title';
     if (nextFocusBodyId) {
       focusBodyId = nextFocusBodyId;
     }
     if (cameraMode === 'briefing') {
+      ensureFocusClusterTextures(focusBodyId);
       computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, false);
       if (camPos.distanceTo(desiredPos) > 75) {
         camPos.copy(desiredPos);
@@ -289,6 +314,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       return;
     }
     if (cameraMode === 'preview') {
+      ensureFocusClusterTextures(focusBodyId);
       computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, true);
       if (camPos.distanceTo(desiredPos) > 220) {
         // Bring closer cleanly when hopping across the solar system on Star Map hover while keeping glide silky
@@ -317,7 +343,15 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
 
   function syncSolarSystem(simTimeSec, dt = 0.016) {
     syncedThisFrame = true;
-    solarSystem.update(simTimeSec, dt, null, lastGravityInfo, isReducedMotion, currentQuality === 'standard');
+    solarSystem.update(
+      simTimeSec,
+      dt,
+      null,
+      lastGravityInfo,
+      isReducedMotion,
+      currentQuality === 'standard',
+      camera.position
+    );
   }
 
   function syncSession(session, dt = 0.016, primaryTarget = null) {
@@ -332,6 +366,13 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       return;
     }
 
+    if (session.level) {
+      ensureFocusClusterTextures(session.level.focusBodyId);
+      if (Array.isArray(session.level.unlockBodyIds)) {
+        solarSystem.ensureBodyTextures(session.level.unlockBodyIds);
+      }
+    }
+
     const ship = session.ship;
     lastShip = ship;
     lastGravityInfo = ship?.nearestGravityBody || null;
@@ -343,7 +384,8 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       session.bodyPositions || session.bodies || null,
       lastGravityInfo,
       isReducedMotion,
-      currentQuality === 'standard'
+      currentQuality === 'standard',
+      camera.position
     );
 
     if (cameraMode === 'briefing') {
@@ -393,6 +435,8 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       shipMesh.flashShield(0.45);
     } else if (type === 'shield_regen') {
       shipMesh.flashShield(0.62);
+    } else if (type === 'bounce' || type === 'dash_deflect') {
+      shipMesh.flashShield(0.35);
     }
   }
 
@@ -493,7 +537,15 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     // When on Title / Map screen without external sync, keep the 3D Solar System gracefully alive
     if (!syncedThisFrame && !lastShip) {
       passiveSimTime += safeDt * 0.6;
-      solarSystem.update(passiveSimTime, safeDt, null, null, isReducedMotion, currentQuality === 'standard');
+      solarSystem.update(
+        passiveSimTime,
+        safeDt,
+        null,
+        null,
+        isReducedMotion,
+        currentQuality === 'standard',
+        camera.position
+      );
     }
     syncedThisFrame = false;
 
@@ -502,6 +554,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       ship: lastShip,
       shipMesh: lastShip ? shipMesh : null,
       cometPos,
+      cameraPos: camera.position,
       reducedMotion: isReducedMotion,
     });
 
@@ -529,6 +582,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     shipMesh.dispose();
     vfx.dispose();
     solarSystem.dispose();
+    disposeAllCachedTextures();
     disposeComposer();
     renderer.dispose();
   }

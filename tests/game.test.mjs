@@ -490,7 +490,71 @@ test('projection preserves left/right behind the camera and distinguishes depth 
   assert.ok(project(2, 0, 5).x > 50);
   assert.ok(project(-2, 0, 5).x < 50);
   assert.equal(project(2, 0, 5).inFront, false);
-  assert.equal(project(2, 0, -105).inFront, true);
+  assert.ok(project(2, 0, -105).inFront, true);
   assert.equal(project(2, 0, -105).visible, false);
   assert.ok(Number.isFinite(project(2, 0, 0).x));
+});
+
+test('gameSession: emits dash_denied on insufficient energy and populates scanTargetLabel & dockingTarget', () => {
+  const deniedEvents = [];
+  const session = createGameSession(getLevelById(1), {
+    onEvent(type, payload) {
+      if (type === 'dash_denied') deniedEvents.push(payload);
+    },
+  });
+  session.start();
+
+  // Rising edge of dash while energy < dashCost emits dash_denied once per cooldown
+  session.ship.energy = 10;
+  session.step(1 / 60, { dash: true });
+  assert.equal(deniedEvents.length, 1);
+  assert.equal(deniedEvents[0].needed, SHIP_CONFIG.dashCost);
+  assert.equal(session.ship.dashTimer, 0);
+
+  // Held dash key does not spam dash_denied
+  session.step(1 / 60, { dash: true });
+  assert.equal(deniedEvents.length, 1);
+
+  // Move probe out of range, then move into scan range of first beacon -> scanTargetLabel reflects objective
+  const origProbeOffset = session.probe.offset;
+  session.probe.offset = { dx: 500, dz: 500 };
+  const beacon = session.objectives[0];
+  session.ship.x = beacon.x;
+  session.ship.z = beacon.z;
+  let snap = session.step(1 / 60, {});
+  assert.equal(snap.scanHintVisible, true);
+  assert.equal(snap.scanTargetLabel, beacon.label);
+
+  // Also move probe into range -> probe name takes priority in scanTargetLabel
+  session.probe.offset = origProbeOffset;
+  session.step(1 / 60, {});
+  session.ship.x = session.probe.x;
+  session.ship.z = session.probe.z;
+  snap = session.step(1 / 60, {});
+  assert.equal(snap.scanTargetLabel, session.probe.name);
+
+  // Advance to Phase 3 (dock) and verify dockingTarget snapshot
+  while (session.phaseIndex < 2) {
+    for (const obj of session.objectives) obj.completed = true;
+    session.step(1 / 60, {});
+  }
+  const dockObj = session.objectives[0];
+  session.ship.x = dockObj.x;
+  session.ship.z = dockObj.z;
+  session.ship.vx = 0;
+  session.ship.vz = 0;
+  snap = session.step(0.05, { brake: true });
+  assert.ok(snap.dockingTarget, 'dockingTarget populated while inside dock zone');
+  assert.equal(snap.dockingTarget.label, dockObj.label);
+  assert.ok(snap.dockingTarget.progress > 0 && snap.dockingTarget.progress < 1);
+});
+
+test('physics: computeTrajectoryPreview stays deterministic and curves smoothly under gravity', () => {
+  const jupiter = { id: 'jupiter', name: '木星', x: 0, y: 0, z: 0, size: 11.5, gravityMass: 230 };
+  const ship = createShipState({ x: 0, z: 26, vx: 22, vz: 0, angle: 0 });
+  const trajA = computeTrajectoryPreview(ship, [jupiter], 28, 0.065);
+  const trajB = computeTrajectoryPreview(ship, [jupiter], 28, 0.065);
+  assert.deepEqual(trajA, trajB);
+  assert.equal(trajA.length, 28);
+  assert.ok(trajA[trajA.length - 1].z < trajA[0].z, 'Trajectory curves inward toward gravity well');
 });

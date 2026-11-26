@@ -1,7 +1,7 @@
 import { clamp, lerp } from '../core/math.js';
 import { BODIES, BODIES_BY_ID } from '../core/codexData.js';
 import { getBodyPosition3D } from './orbits.js';
-import { createShipState, stepShipPhysics, computeTrajectoryPreview } from './physics.js';
+import { SHIP_CONFIG, createShipState, stepShipPhysics, computeTrajectoryPreview } from './physics.js';
 
 const SCAN_COOLDOWN_SEC = 0.42;
 const SCAN_DEFAULT_RADIUS = 14.5;
@@ -127,6 +127,9 @@ export function createGameSession(level, { onEvent } = {}) {
   let damageTaken = 0;
   let scanCooldown = 0;
   let prevScanInput = false;
+  let prevDashInput = false;
+  let dashDeniedCooldown = 0;
+  let stardustCollectedCount = 0;
   let probeFound = false;
   let result = null;
   let trajectory = [];
@@ -394,6 +397,9 @@ export function createGameSession(level, { onEvent } = {}) {
     damageTaken = 0;
     scanCooldown = 0;
     prevScanInput = false;
+    prevDashInput = false;
+    dashDeniedCooldown = 0;
+    stardustCollectedCount = 0;
     probeFound = false;
     result = null;
     trajectory = [];
@@ -424,7 +430,7 @@ export function createGameSession(level, { onEvent } = {}) {
   }
 
   function evaluateStars() {
-    const stardustCollected = stardust.filter((d) => d.collected).length;
+    const stardustCollected = stardustCollectedCount;
     const stardustTotal = stardust.length;
     const withinTime = elapsedSec <= level.recommendedTimeSec;
     const collectedThreshold = Math.ceil(stardustTotal * 0.8);
@@ -439,7 +445,7 @@ export function createGameSession(level, { onEvent } = {}) {
   }
 
   function finishVictory() {
-    const stardustCollected = stardust.filter((d) => d.collected).length;
+    const stardustCollected = stardustCollectedCount;
     const stardustTotal = stardust.length;
     const stars = evaluateStars();
     const timeBonus = Math.max(0, Math.round((level.recommendedTimeSec - elapsedSec) * 18));
@@ -472,7 +478,7 @@ export function createGameSession(level, { onEvent } = {}) {
   }
 
   function finishFailure() {
-    const stardustCollected = stardust.filter((d) => d.collected).length;
+    const stardustCollected = stardustCollectedCount;
     const stardustTotal = stardust.length;
     state = 'failed';
     result = {
@@ -658,6 +664,7 @@ export function createGameSession(level, { onEvent } = {}) {
     simTimeSec += safeDt;
     elapsedSec += safeDt;
     if (scanCooldown > 0) scanCooldown = Math.max(0, scanCooldown - safeDt);
+    if (dashDeniedCooldown > 0) dashDeniedCooldown = Math.max(0, dashDeniedCooldown - safeDt);
     if (comboTimer > 0) {
       comboTimer = Math.max(0, comboTimer - safeDt);
       if (comboTimer === 0) combo = 0;
@@ -706,6 +713,27 @@ export function createGameSession(level, { onEvent } = {}) {
     prevScanInput = scanPressed;
     if (state !== 'playing') return getHudSnapshot();
 
+    // Detect intentional warp dash attempt while energy is below dashCost
+    const dashPressedNow = Boolean(input.dash);
+    const dashRisingEdge = dashPressedNow && !prevDashInput;
+    prevDashInput = dashPressedNow;
+    if (
+      dashRisingEdge &&
+      ship.alive &&
+      ship.dashTimer <= 0 &&
+      ship.dashCooldown <= 0 &&
+      ship.energy < SHIP_CONFIG.dashCost &&
+      dashDeniedCooldown <= 0
+    ) {
+      dashDeniedCooldown = 0.45;
+      emit('dash_denied', {
+        energy: ship.energy,
+        needed: SHIP_CONFIG.dashCost,
+        x: ship.x,
+        z: ship.z,
+      });
+    }
+
     // Run ship flight physics against world bodies & active hazards
     const activeHazards = hazards.filter((h) => h.visible);
     const phys = stepShipPhysics(ship, input, safeDt, bodies, activeHazards, {
@@ -733,6 +761,7 @@ export function createGameSession(level, { onEvent } = {}) {
         dust.collected = true;
         dust.magnetized = false;
         dust.pulled = false;
+        stardustCollectedCount += 1;
         combo += 1;
         comboTimer = COMBO_TIMEOUT_SEC;
         score += 100 + Math.min(combo, 12) * 25;
@@ -743,7 +772,7 @@ export function createGameSession(level, { onEvent } = {}) {
           z: dust.z,
           combo,
           score,
-          stardustCollected: stardust.filter((d) => d.collected).length,
+          stardustCollected: stardustCollectedCount,
           stardustTotal: stardust.length,
         });
       } else if (dist <= STARDUST_MAGNET_RADIUS) {
@@ -756,7 +785,7 @@ export function createGameSession(level, { onEvent } = {}) {
     }
 
     // Evaluate continuous / proximity objectives
-    const stardustCollectedNow = stardust.filter((d) => d.collected).length;
+    const stardustCollectedNow = stardustCollectedCount;
     for (const obj of objectives) {
       if (obj.completed || obj.locked) continue;
       const dist = Math.hypot(obj.x - ship.x, obj.z - ship.z);
@@ -892,7 +921,7 @@ export function createGameSession(level, { onEvent } = {}) {
 
   function getHudSnapshot() {
     const currentPhase = level.phases[phaseIndex] || level.phases[level.phases.length - 1];
-    const stardustCollected = stardust.filter((d) => d.collected).length;
+    const stardustCollected = stardustCollectedCount;
     const stardustTotal = stardust.length;
 
     // Build readable phase progress text & 0..1 progress value
@@ -1058,9 +1087,16 @@ export function createGameSession(level, { onEvent } = {}) {
       }
     }
 
-    const scanHintVisible =
-      activeTargets.some((t) => t.kind === 'scan' && t.inRange && !t.locked) ||
-      Boolean(probe && !probe.found && probe.inRange);
+    const inRangeScanTarget = activeTargets.find((t) => t.kind === 'scan' && t.inRange && !t.locked) || null;
+    const probeInRange = Boolean(probe && !probe.found && probe.inRange);
+    const scanHintVisible = Boolean(inRangeScanTarget || probeInRange);
+    const scanTargetLabel = probeInRange
+      ? (probe.name || '历史探测器')
+      : (inRangeScanTarget?.label || null);
+    const activeDock = activeTargets.find((t) => t.kind === 'dock' && t.inRange && !t.locked) || null;
+    const dockingTarget = activeDock
+      ? { label: activeDock.label, progress: activeDock.progress }
+      : null;
 
     const comboTimer01 = combo > 0 ? clamp(comboTimer / COMBO_TIMEOUT_SEC, 0, 1) : 0;
 
@@ -1101,6 +1137,8 @@ export function createGameSession(level, { onEvent } = {}) {
       nearestGravityBody: ship.nearestGravityBody,
       radarBlips,
       scanHintVisible,
+      scanTargetLabel,
+      dockingTarget,
       result,
     };
   }
@@ -1163,7 +1201,7 @@ export function createGameSession(level, { onEvent } = {}) {
       return damageTaken;
     },
     get stardustCollected() {
-      return stardust.filter((d) => d.collected).length;
+      return stardustCollectedCount;
     },
     get stardustTotal() {
       return stardust.length;

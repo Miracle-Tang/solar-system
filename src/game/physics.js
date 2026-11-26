@@ -125,6 +125,44 @@ function applyShieldDamage(ship, amount, source, events, noDamage) {
   return actual;
 }
 
+function computeGravityAccel(x, z, worldBodies, out) {
+  let ax = 0;
+  let az = 0;
+  const epsSq = SHIP_CONFIG.gravityEps * SHIP_CONFIG.gravityEps;
+
+  for (let i = 0; i < worldBodies.length; i++) {
+    const body = worldBodies[i];
+    const mass = getBodyGravityMass(body);
+    if (mass <= 0) continue;
+    const dx = body.x - x;
+    const dz = body.z - z;
+    const distSq = dx * dx + dz * dz;
+    const dist = Math.sqrt(distSq);
+    const bodySize = body.size || 2;
+    const influenceRadius = bodySize * 5.2 + 38;
+    if (dist > influenceRadius || dist < 1e-4) continue;
+
+    const t = clamp(1 - dist / influenceRadius, 0, 1);
+    const fade = t * t * (3 - 2 * t);
+    const rawAccel = (SHIP_CONFIG.gravityG * mass) / (distSq + epsSq);
+    const accel = Math.min(rawAccel * fade, SHIP_CONFIG.gravityMaxAccel);
+
+    ax += (dx / dist) * accel;
+    az += (dz / dist) * accel;
+  }
+
+  const totalMag = Math.hypot(ax, az);
+  if (totalMag > SHIP_CONFIG.gravityMaxAccel) {
+    const scale = SHIP_CONFIG.gravityMaxAccel / totalMag;
+    ax *= scale;
+    az *= scale;
+  }
+
+  out.ax = ax;
+  out.az = az;
+  return out;
+}
+
 export function computeGravityAt(x, z, worldBodies = []) {
   let ax = 0;
   let az = 0;
@@ -509,11 +547,12 @@ export function computeTrajectoryPreview(ship, worldBodies = [], steps = 28, ste
   }
 
   const dragFactor = Math.exp(-SHIP_CONFIG.linearDrag * stepDt);
+  const gravOut = { ax: 0, az: 0 };
 
   for (let i = 0; i < steps; i++) {
-    const grav = computeGravityAt(px, pz, worldBodies);
-    vx = (vx + grav.ax * stepDt) * dragFactor;
-    vz = (vz + grav.az * stepDt) * dragFactor;
+    computeGravityAccel(px, pz, worldBodies, gravOut);
+    vx = (vx + gravOut.ax * stepDt) * dragFactor;
+    vz = (vz + gravOut.az * stepDt) * dragFactor;
     px += vx * stepDt;
     pz += vz * stepDt;
 

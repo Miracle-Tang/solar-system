@@ -20,8 +20,29 @@ const PROBE_SVG = `<svg viewBox="0 0 64 64" width="42" height="42" fill="none" a
   <circle cx="32" cy="32" r="2.8" fill="#67e8f9"/>
 </svg>`;
 
+let supportsDisplayTransition;
+function canTransitionDisplay() {
+  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return supportsDisplayTransition;
+}
+
+function supportsTopLayerExit() {
+  return Boolean(window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay());
+}
+
 function safeOpenDialog(dialog) {
   if (!dialog) return;
+  dialog.removeAttribute('data-closing');
   if (dialog.open) return;
   if (typeof dialog.showModal === 'function') {
     dialog.showModal();
@@ -31,12 +52,32 @@ function safeOpenDialog(dialog) {
 }
 
 function safeCloseDialog(dialog) {
-  if (!dialog || !dialog.open) return;
+  if (!dialog) return;
+  dialog.removeAttribute('data-closing');
+  if (!dialog.open) return;
   if (typeof dialog.close === 'function') {
     dialog.close();
   } else {
     dialog.removeAttribute('open');
   }
+}
+
+async function closeTopLayer(dialog) {
+  if (!dialog || !dialog.open) return;
+  if (dialog.hasAttribute('data-closing')) return;
+  if (!supportsTopLayerExit() && typeof dialog.getAnimations === 'function') {
+    dialog.setAttribute('data-closing', '');
+    const animations = dialog.getAnimations({ subtree: false });
+    if (animations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise((r) => setTimeout(r, 320)),
+      ]);
+    }
+    if (!dialog.hasAttribute('data-closing')) return;
+    dialog.removeAttribute('data-closing');
+  }
+  safeCloseDialog(dialog);
 }
 
 function getOrbModifierClass(id) {
@@ -104,20 +145,62 @@ export function createCodexAndModals(callbacks = {}) {
     dialog.querySelectorAll('[data-close-dialog]').forEach((btn) => {
       btn.addEventListener('click', () => {
         clickSfx();
-        safeCloseDialog(dialog);
+        closeTopLayer(dialog);
       });
     });
 
     dialog.addEventListener('click', (e) => {
       if (e.target === dialog) {
         clickSfx();
-        safeCloseDialog(dialog);
+        closeTopLayer(dialog);
       }
     });
 
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      closeTopLayer(dialog);
+    });
+
     dialog.addEventListener('close', () => {
+      dialog.removeAttribute('data-closing');
       if (dialog === settingsDialog) clearResetConfirm();
     });
+  });
+
+  // Keyboard arrow navigation across Codex grid items
+  codexGrid?.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    const cards = Array.from(codexGrid.querySelectorAll('.codex-card'));
+    if (cards.length === 0) return;
+
+    const currentIdx = cards.indexOf(document.activeElement);
+    if (currentIdx === -1) return;
+
+    e.preventDefault();
+
+    let cols = 2;
+    try {
+      const tpl = getComputedStyle(codexGrid).gridTemplateColumns;
+      if (tpl) {
+        const parts = tpl.trim().split(/\s+/).filter(Boolean);
+        if (parts.length >= 1) cols = parts.length;
+      }
+    } catch {
+      cols = window.innerWidth <= 740 ? 1 : 2;
+    }
+
+    let nextIdx = currentIdx;
+    if (e.key === 'ArrowRight') nextIdx = Math.min(cards.length - 1, currentIdx + 1);
+    else if (e.key === 'ArrowLeft') nextIdx = Math.max(0, currentIdx - 1);
+    else if (e.key === 'ArrowDown') nextIdx = Math.min(cards.length - 1, currentIdx + cols);
+    else if (e.key === 'ArrowUp') nextIdx = Math.max(0, currentIdx - cols);
+
+    if (nextIdx !== currentIdx) {
+      const nextCard = cards[nextIdx];
+      nextCard?.focus();
+      nextCard?.click();
+      nextCard?.scrollIntoView({ block: 'nearest' });
+    }
   });
 
   // Dynamic tab counts (30 total = 18 bodies + 12 probes)

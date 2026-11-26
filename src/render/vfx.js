@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TAU, clamp } from '../core/math.js';
-import { createParticlePointMaterial } from './shaders.js';
+import { createParticlePointMaterial, createPulseRingMaterial } from './shaders.js';
 
 const MAX_PARTICLES = 1500;
 const COMET_PARTICLES = 680;
@@ -54,10 +54,17 @@ export function createVfxSystem(scene) {
   group.add(mainPoints);
 
   let cursor = 0;
+  let aliveMainCount = 0;
+  let mainColorDirty = false;
+  let mainIdleCleared = true;
 
   function spawnParticle(x, y, z, vx, vy, vz, r, g, b, size, ttl, pDrag = 1.2) {
     const i = cursor;
     cursor = (cursor + 1) % MAX_PARTICLES;
+
+    if (life[i] <= 0) aliveMainCount += 1;
+    mainColorDirty = true;
+    mainIdleCleared = false;
 
     positions[i * 3] = x;
     positions[i * 3 + 1] = y;
@@ -136,18 +143,11 @@ export function createVfxSystem(scene) {
 
   // ---------------- 3. Expanding Pulse Rings Pool ----------------
   const ringPool = [];
-  const sharedRingGeo = new THREE.RingGeometry(0.84, 1.0, 56);
+  const sharedRingGeo = new THREE.RingGeometry(0.62, 1.0, 64);
   sharedRingGeo.rotateX(-Math.PI / 2);
 
   for (let i = 0; i < RING_POOL_SIZE; i++) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x6ce5ff,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
+    const mat = createPulseRingMaterial();
     const mesh = new THREE.Mesh(sharedRingGeo, mat);
     mesh.visible = false;
     group.add(mesh);
@@ -173,7 +173,9 @@ export function createVfxSystem(scene) {
     slot.startR = startR;
     slot.endR = endR;
     slot.baseOpacity = opacity;
-    slot.mat.color.setHex(colorHex);
+    slot.mat.uniforms.uColor.value.setHex(colorHex);
+    slot.mat.uniforms.uOpacity.value = opacity;
+    slot.mat.uniforms.uProgress.value = 0;
     slot.mesh.position.set(x, y + 0.12, z);
     slot.mesh.scale.setScalar(startR);
     slot.mesh.visible = true;
@@ -421,6 +423,53 @@ export function createVfxSystem(scene) {
         }
         break;
       }
+      case 'bounce': {
+        shakeIntensity = Math.max(shakeIntensity, 0.22);
+        spawnRing(x, y, z, 0x7dd3fc, 1.1, 7.2, 0.42, 0.78);
+        for (let i = 0; i < 14; i++) {
+          const a = (i / 14) * TAU;
+          const spd = 6 + Math.random() * 7;
+          spawnParticle(
+            x,
+            y + 0.1,
+            z,
+            Math.cos(a) * spd,
+            (Math.random() - 0.5) * 2.5,
+            Math.sin(a) * spd,
+            0.48,
+            0.88,
+            1.0,
+            2.1,
+            0.35 + Math.random() * 0.15,
+            2.6
+          );
+        }
+        break;
+      }
+      case 'dash_deflect': {
+        shakeIntensity = Math.max(shakeIntensity, 0.18);
+        spawnRing(x, y, z, 0xffd27a, 0.9, 6.2, 0.32, 0.85);
+        for (let i = 0; i < 18; i++) {
+          const a = Math.random() * TAU;
+          const spd = 10 + Math.random() * 14;
+          const gold = i % 2 === 0;
+          spawnParticle(
+            x,
+            y + 0.15,
+            z,
+            Math.cos(a) * spd,
+            (Math.random() - 0.5) * 4,
+            Math.sin(a) * spd,
+            gold ? 1.0 : 0.45,
+            gold ? 0.84 : 0.95,
+            gold ? 0.42 : 1.0,
+            2.3,
+            0.36 + Math.random() * 0.18,
+            2.4
+          );
+        }
+        break;
+      }
       case 'victory': {
         shakeIntensity = Math.max(shakeIntensity, 0.35);
         spawnRing(x, y, z, 0xffd288, 1.6, 34, 1.15, 0.95);
@@ -470,7 +519,7 @@ export function createVfxSystem(scene) {
     );
   }
 
-  function update(dt = 0.016, { ship = null, shipMesh = null, cometPos = null, reducedMotion = false } = {}) {
+  function update(dt = 0.016, { ship = null, shipMesh = null, cometPos = null, cameraPos = null, reducedMotion = false } = {}) {
     const safeDt = clamp(dt, 0, 0.05);
     elapsed += safeDt;
 
@@ -571,130 +620,148 @@ export function createVfxSystem(scene) {
       speedLines.visible = false;
     }
 
-    // 2. Step main particle pool
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      if (life[i] <= 0) {
-        alphas[i] = 0;
-        continue;
-      }
-      life[i] -= safeDt;
-      if (life[i] <= 0) {
-        alphas[i] = 0;
-        continue;
-      }
-      const dampFactor = Math.exp(-drag[i] * safeDt);
-      velX[i] *= dampFactor;
-      velY[i] *= dampFactor;
-      velZ[i] *= dampFactor;
-      positions[i * 3] += velX[i] * safeDt;
-      positions[i * 3 + 1] += velY[i] * safeDt;
-      positions[i * 3 + 2] += velZ[i] * safeDt;
+    // 2. Step main particle pool (skip traversal and GPU uploads when idle)
+    if (aliveMainCount > 0 || !mainIdleCleared) {
+      let remaining = 0;
+      for (let i = 0; i < MAX_PARTICLES; i++) {
+        if (life[i] <= 0) {
+          alphas[i] = 0;
+          continue;
+        }
+        life[i] -= safeDt;
+        if (life[i] <= 0) {
+          alphas[i] = 0;
+          continue;
+        }
+        remaining += 1;
+        const dampFactor = Math.exp(-drag[i] * safeDt);
+        velX[i] *= dampFactor;
+        velY[i] *= dampFactor;
+        velZ[i] *= dampFactor;
+        positions[i * 3] += velX[i] * safeDt;
+        positions[i * 3 + 1] += velY[i] * safeDt;
+        positions[i * 3 + 2] += velZ[i] * safeDt;
 
-      const frac = life[i] / maxLife[i];
-      alphas[i] = frac * frac;
-      sizes[i] = baseSize[i] * (0.45 + 0.55 * frac);
+        const frac = life[i] / maxLife[i];
+        alphas[i] = frac * frac;
+        sizes[i] = baseSize[i] * (0.45 + 0.55 * frac);
+      }
+      aliveMainCount = remaining;
+      if (remaining === 0) mainIdleCleared = true;
+
+      posAttr.needsUpdate = true;
+      sizeAttr.needsUpdate = true;
+      alphaAttr.needsUpdate = true;
+      if (mainColorDirty) {
+        colAttr.needsUpdate = true;
+        mainColorDirty = false;
+      }
     }
-    posAttr.needsUpdate = true;
-    colAttr.needsUpdate = true;
-    sizeAttr.needsUpdate = true;
-    alphaAttr.needsUpdate = true;
 
     // 3. Dual Comet Tail (straight blue ion tail away from sun + curved warm dust tail)
     if (cometPos) {
       const cx = cometPos.x;
       const cy = cometPos.y || 0;
       const cz = cometPos.z;
-      const distSun = Math.hypot(cx, cy, cz) || 1;
-      // Away-from-Sun unit vector
-      const ax = cx / distSun;
-      const ay = cy / distSun;
-      const az = cz / distSun;
+      const camDist = cameraPos
+        ? Math.hypot(cx - cameraPos.x, cy - (cameraPos.y || 0), cz - cameraPos.z)
+        : 0;
+      if (cameraPos && camDist > 430) {
+        cometPoints.visible = false;
+      } else {
+        cometPoints.visible = true;
+        const distSun = Math.hypot(cx, cy, cz) || 1;
+        // Away-from-Sun unit vector
+        const ax = cx / distSun;
+        const ay = cy / distSun;
+        const az = cz / distSun;
 
-      // Approximate comet velocity vector to curve dust tail naturally
-      let cvx = 0;
-      let cvy = 0;
-      let cvz = 0;
-      if (prevCometX !== null && safeDt > 1e-4) {
-        const dx = cx - prevCometX;
-        const dy = cy - prevCometY;
-        const dz = cz - prevCometZ;
-        // Guard against large simTime jumps on level switch
-        if (Math.hypot(dx, dy, dz) < 25) {
-          cvx = dx / safeDt;
-          cvy = dy / safeDt;
-          cvz = dz / safeDt;
+        // Approximate comet velocity vector to curve dust tail naturally
+        let cvx = 0;
+        let cvy = 0;
+        let cvz = 0;
+        if (prevCometX !== null && safeDt > 1e-4) {
+          const dx = cx - prevCometX;
+          const dy = cy - prevCometY;
+          const dz = cz - prevCometZ;
+          // Guard against large simTime jumps on level switch
+          if (Math.hypot(dx, dy, dz) < 25) {
+            cvx = dx / safeDt;
+            cvy = dy / safeDt;
+            cvz = dz / safeDt;
+          }
         }
+        prevCometX = cx;
+        prevCometY = cy;
+        prevCometZ = cz;
+
+        // Stronger tail intensity closer to perihelion
+        const intensity = clamp(1.35 - distSun / 360, 0.45, 1.35);
+        cometEmitAccum += safeDt * 120 * intensity;
+        const emitCount = Math.min(8, Math.floor(cometEmitAccum));
+        cometEmitAccum -= emitCount;
+
+        for (let n = 0; n < emitCount; n++) {
+          const isIon = (n & 1) === 0;
+          if (isIon) {
+            // Straight electric-cyan ion tail driven directly by solar wind
+            const spd = (24 + Math.random() * 14) * intensity;
+            const jitter = 0.85;
+            spawnCometParticle(
+              cx + (Math.random() - 0.5) * jitter,
+              cy + (Math.random() - 0.5) * jitter,
+              cz + (Math.random() - 0.5) * jitter,
+              ax * spd + (Math.random() - 0.5) * 1.4,
+              ay * spd + (Math.random() - 0.5) * 1.1,
+              az * spd + (Math.random() - 0.5) * 1.4,
+              0.34,
+              0.84,
+              1.0,
+              2.1 + Math.random() * 1.6,
+              1.2 + Math.random() * 0.7
+            );
+          } else {
+            // Curved warm champagne-gold dust tail lagging behind orbital trajectory
+            const spd = (11 + Math.random() * 8) * intensity;
+            const jitter = 1.25;
+            spawnCometParticle(
+              cx + (Math.random() - 0.5) * jitter,
+              cy + (Math.random() - 0.5) * jitter,
+              cz + (Math.random() - 0.5) * jitter,
+              ax * spd - cvx * 0.35 + (Math.random() - 0.5) * 2.4,
+              ay * spd - cvy * 0.35 + (Math.random() - 0.5) * 1.6,
+              az * spd - cvz * 0.35 + (Math.random() - 0.5) * 2.4,
+              1.0,
+              0.84,
+              0.56,
+              2.6 + Math.random() * 2.2,
+              1.6 + Math.random() * 0.9
+            );
+          }
+        }
+
+        for (let i = 0; i < COMET_PARTICLES; i++) {
+          if (cLife[i] <= 0) {
+            cAlpha[i] = 0;
+            continue;
+          }
+          cLife[i] -= safeDt;
+          if (cLife[i] <= 0) {
+            cAlpha[i] = 0;
+            continue;
+          }
+          cPos[i * 3] += cVx[i] * safeDt;
+          cPos[i * 3 + 1] += cVy[i] * safeDt;
+          cPos[i * 3 + 2] += cVz[i] * safeDt;
+          const frac = cLife[i] / cMaxLife[i];
+          cAlpha[i] = frac * 0.65;
+          cSize[i] = cBaseSize[i] * (1.25 - frac * 0.45);
+        }
+        cPosAttr.needsUpdate = true;
+        cColAttr.needsUpdate = true;
+        cSizeAttr.needsUpdate = true;
+        cAlphaAttr.needsUpdate = true;
       }
-      prevCometX = cx;
-      prevCometY = cy;
-      prevCometZ = cz;
-
-      // Stronger tail intensity closer to perihelion
-      const intensity = clamp(1.35 - distSun / 360, 0.45, 1.35);
-      cometEmitAccum += safeDt * 120 * intensity;
-      const emitCount = Math.min(8, Math.floor(cometEmitAccum));
-      cometEmitAccum -= emitCount;
-
-      for (let n = 0; n < emitCount; n++) {
-        const isIon = (n & 1) === 0;
-        if (isIon) {
-          // Straight electric-cyan ion tail driven directly by solar wind
-          const spd = (24 + Math.random() * 14) * intensity;
-          const jitter = 0.85;
-          spawnCometParticle(
-            cx + (Math.random() - 0.5) * jitter,
-            cy + (Math.random() - 0.5) * jitter,
-            cz + (Math.random() - 0.5) * jitter,
-            ax * spd + (Math.random() - 0.5) * 1.4,
-            ay * spd + (Math.random() - 0.5) * 1.1,
-            az * spd + (Math.random() - 0.5) * 1.4,
-            0.34,
-            0.84,
-            1.0,
-            2.1 + Math.random() * 1.6,
-            1.2 + Math.random() * 0.7
-          );
-        } else {
-          // Curved warm champagne-gold dust tail lagging behind orbital trajectory
-          const spd = (11 + Math.random() * 8) * intensity;
-          const jitter = 1.25;
-          spawnCometParticle(
-            cx + (Math.random() - 0.5) * jitter,
-            cy + (Math.random() - 0.5) * jitter,
-            cz + (Math.random() - 0.5) * jitter,
-            ax * spd - cvx * 0.35 + (Math.random() - 0.5) * 2.4,
-            ay * spd - cvy * 0.35 + (Math.random() - 0.5) * 1.6,
-            az * spd - cvz * 0.35 + (Math.random() - 0.5) * 2.4,
-            1.0,
-            0.84,
-            0.56,
-            2.6 + Math.random() * 2.2,
-            1.6 + Math.random() * 0.9
-          );
-        }
-      }
-
-      for (let i = 0; i < COMET_PARTICLES; i++) {
-        if (cLife[i] <= 0) {
-          cAlpha[i] = 0;
-          continue;
-        }
-        cLife[i] -= safeDt;
-        if (cLife[i] <= 0) {
-          cAlpha[i] = 0;
-          continue;
-        }
-        cPos[i * 3] += cVx[i] * safeDt;
-        cPos[i * 3 + 1] += cVy[i] * safeDt;
-        cPos[i * 3 + 2] += cVz[i] * safeDt;
-        const frac = cLife[i] / cMaxLife[i];
-        cAlpha[i] = frac * 0.65;
-        cSize[i] = cBaseSize[i] * (1.25 - frac * 0.45);
-      }
-      cPosAttr.needsUpdate = true;
-      cColAttr.needsUpdate = true;
-      cSizeAttr.needsUpdate = true;
-      cAlphaAttr.needsUpdate = true;
     }
 
     // 4. Step expanding pulse rings
@@ -706,12 +773,14 @@ export function createVfxSystem(scene) {
       if (u >= 1) {
         slot.active = false;
         slot.mesh.visible = false;
+        slot.mat.uniforms.uOpacity.value = 0;
         continue;
       }
       const easeOut = 1 - Math.pow(1 - u, 2.6);
       const r = slot.startR + (slot.endR - slot.startR) * easeOut;
       slot.mesh.scale.setScalar(r);
-      slot.mat.opacity = (1 - u) * (1 - u) * slot.baseOpacity;
+      slot.mat.uniforms.uOpacity.value = (1 - u) * (1 - u) * slot.baseOpacity;
+      slot.mat.uniforms.uProgress.value = u;
     }
 
     // 5. Decay screen shake
@@ -737,10 +806,13 @@ export function createVfxSystem(scene) {
   function reset() {
     life.fill(0);
     alphas.fill(0);
+    aliveMainCount = 0;
+    mainIdleCleared = false;
     alphaAttr.needsUpdate = true;
     for (let i = 0; i < RING_POOL_SIZE; i++) {
       ringPool[i].active = false;
       ringPool[i].mesh.visible = false;
+      ringPool[i].mat.uniforms.uOpacity.value = 0;
     }
     speedLineMat.opacity = 0;
     speedLines.visible = false;

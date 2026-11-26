@@ -479,10 +479,28 @@ export function createMenus(callbacks = {}) {
       mapStarBar.style.width = `${pct}%`;
     }
 
-    // Update "All N stages" chapter pill dynamically
-    const allTab = chapterTabButtons.find((b) => b.dataset.chapter === 'all');
-    if (allTab) {
-      allTab.textContent = `全部 ${LEVELS.length} 关`;
+    // Update chapter tabs with dynamic completion progress
+    const chapterLabels = {
+      1: 'I · 内太阳系',
+      2: 'II · 气态巨星',
+      3: 'III · 深空终章',
+    };
+    const chapterStats = { 1: [0, 0], 2: [0, 0], 3: [0, 0] };
+    LEVELS.forEach((lv, idx) => {
+      const ch = getLevelChapter(lv, idx);
+      if (chapterStats[ch]) {
+        chapterStats[ch][1] += 1;
+        if (getLevelRecord(currentSave, lv)?.completed) chapterStats[ch][0] += 1;
+      }
+    });
+    for (const btn of chapterTabButtons) {
+      const ch = btn.dataset.chapter;
+      if (ch === 'all') {
+        btn.textContent = `全部 ${LEVELS.length} 关`;
+      } else if (chapterStats[ch]) {
+        const [done, total] = chapterStats[ch];
+        btn.textContent = `${chapterLabels[ch]} (${done}/${total})`;
+      }
     }
 
     // Update Title primary CTA
