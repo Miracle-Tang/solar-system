@@ -1,72 +1,49 @@
-# SOLARIS · Interactive Solar System 🪐
+# SOLARIS · Interactive Solar System
 
-> An interactive solar system built with pure native Canvas. Single file, zero dependencies, zero build — just download `index.html` and double-click.
+A solar-system explorer built with native Canvas 2D. Keep the project folder intact and open `index.html` directly to explore offline, with no runtime dependencies or build step.
 
-**▶ [Live Demo (GitHub Pages)](https://miracle-tang.github.io/solar-system/)** ｜ [中文说明](README.md)
+[Live demo (GitHub Pages)](https://miracle-tang.github.io/solar-system/) · [中文说明](README.md) · [MIT License](LICENSE)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-![Tech](https://img.shields.io/badge/tech-Canvas_2D-7dd3fc)
+![Solar system overview](screenshots/overview.png)
 
-## Preview
+## Explore
 
-| Top-down view (galaxy + belts + comet) | 2.5D tilted view (staggered orbits, depth) |
-|:---:|:---:|
-| ![Overview](screenshots/overview.png) | ![2.5D](screenshots/tilt.png) |
+- **Top-down and tilted views.** Follow the Sun, eight planets, Pluto, an illustrative comet, Earth's Moon, and the four Galilean moons. Open a planet's dossier to visit its moons, or select a visible moon on the canvas.
+- **Timeline.** Click the date to scrub or select a date between 1900 and 2200. Use the year jumps, reset to today, and adjust playback between 0× and 10×. Scrubbing and choosing a date pause playback.
+- **Dossiers and comparison.** Read body facts, mission histories and sources, or compare any two bodies side by side.
+- **Guided tours.** Explore the Earth–Moon system or Jupiter's four large moons at your own pace.
+- **Share a scene.** The link stores the simulation time, target, viewing angle, zoom and free-camera position. A shared scene opens paused. Links from a hosted copy work across devices.
+- **Settings.** Toggle orbits, labels, synthesized audio and the frame-rate indicator. Preferences persist locally, audio suspends in a background tab, and the app honors the reduced-motion preference.
 
-| Follow + dossier (Galilean moons) | Target lock | Warp travel | Orbit highlight |
-|:---:|:---:|:---:|:---:|
-| ![Jupiter](screenshots/focus-jupiter.png) | ![Lock](screenshots/lock-jupiter.png) | ![Warp](screenshots/warp.png) | ![Highlight](screenshots/hover-orbit.png) |
+## Controls
 
-## ✨ Features
+- **Explore.** Click a body or navigation button. Use `←` / `→` to change targets and `V` to toggle the tilted view.
+- **Camera.** Zoom with the wheel, a two-finger pinch, `+` / `−`, or the on-screen buttons. Drag the canvas to stop tracking and pan.
+- **Time and navigation.** `Space` toggles playback. `Esc` closes the active dialog, exits the tour, or returns to the overview. `?` / `H` opens help.
 
-- **8 planets + Pluto**: lit-side radial gradients, Kepler-like orbital speeds, motion trails; surface markings drift with rotation (Earth continents + a separate drifting cloud layer, Venus retrograde, Mars polar caps, Neptune's Great Dark Spot), Jupiter's Great Red Spot orbits with the spin; day-side rim light; the sunlit hemisphere always faces the Sun (in 2.5D too)
-- **Time freeze is real**: pausing halts spin, cloud drift, band ripple, corona pulse & prominences (simT/animT-driven); Earth's night side glows with faint flickering city lights
-- **2.5D view**: smooth transition between top-down disc and tilted perspective; each orbit oriented by its **real longitude of perihelion**
-- **Moons**: Earth's Moon + the four Galilean moons of Jupiter; Uranus rolls on its side with a near-vertical ring
-- **Details**: Saturn's 3-layer rings with occlusion, Jupiter's bands & Great Red Spot, asteroid belt (760), Kuiper belt (520)
-- **Comet**: elliptical focus orbit (dθ/dt ∝ 1/r², accelerates at perihelion), anti-solar **two-tone tail** (blue ion + warm dust) that brightens near the Sun, perihelion flash easter egg
-- **Sun**: pulsing multi-layer corona, eruptive prominences, solar wind particles
-- **Interaction**: click any body to fly & follow (lock animation, warp streaks on long jumps, dossier card); nav bar / `←` `→` cycling across 11 targets with a pentatonic note per body (hovering a nav button highlights that body on canvas); wheel / `+` `−` / pinch zoom (0.25×–10×); drag pans with UI fading out for immersion; simulated date (click to reset to today) + `+1y / +10y` time jumps; `V` toggles 2.5D; settings persist via localStorage; auto-mute when tab is hidden; honors `prefers-reduced-motion`
-- **Audio**: 100% synthesized with Web Audio (ambient pad, whoosh, blips)
+## Run and test
 
-## 🕹 Controls
-
-| Input | Action |
-|---|---|
-| Wheel / `+` `−` / pinch | Zoom (0.25×–10×) |
-| Drag | Pan (UI fades out while dragging) |
-| Click a body | Fly, follow & show dossier |
-| Nav bar / `←` `→` | Switch target (hover to preview-highlight it on canvas) |
-| `V` / 2.5D button | Toggle top-down ↔ tilted |
-| `+1y` `+10y` | Time jump |
-| Click the date | Back to today |
-| `Esc` / click empty | Return to overview |
-| `Space` | Pause |
-
-## 🚀 Run
+Open `index.html` directly, or serve the project directory and visit [the local preview](http://127.0.0.1:8000/).
 
 ```bash
-# Option 1: double-click index.html
-
-# Option 2: any static server
-python -m http.server 8000
-# open http://127.0.0.1:8000
+python3 -m http.server 8000
+node --test tests/solaris.test.cjs
 ```
 
-## 🛠 Technical Notes
+For browser regression checks, install the optional Playwright tooling.
 
-- Pure Canvas 2D, no frameworks, everything in one `index.html` (~1400 lines, detailed Chinese comments)
-- Coordinate pipeline: world plane → 2.5D projection (y compressed by tilt angle, smoothly animated) → screen
-- Planet angular speed ∝ r^-1.5; comet uses a constant-area-rate approximation (dθ/dt ∝ 1/r²)
-- Unified `fx` queue drives lock rings / perihelion flash; camera speed maps to warp streak intensity
-- Pre-rendered parallax star layers, bounded particle counts, devicePixelRatio capped at 2× — solid 60fps
-- Living backdrop: 34 twinkling stars, occasional meteors, faint distant galaxies, cinematic vignette
-- All audio synthesized: detuned sine ambient pad, noise-buffer + band-pass whoosh
+```bash
+npm install --no-save --package-lock=false playwright
+npx playwright install chromium
+node --test tests/browser.test.cjs
+```
 
-## 📊 Data
+To use an existing Chrome installation, run `SOLARIS_CHROME_CHANNEL=chrome node --test tests/browser.test.cjs`.
 
-Dossier data (diameters, periods, distances) reference the [NASA Planetary Fact Sheet](https://nssdc.gsfc.nasa.gov/planetary/factsheet/). Orbit radii and periods are compressed for readability; the simulated date is synced to Earth's visual period and is illustrative only.
+HTML and CSS provide the interface. The scripts under `js/` handle the catalog, simulation, camera, input, Canvas rendering, controls, Web Audio and scene links. `js/app.js` connects them and runs the rendering loop.
 
-## License
+## Data
+
+Dossier values reference [NASA JPL planetary parameters](https://ssd.jpl.nasa.gov/planets/phys_par.html) and [NASA JPL satellite parameters](https://ssd.jpl.nasa.gov/sats/phys_par/). Orbit scales, body sizes, initial phases and surface textures are illustrative. Moon animation is slowed for readability, and simulated dates reproduce the corresponding demonstration scene.
 
 [MIT](LICENSE) © Miracle-Tang

@@ -3,3 +3,4 @@ sol_*.png
 shot_*.png
 dbg_*.png
 .playwright-cli/
+node_modules/
