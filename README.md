@@ -1,61 +1,85 @@
-# SOLARIS · 太阳系漫游
+# SOLARIS · 星际领航员（Orbital Odyssey）
 
-原生 Canvas 2D 交互式太阳系。保留整个项目目录，双击 `index.html` 即可离线漫游，页面无需运行时依赖或构建。
+基于 **Three.js + Vite** 打造的真 3D 太阳系键盘操控关卡制星际航行网页游戏。零外部图片与音频依赖，纯程序化 3D 星球纹理、GLSL 自定义着色器、Web Audio 动态合成音效与 8 大星域阶段冒险；同时将真实 NASA / ESA 太阳系科普与探测史重构为**通关/扫描解锁的「深空档案」彩蛋图鉴**。
 
 [在线试玩（GitHub Pages）](https://miracle-tang.github.io/solar-system/) · [English](README.en.md) · [MIT License](LICENSE)
 
-![太阳系全景预览](screenshots/overview.png)
+![SOLARIS 主界面 3D 太阳系全景](screenshots/title.png)
 
-## 漫游功能
+## 核心特性
 
-- **俯视和 2.5D 斜视**。探索太阳、八大行星、冥王星、示意彗星，以及月球和木星的四颗伽利略卫星。支持点击天体、滚轮或捏合缩放、拖拽漫游，也可以通过档案在母行星与卫星之间切换。
-- **模拟时间轴**。点日期展开时间轴，输入 1900–2200 年间的日期或前后拖动。支持 −1 年、+1 年、+10 年、回到今天和 0–10× 流速。手动选日或拖动时会暂停播放。
-- **档案和对比**。档案展示天体资料、探测史与参考来源。对比可选择任意两个天体并交换左右顺序。
-- **主题导览**。从「地球与月球」或「木星的四颗大卫星」出发，逐步切换观察目标，随时退出。
-- **场景分享**。链接可恢复模拟时刻、目标、俯视或斜视角、缩放以及自由镜头位置。通过 Web 地址打开时，链接可跨设备使用。载入分享场景后会暂停，便于观察指定时刻。
-- **显示和音效**。设置可切换轨道、标签、全合成 Web Audio 音效和帧率显示。页面会记住设置，并在后台静音。系统开启减弱动效时，镜头直接切换并关闭曲速线等特效。
+- **真 3D 电影级太阳系渲染**：程序化离屏高精贴图（Albedo / Bump / Roughness / 云层 / 夜景）结合自定义 GLSL 着色器——动态沸腾太阳与 3D 磁环日珥、地球昼夜晨昏城市灯网、木星流体云带与大红斑、土星环真实球体影锥与卡西尼环缝、天王星 98° 倾角侧躺自转、双色离子/尘埃彗尾，以及 `InstancedMesh` 批量渲染的小行星带与星环碎冰。
+- **丝滑易上手的键盘飞行手感**：XZ 主黄道平面锁轴飞行配合 3D 机身侧倾（Roll Banking），支持 **`S` / `↓` 主动惯性制动**（约 0.4s 稳速急刹）、柔化天体引力场与 1.8 秒预测弧线、3 格自动回充离子护盾、`Shift` 曲速冲刺与 `Tab` 近距追踪 / 高空战术双视角切换。
+- **8 大星域多阶段关卡**：地月启航 → 金星黄金风暴 → 火星中继航道 → 主带星海穿越 → 木星引力弹弓 → 土星光环舞步 → 冰巨星深空跃迁 → 哈雷彗星追击战，每关包含 2–3 个递进阶段与 3 星评价（支持设置内一键开启「探索模式：解锁全部 8 关」）。
+- **「深空档案」彩蛋图鉴（24 条目）**：通关解锁 16 颗太阳系天体的 NASA JPL 物理参数与探测史；每关偏航处潜伏 1 枚真实历史探测器残影（阿波罗 11 号、麦哲伦号、机智号、贝皮可伦坡号、朱诺号、卡西尼–惠更斯号、旅行者 2 号、帕克太阳探测器），飞近按 `Space` 扫描即可解密专属彩蛋。
+- **零外链 Web Audio 合成与温控护栏**：深空氛围垫、速度联动离子引擎推力音、五声音阶星尘连击与双音彩蛋扫描回响；页面切后台自动暂停 `requestAnimationFrame` 并挂起 `AudioContext`，画质支持「高画质含辉光 / 标准低功耗」与 `prefers-reduced-motion`。
 
-## 操作
+## 键位操控
 
-- **观察**。点击天体或导航按钮；`←` / `→` 切换当前目标；`V` 切换 2.5D。
-- **缩放和平移**。使用滚轮、双指捏合、`+` / `−` 或界面按钮缩放；拖拽画布解除跟随并平移。
-- **时间和返回**。`Space` 暂停或继续；`Esc` 关闭当前弹窗、退出导览或返回全景；`?` / `H` 打开操作说明。
+| 按键 | 功能 |
+| --- | --- |
+| `W` / `↑` | 离子主推加速 |
+| `A` `D` / `←` `→` | 左右转向（伴随 3D 机身侧倾） |
+| `S` / `↓` | 主动惯性制动（快速稳速刹停） |
+| `Shift` | 曲速冲刺（短时无敌穿透热浪与碎石边缘） |
+| `Space` | 深空扫描脉冲（激活信标、采样点与隐藏历史探测器） |
+| `Tab` | 切换「近距追踪 / 高空战术」视角 |
+| `C` | 打开 / 关闭「深空档案」彩蛋图鉴（游戏内自动暂停） |
+| `R` | 快速重开当前关卡 |
+| `P` / `Esc` | 暂停菜单 / 关闭弹窗 |
 
-## 本地运行与检查
-
-双击 `index.html`，或从项目目录启动静态服务。
-
-```bash
-python3 -m http.server 8000
-```
-
-浏览器打开 [本地预览](http://127.0.0.1:8000/)。使用 Node.js 运行逻辑回归测试。
-
-```bash
-node --test tests/solaris.test.cjs
-```
-
-浏览器回归需要可选的 Playwright 开发工具。
+## 本地运行、构建与测试
 
 ```bash
-npm install --no-save --package-lock=false playwright
-npx playwright install chromium
-node --test tests/browser.test.cjs
+# 安装依赖
+npm install
+
+# 启动本地开发服务器
+npm run dev
+
+# 构建静态站点产物至 dist/（相对路径 base: './'，可直接部署静态托管或 GitHub Pages）
+npm run build
+
+# 预览生产构建产物
+npm run preview
+
+# 运行 Node 原生单元测试（轨道、物理、8 关流程、存档与彩蛋解锁）
+npm test
 ```
 
-如果已有 Chrome，也可以用 `SOLARIS_CHROME_CHANNEL=chrome node --test tests/browser.test.cjs` 运行浏览器回归。
+## 项目架构
 
-## 代码结构
+```text
+src/
+├── main.js               # 应用状态机、键盘输入、动画循环与后台温控暂停
+├── core/
+│   ├── math.js           # 插值、阻尼、确定性 PRNG 与 2D FBM 噪声
+│   ├── codexData.js      # 16 天体（NASA JPL 数据）+ 8 历史探测器彩蛋档案库
+│   └── save.js           # localStorage 存档管理（星级、最佳耗时、图鉴与设置）
+├── game/
+│   ├── orbits.js         # 开普勒椭圆轨道与 3D 位置求值
+│   ├── levels.js         # 8 大星域关卡与多阶段目标/危险区配置
+│   ├── physics.js        # 飞船推进、惯性制动、柔化引力、护盾与轨迹预测
+│   └── gameSession.js    # 单局状态机、扫描脉冲、磁吸计分与 3 星判定
+├── render/
+│   ├── sceneManager.js   # Three.js Renderer、UnrealBloomPass 与双视角相机
+│   ├── textures.js       # 离屏程序化行星/云层/星环/陨石坑贴图缓存
+│   ├── shaders.js        # 太阳沸腾、地球晨昏城市灯、土星环真实影锥着色器
+│   ├── solarObjects.js   # 3D 太阳系、InstancedMesh 小行星带与关卡交互道具
+│   ├── shipMesh.js       # 3D 星际领航艇模型、尾焰、能量护盾与预测轨迹线
+│   └── vfx.js            # 零分配 GPU 粒子池、双色彗尾、扫描波与震屏控制
+├── audio/
+│   └── soundEngine.js    # 纯 Web Audio 零外链动态合成音效
+├── ui/
+│   ├── menus.js          # 主标题、星域选关图、任务简报与 3 星结算弹窗
+│   ├── hud.js            # 极简飞行 HUD、112×112 局部雷达与边缘目标指示箭
+│   └── codexModal.js     # 深空档案图鉴浏览器、系统设置与键位指南弹窗
+└── styles/
+    └── main.css          # 深空天文台玻璃拟态设计系统与响应式样式
+```
 
-- `index.html` 和 `css/solaris.css` 分别提供页面结构和响应式样式。
-- `js/catalog.js` 保存天体和导览资料，`js/simulation.js` 负责时钟、日期和轨道求值。
-- `js/camera.js` 和 `js/input.js` 负责投影、跟随和手势，`js/render.js` 负责场景绘制，`js/body-art.js` 绘制天体表面和光照。
-- `js/ui.js`、`js/audio.js`、`js/scene-link.js` 分别处理控件、音效和分享，`js/app.js` 连接各模块和渲染循环。
+## 数据来源说明
 
-轨道路径在相同投影下复用，画面外的部分绘制会被跳过。模拟和镜头均静止时，画面在有交互时才重绘。
-
-## 数据说明
-
-天体资料参考 [NASA JPL 行星物理参数](https://ssd.jpl.nasa.gov/planets/phys_par.html) 和 [NASA JPL 卫星物理参数](https://ssd.jpl.nasa.gov/sats/phys_par/)。轨道尺度、天体大小、初始相位和表面纹理均为示意，卫星的演示公转速度有意放慢。模拟日期可重复定位到同一演示场景，适合观察运行关系。
+天体物理参数参考 [NASA JPL 行星物理参数](https://ssd.jpl.nasa.gov/planets/phys_par.html) 与 [NASA JPL 卫星物理参数](https://ssd.jpl.nasa.gov/sats/phys_par/)，探测任务参考 NASA / ESA 官方任务页面。为兼顾 3D 游戏视野与畅快手感，天体尺寸、轨道间距与公转时间尺度做了艺术化示意缩放。
 
 [MIT](LICENSE) © Miracle-Tang

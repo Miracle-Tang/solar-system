@@ -1,0 +1,370 @@
+import { clamp } from '../core/math.js';
+
+const PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+
+export function createSoundEngine() {
+  let enabled = true;
+  let volume = 0.7;
+  let ctx = null;
+  let master = null;
+  let padNodes = null;
+  let thrustNodes = null;
+  let noiseBuffer = null;
+  let visibilityBound = false;
+
+  function isHidden() {
+    return typeof document !== 'undefined' && Boolean(document.hidden);
+  }
+
+  function createNoiseBuffer(ac, seconds = 2.0) {
+    const len = Math.max(1, Math.floor(ac.sampleRate * seconds));
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      ch[i] = Math.random() * 2 - 1;
+    }
+    return buf;
+  }
+
+  function ensureContext() {
+    if (!enabled) return null;
+    if (typeof window === 'undefined') return null;
+
+    if (ctx) {
+      if (ctx.state === 'suspended' && !isHidden()) {
+        ctx.resume().catch(() => {});
+      }
+      return ctx;
+    }
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+
+    try {
+      ctx = new AudioCtx();
+      master = ctx.createGain();
+      master.gain.value = volume * 0.55;
+      master.connect(ctx.destination);
+      noiseBuffer = createNoiseBuffer(ctx, 2.0);
+      if (ctx.state === 'suspended' && !isHidden()) {
+        ctx.resume().catch(() => {});
+      }
+      startPad();
+      ensureThrustChain();
+      bindVisibility();
+      return ctx;
+    } catch {
+      ctx = null;
+      master = null;
+      return null;
+    }
+  }
+
+  function bindVisibility() {
+    if (visibilityBound || typeof document === 'undefined') return;
+    visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (!ctx) return;
+      if (document.hidden) {
+        setThrust(0);
+        ctx.suspend().catch(() => {});
+      } else if (enabled) {
+        ctx.resume().catch(() => {});
+      }
+    });
+  }
+
+  function startPad() {
+    if (!ctx || !master || padNodes) return;
+    const t = ctx.currentTime;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.068, t + 2.2);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1050;
+    lp.Q.value = 0.5;
+
+    const specs = [
+      [110, 0, 'triangle'],
+      [110.55, 0, 'sine'],
+      [164.81, -4, 'sine'],
+      [220, 4, 'sine'],
+    ];
+
+    const oscs = specs.map(([freq, detune, type]) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = freq;
+      o.detune.value = detune;
+      o.connect(lp);
+      o.start(t);
+      return o;
+    });
+
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.065;
+    const lfoG = ctx.createGain();
+    lfoG.gain.value = 0.024;
+    lfo.connect(lfoG);
+    lfoG.connect(g.gain);
+    lfo.start(t);
+
+    lp.connect(g);
+    g.connect(master);
+    padNodes = { oscs, lfo, g, lp, lfoG };
+  }
+
+  function stopPad() {
+    if (!ctx || !padNodes) return;
+    const nodes = padNodes;
+    padNodes = null;
+    const t = ctx.currentTime;
+    try {
+      nodes.g.gain.cancelScheduledValues(t);
+      nodes.g.gain.setValueAtTime(Math.max(0.0001, nodes.g.gain.value), t);
+      nodes.g.gain.linearRampToValueAtTime(0.0001, t + 0.45);
+      for (const osc of [...nodes.oscs, nodes.lfo]) {
+        osc.stop(t + 0.5);
+      }
+      nodes.lfo.onended = () => {
+        for (const n of [...nodes.oscs, nodes.lfo, nodes.g, nodes.lp, nodes.lfoG]) {
+          try {
+            n.disconnect();
+          } catch {
+            // ignore
+          }
+        }
+      };
+    } catch {
+      // ignore
+    }
+  }
+
+  function ensureThrustChain() {
+    if (!ctx || !master || !noiseBuffer || thrustNodes) return;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    src.loop = true;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 260;
+    bp.Q.value = 1.4;
+
+    const g = ctx.createGain();
+    g.gain.value = 0.0001;
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(master);
+    src.start();
+    thrustNodes = { src, bp, g };
+  }
+
+  function tone(freqStart, freqEnd, dur, vol, type = 'triangle', delay = 0) {
+    if (!ctx || !master || !enabled) return;
+    const t = ctx.currentTime + delay;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + Math.min(0.018, dur * 0.2));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(freqStart, t);
+    if (freqEnd !== freqStart) {
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t + dur * 0.9);
+    }
+
+    o.connect(g);
+    g.connect(master);
+    o.start(t);
+    o.stop(t + dur + 0.03);
+  }
+
+  function activate() {
+    if (!enabled) return;
+    ensureContext();
+    if (ctx && !padNodes) startPad();
+  }
+
+  function setEnabled(next) {
+    enabled = Boolean(next);
+    if (!enabled) {
+      setThrust(0);
+      stopPad();
+      if (ctx && ctx.state === 'running') {
+        ctx.suspend().catch(() => {});
+      }
+    } else if (ctx) {
+      if (!isHidden()) ctx.resume().catch(() => {});
+      startPad();
+    }
+  }
+
+  function setVolume(v) {
+    volume = clamp(Number.isFinite(v) ? v : 0.7, 0, 1);
+    if (ctx && master) {
+      master.gain.setTargetAtTime(volume * 0.55, ctx.currentTime, 0.04);
+    }
+  }
+
+  function setThrust(level01) {
+    if (!ctx || !thrustNodes) return;
+    const lvl = enabled && !isHidden() ? clamp(level01 || 0, 0, 1) : 0;
+    const t = ctx.currentTime;
+    const targetGain = lvl > 0.01 ? 0.015 + lvl * 0.095 : 0.0001;
+    const targetFreq = 220 + lvl * 980;
+    thrustNodes.g.gain.setTargetAtTime(targetGain, t, 0.06);
+    thrustNodes.bp.frequency.setTargetAtTime(targetFreq, t, 0.08);
+  }
+
+  function playDash() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac || !master || !noiseBuffer) return;
+    const t = ac.currentTime;
+    const dur = 0.52;
+
+    const src = ac.createBufferSource();
+    src.buffer = noiseBuffer;
+
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.2;
+    bp.frequency.setValueAtTime(220, t);
+    bp.frequency.exponentialRampToValueAtTime(1600, t + 0.2);
+    bp.frequency.exponentialRampToValueAtTime(280, t + dur);
+
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.18, t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(master);
+    src.start(t);
+    src.stop(t + dur + 0.05);
+
+    tone(160, 58, 0.34, 0.14, 'sine', 0);
+  }
+
+  function playScan(foundEgg = false) {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    tone(540, 810, 0.24, 0.1, 'triangle', 0);
+    tone(1080, 1620, 0.28, 0.045, 'sine', 0.02);
+    if (foundEgg) {
+      tone(659.25, 987.77, 0.38, 0.11, 'triangle', 0.08);
+      tone(1318.51, 1760, 0.52, 0.08, 'sine', 0.16);
+      tone(1975.53, 1975.53, 0.55, 0.05, 'sine', 0.24);
+    }
+  }
+
+  function playPickup(combo = 1) {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    const idx = clamp(Math.floor(combo) - 1, 0, PENTATONIC.length - 1);
+    const freq = PENTATONIC[idx];
+    tone(freq * 0.96, freq * 1.04, 0.17, 0.095, 'triangle', 0);
+    tone(freq * 2, freq * 2.02, 0.18, 0.035, 'sine', 0.015);
+  }
+
+  function playPhaseComplete() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    tone(440, 440, 0.22, 0.09, 'triangle', 0);
+    tone(554.37, 554.37, 0.24, 0.09, 'triangle', 0.08);
+    tone(659.25, 659.25, 0.32, 0.1, 'triangle', 0.16);
+    tone(880, 880, 0.45, 0.075, 'sine', 0.24);
+  }
+
+  function playDamage() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac || !master || !noiseBuffer) return;
+    tone(150, 46, 0.28, 0.18, 'sawtooth', 0);
+    tone(95, 38, 0.3, 0.14, 'triangle', 0.02);
+
+    const t = ac.currentTime;
+    const src = ac.createBufferSource();
+    src.buffer = noiseBuffer;
+    const lp = ac.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(900, t);
+    lp.frequency.exponentialRampToValueAtTime(140, t + 0.22);
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.16, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(master);
+    src.start(t);
+    src.stop(t + 0.25);
+  }
+
+  function playVictory() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    notes.forEach((n, i) => {
+      tone(n, n, 0.42, 0.095, 'triangle', i * 0.09);
+      tone(n * 2, n * 2, 0.38, 0.03, 'sine', i * 0.09 + 0.02);
+    });
+  }
+
+  function playFail() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    const notes = [392, 349.23, 311.13, 261.63];
+    notes.forEach((n, i) => {
+      tone(n, n * 0.96, 0.34, 0.095, 'triangle', i * 0.12);
+    });
+  }
+
+  function playClick() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    tone(620, 860, 0.08, 0.06, 'triangle', 0);
+  }
+
+  function suspend() {
+    setThrust(0);
+    if (ctx && ctx.state === 'running') {
+      ctx.suspend().catch(() => {});
+    }
+  }
+
+  function resume() {
+    if (enabled && ctx && ctx.state === 'suspended' && !isHidden()) {
+      ctx.resume().catch(() => {});
+    }
+  }
+
+  return {
+    activate,
+    setEnabled,
+    setVolume,
+    setThrust,
+    playDash,
+    playScan,
+    playPickup,
+    playPhaseComplete,
+    playDamage,
+    playVictory,
+    playFail,
+    playClick,
+    suspend,
+    resume,
+    isEnabled: () => enabled,
+  };
+}

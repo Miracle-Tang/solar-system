@@ -1,6 +1,10 @@
-v4_*.png
+node_modules/
+dist/
 sol_*.png
+v2_*.png
+v3_*.png
+v4_*.png
 shot_*.png
 dbg_*.png
 .playwright-cli/
-node_modules/
+.DS_Store

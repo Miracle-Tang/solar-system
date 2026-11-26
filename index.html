@@ -1,142 +1,567 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="SOLARIS · 交互式太阳系动效网页：纯 Canvas 零依赖，点击行星镜头跟随、2.5D 视角、彗星近日点喷尾、银河视差星空。">
-<meta property="og:title" content="SOLARIS · 太阳系漫游">
-<meta property="og:description" content="纯 Canvas 打造的交互式太阳系：点击行星镜头飞行跟随，2.5D 视角切换，彗星近日点喷尾，零依赖。">
-<meta property="og:type" content="website">
-<meta property="og:image" content="https://raw.githubusercontent.com/Miracle-Tang/solar-system/main/screenshots/overview.png">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='6' fill='%23ffd27d'/%3E%3Cellipse cx='16' cy='16' rx='14' ry='5' fill='none' stroke='%237dd3fc' stroke-width='1.4' opacity='.7'/%3E%3C/svg%3E">
-<title>SOLARIS · 太阳系漫游</title>
-<link rel="stylesheet" href="css/solaris.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#04060f">
+  <meta name="description" content="SOLARIS · 星际领航员（Orbital Odyssey）：基于 Three.js 打造的真 3D 太阳系键盘操控关卡制星际航行与深空档案图鉴网页游戏。">
+  <meta property="og:title" content="SOLARIS · 星际领航员">
+  <meta property="og:description" content="驾驶星际领航艇穿越 8 大真 3D 太阳系星域，探索引力弹弓、土星光环与真实 NASA 历史探测器深空档案。">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3CradialGradient id='g' cx='40%25' cy='40%25'%3E%3Cstop offset='0%25' stop-color='%23fff6d6'/%3E%3Cstop offset='55%25' stop-color='%23ffd48a'/%3E%3Cstop offset='100%25' stop-color='%23c97d28'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='%2304060f'/%3E%3Ccircle cx='16' cy='16' r='6.2' fill='url(%23g)'/%3E%3Cellipse cx='16' cy='16' rx='13.2' ry='4.8' transform='rotate(-18 16 16)' fill='none' stroke='%2367e8f9' stroke-width='1.35' opacity='.85'/%3E%3Ccircle cx='25.5' cy='12.2' r='1.7' fill='%23c4b5fd'/%3E%3C/svg%3E">
+  <title>SOLARIS · 星际领航员 | Orbital Odyssey</title>
+  <link rel="stylesheet" href="/src/styles/main.css">
 </head>
 <body>
-<canvas id="stage" role="img" aria-label="太阳系漫游画布。也可以通过下方的天体导航探索。"></canvas>
-<header id="brand"><h1>SOLARIS</h1><p>太阳系漫游</p></header>
-<div id="toast" role="status"></div>
+  <!-- Full-viewport 3D Solar System Canvas -->
+  <canvas id="stage" role="img" aria-label="SOLARIS 3D 太阳系星际航行画布"></canvas>
 
-<div id="dock">
-  <nav id="nav" aria-label="天体导航"></nav>
-  <div id="panel" aria-label="漫游控制">
-    <button id="playBtn" type="button" aria-label="暂停">❚❚</button>
-    <button id="date" type="button" aria-controls="timeline" aria-expanded="false">时间轴</button>
-    <button id="tiltBtn" type="button" aria-pressed="false" aria-label="2.5D 斜视角">2.5D</button>
-    <button id="zoomOut" type="button" aria-label="缩小">−</button>
-    <button id="zoomIn" type="button" aria-label="放大">+</button>
-    <button id="backBtn" type="button">全景</button>
-    <button id="compareBtn" type="button">对比</button>
-    <button id="tourBtn" type="button">导览</button>
-    <button id="shareBtn" type="button">分享</button>
-    <button id="settingsBtn" type="button">设置</button>
-    <button id="hintBtn" type="button" aria-label="操作说明">?</button>
-  </div>
-  <section id="timeline" aria-label="模拟时间轴" hidden>
-    <label class="track" for="timeRange">时间轴 <input id="timeRange" type="range" step="1"></label>
-    <div class="timeActions">
-      <label for="dateInput">模拟日期</label>
-      <input id="dateInput" type="date" min="1900-01-01" max="2200-12-31" required>
-      <button id="jMinus" type="button" aria-label="后退一年">−1年</button>
-      <button id="j1" type="button" aria-label="前进一年">+1年</button>
-      <button id="j10" type="button" aria-label="前进十年">+10年</button>
-      <button id="todayBtn" type="button">回到今天</button>
+  <!-- Subtle atmospheric & damage edge vignette -->
+  <div id="damageVignette" aria-hidden="true"></div>
+
+  <!-- WebGL Unsupported Fallback Card -->
+  <section id="webglFallback" class="overlay-screen" hidden role="alert" aria-labelledby="webglFallbackTitle">
+    <div class="glass-panel fallback-card">
+      <div class="eyebrow">TELEMETRY LINK OFFLINE</div>
+      <h1 id="webglFallbackTitle">当前环境未启用 WebGL 3D 渲染</h1>
+      <p>SOLARIS 需要 WebGL 硬件或软件渲染支持以展示实时 3D 太阳系与飞船航行。请检查浏览器硬件加速设置，或切换至现代桌面/移动浏览器后刷新页面。</p>
+      <div class="fallback-actions">
+        <button type="button" class="btn btn-primary" onclick="location.reload()">重新检测并加载</button>
+      </div>
     </div>
-    <label class="track" for="spd">速度 <input type="range" id="spd" min="0" max="10" step="0.1" value="1"><output id="spdVal" for="spd">1.0×</output></label>
-    <p class="note">位置、距离和卫星公转速度为示意。选择日期或拖动时间轴会暂停播放。</p>
   </section>
-</div>
 
-<aside id="card" class="overlay-card" aria-labelledby="cName" hidden>
-  <div class="card-heading">
-    <div><h2 id="cName">天体档案</h2><p class="en" id="cEn"></p></div>
-    <button id="cardClose" type="button" aria-label="收起档案">×</button>
+  <!-- Offscreen 3D -> 2D Target Directional Indicators -->
+  <div id="targetPointers" aria-hidden="true"></div>
+
+  <!-- Cinematic Phase Transition Banner -->
+  <div id="phaseBanner" class="phase-banner" aria-live="polite" aria-atomic="true" hidden>
+    <div class="phase-banner-inner">
+      <span class="phase-banner-kicker" id="phaseBannerSubtitle">PHASE UPDATE</span>
+      <strong class="phase-banner-title" id="phaseBannerTitle"></strong>
+    </div>
   </div>
-  <div id="related" class="action-row" aria-label="相关天体"></div>
-  <dl id="cardStats"></dl>
-  <p class="fun" id="cFun"></p>
-  <div id="history"><h3>探测史</h3><p id="cHist"></p></div>
-  <details id="sourceDetails"><summary>资料来源</summary><ul id="sources"></ul><p class="note" id="checkedOn"></p></details>
-</aside>
-<button id="showCard" type="button" hidden>档案</button>
 
-<aside id="tourCard" class="overlay-card" aria-labelledby="tourTitle" hidden>
-  <div class="card-heading">
-    <p class="en" id="tourProgress"></p>
-    <button id="tourExit" type="button" aria-label="退出导览">×</button>
-  </div>
-  <h2 id="tourTitle" tabindex="-1"></h2>
-  <p id="tourText"></p>
-  <div class="action-row">
-    <button id="tourPrev" type="button">上一步</button>
-    <button id="tourNext" type="button">下一步</button>
-  </div>
-</aside>
+  <!-- Floating Status Toast -->
+  <div id="toast" role="status" aria-live="polite"></div>
 
-<div id="fps" hidden></div>
+  <!-- =========================================================
+       1. TITLE SCREEN (Airy, Left-Anchored Over Live 3D Cosmos)
+       ========================================================= -->
+  <section id="titleScreen" class="overlay-screen screen-title" aria-label="主标题界面">
+    <div class="title-layout">
+      <div class="title-hero">
+        <div class="title-emblem" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="52" height="52" fill="none">
+            <circle cx="32" cy="32" r="29" stroke="rgba(255,212,138,0.22)" stroke-width="1" stroke-dasharray="3 4"/>
+            <ellipse cx="32" cy="32" rx="26" ry="9.5" transform="rotate(-24 32 32)" stroke="#67e8f9" stroke-width="1.35" opacity="0.82"/>
+            <ellipse cx="32" cy="32" rx="18" ry="6.5" transform="rotate(32 32 32)" stroke="rgba(196,181,253,0.55)" stroke-width="1"/>
+            <circle cx="32" cy="32" r="8.5" fill="url(#solarisEmblemGrad)"/>
+            <circle cx="52.5" cy="22.8" r="2.6" fill="#ffd48a"/>
+            <defs>
+              <radialGradient id="solarisEmblemGrad" cx="38%" cy="35%">
+                <stop offset="0%" stop-color="#fff9e6"/>
+                <stop offset="52%" stop-color="#ffd48a"/>
+                <stop offset="100%" stop-color="#c67b2a"/>
+              </radialGradient>
+            </defs>
+          </svg>
+          <span class="title-version-tag">OBSERVATORY EDITION · 3D</span>
+        </div>
 
-<dialog id="help" aria-labelledby="helpTitle">
-  <form method="dialog" class="dialog-header"><h2 id="helpTitle">漫游指南</h2><button aria-label="关闭操作说明">×</button></form>
-  <dl class="help-list">
-    <div><dt>点击天体或底部导航</dt><dd>跟随天体并查看档案。卫星也可从母行星档案进入。</dd></div>
-    <div><dt>滚轮、捏合或 <kbd>+</kbd> <kbd>−</kbd></dt><dd>放大或缩小视角。</dd></div>
-    <div><dt>拖拽画布</dt><dd>解除跟随并自由平移。</dd></div>
-    <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>切换观察目标。</dd></div>
-    <div><dt><kbd>V</kbd>、<kbd>Esc</kbd></dt><dd>切换斜视角、返回全景。导览中可按 Esc 退出。</dd></div>
-    <div><dt><kbd>Space</kbd></dt><dd>暂停或继续模拟时间。</dd></div>
-    <div><dt>点击日期</dt><dd>打开时间轴，拖动或输入日期观察轨道。</dd></div>
-    <div><dt>对比、导览、分享</dt><dd>对照天体数据，跟随专题漫游，或复制当前观察视角。</dd></div>
-  </dl>
-</dialog>
+        <h1 class="title-wordmark">SOLARIS</h1>
+        <p class="title-subtitle">星际领航员 · ORBITAL ODYSSEY</p>
+        <p class="title-lead">驾驶领航艇穿梭真 3D 太阳系八大星域，借助柔化引力弹弓完成深空测绘，解锁真实 NASA / ESA 天体与探测器档案。</p>
 
-<dialog id="settings" aria-labelledby="settingsTitle">
-  <form method="dialog" class="dialog-header"><h2 id="settingsTitle">显示与声音</h2><button aria-label="关闭设置">×</button></form>
-  <div class="setting-list">
-    <label><input type="checkbox" id="swOrbit" checked> 显示轨道</label>
-    <label><input type="checkbox" id="swLabel" checked> 显示天体标签</label>
-    <label><input type="checkbox" id="swSnd"> 播放音效</label>
-    <label><input type="checkbox" id="swFps"> 显示帧率</label>
-  </div>
-</dialog>
+        <div class="title-actions">
+          <button id="titleStartBtn" type="button" class="btn btn-primary btn-lg">
+            <span class="btn-label" id="titleStartLabel">开始航行</span>
+            <span class="btn-sub" id="titleStartSub">01 · 地月启航</span>
+          </button>
 
-<dialog id="compare" aria-labelledby="compareTitle">
-  <form method="dialog" class="dialog-header"><h2 id="compareTitle">天体对比</h2><button aria-label="关闭天体对比">×</button></form>
-  <div class="comparison-pickers">
-    <label for="compareA">天体一 <select id="compareA"></select></label>
-    <label for="compareB">天体二 <select id="compareB"></select></label>
-  </div>
-  <table id="comparisonTable">
-    <thead><tr><th scope="col">属性</th><th scope="col" id="compareNameA"></th><th scope="col" id="compareNameB"></th></tr></thead>
-    <tbody id="compareRows"></tbody>
-  </table>
-  <button id="compareSwap" type="button">交换两侧</button>
-</dialog>
+          <div class="title-secondary-grid">
+            <button id="titleMapBtn" type="button" class="btn btn-glass">
+              <span class="btn-icon" aria-hidden="true">◎</span>
+              <span>星域选关</span>
+            </button>
+            <button id="titleCodexBtn" type="button" class="btn btn-glass">
+              <span class="btn-icon" aria-hidden="true">✦</span>
+              <span>深空档案</span>
+              <span class="pill-counter" id="titleCodexBadge">0/24</span>
+            </button>
+            <button id="titleHelpBtn" type="button" class="btn btn-ghost">
+              <span class="btn-icon" aria-hidden="true">⌨</span>
+              <span>键位指南</span>
+            </button>
+            <button id="titleSettingsBtn" type="button" class="btn btn-ghost">
+              <span class="btn-icon" aria-hidden="true">⚙</span>
+              <span>设置</span>
+            </button>
+          </div>
+        </div>
 
-<dialog id="tourPicker" aria-labelledby="tourPickerTitle">
-  <form method="dialog" class="dialog-header"><h2 id="tourPickerTitle">主题导览</h2><button aria-label="关闭导览选择">×</button></form>
-  <div class="tour-options" id="tourOptions"></div>
-</dialog>
+        <div class="title-telemetry-bar" aria-label="航行总进度">
+          <div class="telemetry-chip">
+            <span class="telemetry-label">STAR RATING</span>
+            <strong class="telemetry-value num" id="titleStarCount">★ 0 / 24</strong>
+          </div>
+          <div class="telemetry-divider" aria-hidden="true"></div>
+          <div class="telemetry-chip">
+            <span class="telemetry-label">RELIC SIGNALS</span>
+            <strong class="telemetry-value num" id="titleProbeCount">◆ 0 / 8</strong>
+          </div>
+          <div class="telemetry-divider" aria-hidden="true"></div>
+          <div class="telemetry-chip">
+            <span class="telemetry-label">CONTROLS</span>
+            <strong class="telemetry-value">WASD · SHIFT · SPACE</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
-<dialog id="share" aria-labelledby="shareTitle">
-  <form method="dialog" class="dialog-header"><h2 id="shareTitle">分享当前视角</h2><button aria-label="关闭分享">×</button></form>
-  <label class="share-label" for="shareUrl">场景链接</label>
-  <input id="shareUrl" type="text" readonly spellcheck="false">
-  <button id="copyLink" type="button">复制链接</button>
-  <p id="shareFeedback" class="note" role="status"></p>
-  <p id="localLink" class="note" hidden>本地文件链接依赖当前文件路径。用 Web 地址打开项目后，可生成跨设备访问的链接。</p>
-</dialog>
+  <!-- =========================================================
+       2. STAR MAP LEVEL SELECT (8 Orbital Stages)
+       ========================================================= -->
+  <section id="mapScreen" class="overlay-screen screen-map" hidden aria-label="星域选关星图">
+    <div class="map-shell">
+      <header class="map-header glass-panel">
+        <div class="map-header-left">
+          <button id="mapBackBtn" type="button" class="btn btn-ghost btn-sm">← 返回主界面</button>
+          <div>
+            <div class="eyebrow">SOLAR SECTOR CHART</div>
+            <h2 class="section-title">星域选关星图</h2>
+          </div>
+        </div>
 
-<script defer src="js/core.js"></script>
-<script defer src="js/catalog.js"></script>
-<script defer src="js/simulation.js"></script>
-<script defer src="js/camera.js"></script>
-<script defer src="js/audio.js"></script>
-<script defer src="js/body-art.js"></script>
-<script defer src="js/render.js"></script>
-<script defer src="js/scene-link.js"></script>
-<script defer src="js/input.js"></script>
-<script defer src="js/ui.js"></script>
-<script defer src="js/app.js"></script>
+        <div class="map-header-right">
+          <div class="star-progress-box">
+            <div class="star-progress-meta">
+              <span class="eyebrow">星域总评</span>
+              <strong class="num" id="mapStarTotal">★ 0 / 24</strong>
+            </div>
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill progress-gold" id="mapStarBar" style="width: 0%"></div>
+            </div>
+          </div>
+          <button id="mapCodexBtn" type="button" class="btn btn-glass btn-sm">
+            <span>✦ 深空档案</span>
+            <span class="pill-counter" id="mapCodexBadge">0/24</span>
+          </button>
+          <button id="mapSettingsBtn" type="button" class="btn btn-ghost btn-icon-only" aria-label="系统设置" title="系统设置">⚙</button>
+        </div>
+      </header>
+
+      <div class="map-stage-wrap">
+        <div class="orbital-track-bg" aria-hidden="true"></div>
+        <div id="mapLevelGrid" class="map-level-grid" role="list" aria-label="八大星域关卡"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       3. MISSION BRIEFING (Left Glass Dossier, 3D Planet Clear)
+       ========================================================= -->
+  <section id="briefingScreen" class="overlay-screen screen-briefing" hidden aria-label="任务简报">
+    <div class="briefing-card glass-panel corner-ticks">
+      <div class="briefing-top">
+        <span class="stage-chip num" id="briefingStageNum">STAGE 01</span>
+        <span class="region-chip" id="briefingRegion">地球 — 月球</span>
+        <span class="difficulty-stars" id="briefingDifficulty" aria-label="关卡难度"></span>
+      </div>
+
+      <div class="briefing-title-row">
+        <div class="briefing-orb" id="briefingOrb" aria-hidden="true"></div>
+        <div>
+          <h2 id="briefingTitle">地月启航</h2>
+          <p class="en-sub" id="briefingEn">Earth-Moon Launch</p>
+        </div>
+      </div>
+
+      <p class="briefing-desc" id="briefingDesc"></p>
+
+      <div class="briefing-section">
+        <div class="eyebrow">任务阶段预览 · MISSION PHASES</div>
+        <ol class="briefing-phases" id="briefingPhases"></ol>
+      </div>
+
+      <div class="briefing-tip" id="briefingTipBox">
+        <span class="tip-badge">环境提示</span>
+        <p id="briefingTip"></p>
+      </div>
+
+      <div class="briefing-meta-row">
+        <div class="briefing-meta-item">
+          <span class="eyebrow">推荐时限</span>
+          <strong class="num" id="briefingRecTime">01:05</strong>
+        </div>
+        <div class="briefing-meta-item">
+          <span class="eyebrow">最佳记录</span>
+          <strong class="num" id="briefingBestRecord">尚未通关</strong>
+        </div>
+        <div class="briefing-meta-item">
+          <span class="eyebrow">隐藏信号</span>
+          <strong id="briefingRelicStatus">未发现</strong>
+        </div>
+      </div>
+
+      <div class="briefing-actions">
+        <button id="briefingBackBtn" type="button" class="btn btn-ghost">返回星图</button>
+        <button id="briefingLaunchBtn" type="button" class="btn btn-primary">
+          <span>点火起航</span>
+          <kbd class="kbd-inline">Space</kbd>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       4. IN-GAME MINIMALIST HUD (< 12% Screen Footprint)
+       ========================================================= -->
+  <section id="hud" class="hud-layer" hidden aria-label="航行仪表盘">
+    <!-- Top-Left: Mission Stage & Live Phase Objective -->
+    <div class="hud-cluster hud-top-left glass-panel">
+      <div class="hud-stage-row">
+        <span class="hud-stage-badge num" id="hudStageBadge">01</span>
+        <strong class="hud-stage-name" id="hudStageName">地月启航</strong>
+        <div class="hud-phase-pills" id="hudPhasePills" aria-label="任务阶段"></div>
+      </div>
+      <div class="hud-objective-row">
+        <span class="hud-objective-dot" aria-hidden="true"></span>
+        <span class="hud-objective-text" id="hudPhaseTitle">准备起航</span>
+        <span class="hud-objective-progress num" id="hudPhaseProgress">0/2</span>
+      </div>
+      <div class="hud-progress-track" aria-hidden="true">
+        <div class="hud-progress-fill" id="hudPhaseBar" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <!-- Top-Right: Timer, Score & Compact Utility Controls -->
+    <div class="hud-cluster hud-top-right">
+      <div class="hud-telemetry glass-panel">
+        <div class="hud-metric">
+          <span class="hud-metric-label">TIME</span>
+          <strong class="hud-metric-val num" id="hudTimer">00:00.0</strong>
+          <span class="hud-metric-sub num" id="hudRecTime">/ 01:05</span>
+        </div>
+        <div class="hud-metric-sep" aria-hidden="true"></div>
+        <div class="hud-metric">
+          <span class="hud-metric-label">SCORE</span>
+          <strong class="hud-metric-val num" id="hudScore">0</strong>
+          <span class="hud-combo-badge num" id="hudCombo" hidden>×2</span>
+        </div>
+      </div>
+
+      <div class="hud-tools glass-panel" role="toolbar" aria-label="飞行工具栏">
+        <button id="hudViewBtn" type="button" class="hud-tool-btn" title="切换视角 (Tab)" aria-label="切换视角">
+          <span class="hud-tool-icon" aria-hidden="true">⌖</span>
+          <span class="hud-tool-text" id="hudViewLabel">追踪</span>
+        </button>
+        <button id="hudSoundBtn" type="button" class="hud-tool-btn" title="声音开关" aria-label="切换声音" aria-pressed="true">
+          <span class="hud-tool-icon" id="hudSoundIcon" aria-hidden="true">♪</span>
+        </button>
+        <button id="hudCodexBtn" type="button" class="hud-tool-btn" title="深空档案 (C)" aria-label="打开深空档案">
+          <span class="hud-tool-icon" aria-hidden="true">✦</span>
+        </button>
+        <button id="hudPauseBtn" type="button" class="hud-tool-btn" title="暂停 (Esc)" aria-label="暂停游戏">
+          <span class="hud-tool-icon" aria-hidden="true">❚❚</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Bottom-Left: Precision Astrolabe Instrument Cluster + Mini-Radar -->
+    <div class="hud-cluster hud-bottom-left glass-panel">
+      <div class="radar-bezel">
+        <canvas id="hudRadar" width="112" height="112" aria-label="星域局部雷达"></canvas>
+        <span class="radar-scan-sweep" aria-hidden="true"></span>
+      </div>
+
+      <div class="hud-gauges">
+        <div class="gauge-row">
+          <div class="gauge-header">
+            <span class="gauge-label">SHIELD</span>
+            <span class="gauge-val num" id="hudShieldVal">3/3</span>
+          </div>
+          <div class="shield-segments" id="hudShieldBars" aria-label="离子护盾">
+            <span class="shield-seg active"></span>
+            <span class="shield-seg active"></span>
+            <span class="shield-seg active"></span>
+          </div>
+        </div>
+
+        <div class="gauge-row">
+          <div class="gauge-header">
+            <span class="gauge-label">WARP <kbd class="kbd-micro">Shift</kbd></span>
+            <span class="gauge-val num" id="hudEnergyVal">100%</span>
+          </div>
+          <div class="energy-track">
+            <div class="energy-fill" id="hudEnergyBar" style="width: 100%"></div>
+          </div>
+        </div>
+
+        <div class="gauge-stats-row">
+          <div class="mini-stat">
+            <span class="gauge-label">VEL</span>
+            <strong class="num" id="hudSpeedVal">0.0</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="gauge-label">DUST</span>
+            <strong class="num" id="hudStardustVal">0/0</strong>
+          </div>
+          <div class="mini-stat" id="hudRelicPill" title="本关隐藏历史探测器信号">
+            <span class="relic-dot" aria-hidden="true">◆</span>
+            <span id="hudRelicText">信号</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Scan-Ready Prompt Pill (Appears Only When Target/Relic in Scan Range) -->
+    <div id="hudScanPrompt" class="hud-scan-prompt glass-panel" hidden aria-live="polite">
+      <span class="scan-pulse-ring" aria-hidden="true"></span>
+      <span>目标已进入扫描范围 · 按 <kbd>Space</kbd> 扫描</span>
+    </div>
+
+    <!-- Bottom-Center: Auto-Fading Keycap Hint Capsule -->
+    <div id="hudKeyHint" class="hud-key-capsule glass-panel" aria-label="键盘操作提示">
+      <span><kbd>WASD</kbd>/<kbd>↑↓←→</kbd> 驾驶</span>
+      <span class="dot-sep">·</span>
+      <span><kbd>S</kbd> 制动</span>
+      <span class="dot-sep">·</span>
+      <span><kbd>Shift</kbd> 冲刺</span>
+      <span class="dot-sep">·</span>
+      <span><kbd>Space</kbd> 扫描</span>
+      <span class="dot-sep">·</span>
+      <span><kbd>Tab</kbd> 视角</span>
+    </div>
+
+    <!-- Coarse-Pointer Only Compact Touch Controls (Hidden on Desktop) -->
+    <div id="touchControls" class="touch-controls" aria-label="触控驾驶键">
+      <div class="touch-pad-left">
+        <button type="button" class="touch-btn" data-key="KeyA" aria-label="左转">◀</button>
+        <div class="touch-col">
+          <button type="button" class="touch-btn touch-btn-thrust" data-key="KeyW" aria-label="推进">▲</button>
+          <button type="button" class="touch-btn" data-key="KeyS" aria-label="制动">▼</button>
+        </div>
+        <button type="button" class="touch-btn" data-key="KeyD" aria-label="右转">▶</button>
+      </div>
+      <div class="touch-pad-right">
+        <button type="button" class="touch-btn touch-btn-action" data-key="ShiftLeft" aria-label="曲速冲刺">冲刺</button>
+        <button type="button" class="touch-btn touch-btn-scan" data-key="Space" aria-label="深空扫描">扫描</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       5. PAUSE MODAL OVERLAY
+       ========================================================= -->
+  <section id="pauseScreen" class="overlay-screen screen-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+    <div class="glass-panel modal-card pause-card corner-ticks">
+      <div class="eyebrow">SIMULATION SUSPENDED</div>
+      <h2 id="pauseTitle">航行已暂停</h2>
+      <p class="modal-sub" id="pauseSubtitle">深空引擎与轨道时间已挂起</p>
+      <div class="modal-stack-actions">
+        <button id="pauseResumeBtn" type="button" class="btn btn-primary">继续航行 <kbd class="kbd-inline">Esc</kbd></button>
+        <button id="pauseRestartBtn" type="button" class="btn btn-glass">重开本关 <kbd class="kbd-inline">R</kbd></button>
+        <div class="modal-dual-row">
+          <button id="pauseCodexBtn" type="button" class="btn btn-glass">✦ 深空档案</button>
+          <button id="pauseSettingsBtn" type="button" class="btn btn-glass">⚙ 设置</button>
+        </div>
+        <div class="modal-dual-row">
+          <button id="pauseMapBtn" type="button" class="btn btn-ghost">返回星图</button>
+          <button id="pauseTitleBtn" type="button" class="btn btn-ghost">返回主界面</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       6. VICTORY / FAILED RESULT MODAL
+       ========================================================= -->
+  <section id="resultScreen" class="overlay-screen screen-modal" hidden role="dialog" aria-modal="true" aria-labelledby="resultTitle">
+    <div class="glass-panel modal-card result-card corner-ticks" id="resultCard">
+      <div class="eyebrow" id="resultEyebrow">MISSION COMPLETE</div>
+      <h2 id="resultTitle">星域测绘完成</h2>
+      <p class="result-stage-sub" id="resultStageSub">01 · 地月启航</p>
+
+      <div class="result-stars" id="resultStars" aria-label="关卡星级评价">
+        <span class="result-star" data-star="1">★</span>
+        <span class="result-star" data-star="2">★</span>
+        <span class="result-star" data-star="3">★</span>
+      </div>
+      <p class="result-star-hint" id="resultStarHint"></p>
+
+      <div class="result-stats-grid">
+        <div class="result-stat-cell">
+          <span class="eyebrow">完成用时</span>
+          <strong class="num" id="resultTime">00:42.5</strong>
+          <small class="num" id="resultRecTime">推荐 01:05</small>
+        </div>
+        <div class="result-stat-cell">
+          <span class="eyebrow">航行得分</span>
+          <strong class="num" id="resultScore">2,450</strong>
+          <small id="resultShieldStatus">护盾完好</small>
+        </div>
+        <div class="result-stat-cell">
+          <span class="eyebrow">星尘收集</span>
+          <strong class="num" id="resultStardust">8 / 8</strong>
+          <small id="resultRelicStatus">未发现隐藏信号</small>
+        </div>
+      </div>
+
+      <!-- Newly Unlocked Deep-Space Codex Strip -->
+      <div id="resultUnlockStrip" class="result-unlock-strip" hidden>
+        <div class="result-unlock-head">
+          <span class="unlock-spark" aria-hidden="true">✦</span>
+          <strong>新解锁深空档案</strong>
+          <span class="unlock-sub">点击卡片直达图鉴详情</span>
+        </div>
+        <div id="resultUnlockChips" class="result-unlock-chips"></div>
+      </div>
+
+      <div class="result-actions">
+        <button id="resultMapBtn" type="button" class="btn btn-ghost">返回星图</button>
+        <button id="resultRestartBtn" type="button" class="btn btn-glass">重玩本关</button>
+        <button id="resultNextBtn" type="button" class="btn btn-primary">下一星域 →</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================
+       7. NATIVE DIALOGS: DEEP-SPACE CODEX / SETTINGS / HELP
+       ========================================================= -->
+  <dialog id="codexDialog" class="space-dialog codex-dialog" aria-labelledby="codexTitle">
+    <div class="dialog-frame">
+      <header class="dialog-header">
+        <div>
+          <div class="eyebrow">DEEP-SPACE ARCHIVE · NASA / ESA</div>
+          <h2 id="codexTitle">深空档案 · 彩蛋图鉴</h2>
+        </div>
+        <div class="codex-header-right">
+          <div class="codex-progress-wrap">
+            <span class="num" id="codexCountText">已解锁 0 / 24</span>
+            <div class="progress-track progress-track-sm">
+              <div class="progress-fill progress-violet" id="codexProgressBar" style="width: 0%"></div>
+            </div>
+          </div>
+          <button type="button" class="dialog-close-btn" data-close-dialog aria-label="关闭深空档案">×</button>
+        </div>
+      </header>
+
+      <div class="codex-tabs" role="tablist" aria-label="档案分类">
+        <button type="button" class="codex-tab active" role="tab" aria-selected="true" data-codex-tab="all">全部 <span class="tab-count num" id="codexCountAll">24</span></button>
+        <button type="button" class="codex-tab" role="tab" aria-selected="false" data-codex-tab="body">星体档案 <span class="tab-count num" id="codexCountBodies">16</span></button>
+        <button type="button" class="codex-tab" role="tab" aria-selected="false" data-codex-tab="probe">历史探测器彩蛋 <span class="tab-count num" id="codexCountProbes">8</span></button>
+      </div>
+
+      <div class="codex-body">
+        <div id="codexGrid" class="codex-grid" role="list" aria-label="深空档案条目列表"></div>
+        <aside id="codexDetail" class="codex-detail" aria-live="polite"></aside>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="settingsDialog" class="space-dialog settings-dialog" aria-labelledby="settingsTitle">
+    <div class="dialog-frame">
+      <header class="dialog-header">
+        <div>
+          <div class="eyebrow">SYSTEM CONFIGURATION</div>
+          <h2 id="settingsTitle">系统设置</h2>
+        </div>
+        <button type="button" class="dialog-close-btn" data-close-dialog aria-label="关闭设置">×</button>
+      </header>
+
+      <div class="settings-list">
+        <label class="setting-row">
+          <div class="setting-info">
+            <strong>动态合成音效</strong>
+            <span>深空氛围音、引擎推进、星尘连击与扫描回响</span>
+          </div>
+          <input type="checkbox" id="setSound" class="space-switch" checked>
+        </label>
+
+        <div class="setting-row setting-row-range">
+          <div class="setting-info">
+            <strong>主音量</strong>
+            <span class="num" id="setVolumeVal">70%</span>
+          </div>
+          <input type="range" id="setVolume" min="0" max="100" step="5" value="70" aria-label="主音量">
+        </div>
+
+        <div class="setting-row setting-row-stack">
+          <div class="setting-info">
+            <strong>3D 渲染画质</strong>
+            <span>高画质启用柔和后期辉光，标准模式进一步降低功耗</span>
+          </div>
+          <div class="segmented-control" role="radiogroup" aria-label="渲染画质">
+            <button type="button" class="seg-btn active" data-quality="high">高画质含辉光</button>
+            <button type="button" class="seg-btn" data-quality="standard">标准低功耗</button>
+          </div>
+        </div>
+
+        <label class="setting-row">
+          <div class="setting-info">
+            <strong>减弱动效（Reduced Motion）</strong>
+            <span>关闭震屏、剧烈 FOV 拉伸与界面过渡位移</span>
+          </div>
+          <input type="checkbox" id="setReducedMotion" class="space-switch">
+        </label>
+
+        <label class="setting-row">
+          <div class="setting-info">
+            <strong>探索模式：解锁全部 8 个星域</strong>
+            <span>允许在星域选关图直接前往任意行星关卡体验</span>
+          </div>
+          <input type="checkbox" id="setUnlockAll" class="space-switch">
+        </label>
+
+        <div class="setting-danger-zone">
+          <div class="setting-info">
+            <strong>重置本地航行存档</strong>
+            <span>清除星级评分、最佳耗时与已解锁深空档案记录</span>
+          </div>
+          <button type="button" id="setResetBtn" class="btn btn-danger-outline btn-sm">重置存档</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="helpDialog" class="space-dialog help-dialog" aria-labelledby="helpTitle">
+    <div class="dialog-frame">
+      <header class="dialog-header">
+        <div>
+          <div class="eyebrow">FLIGHT MANUAL · KEYBINDINGS</div>
+          <h2 id="helpTitle">领航艇键位与航行指南</h2>
+        </div>
+        <button type="button" class="dialog-close-btn" data-close-dialog aria-label="关闭键位指南">×</button>
+      </header>
+
+      <div class="help-content">
+        <div class="help-grid">
+          <div class="help-item"><div class="help-keys"><kbd>W</kbd> / <kbd>↑</kbd></div><div><strong>离子主推</strong><p>沿船头方向平滑加速推进</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd></div><div><strong>左右转向</strong><p>灵巧偏航并伴随 3D 机身侧倾</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>S</kbd> / <kbd>↓</kbd></div><div><strong>惯性制动</strong><p>约 0.4 秒内稳速急刹，告别太空漂移</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>Shift</kbd></div><div><strong>曲速冲刺</strong><p>爆发加速并短时穿透热浪与碎石边缘</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>Space</kbd></div><div><strong>深空扫描脉冲</strong><p>激活信标、采样点与隐藏历史探测器</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>Tab</kbd></div><div><strong>双视角切换</strong><p>在近距追踪与高空战术俯瞰间平滑切换</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>C</kbd></div><div><strong>深空档案</strong><p>随时翻阅已解锁的 NASA 天体与彩蛋</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>R</kbd> / <kbd>Esc</kbd></div><div><strong>重开与暂停</strong><p>一键重开当前星域或唤出暂停菜单</p></div></div>
+        </div>
+
+        <div class="help-tips-banner">
+          <div>
+            <strong>✦ 3 格可再生护盾</strong>
+            <p>脱战数秒后护盾将自动回充，贴近星球会触发柔和斥力防呆偏转。</p>
+          </div>
+          <div>
+            <strong>◆ 寻找紫金隐藏信号</strong>
+            <p>每一关偏航处都潜伏着 1 枚真实历史探测器残影，雷达会显示紫金脉冲，飞近按 Space 即可解锁专属彩蛋！</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/src/main.js"></script>
 </body>
 </html>

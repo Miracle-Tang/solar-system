@@ -1,49 +1,63 @@
-# SOLARIS · Interactive Solar System
+# SOLARIS · Orbital Odyssey
 
-A solar-system explorer built with native Canvas 2D. Keep the project folder intact and open `index.html` directly to explore offline, with no runtime dependencies or build step.
+A true 3D keyboard-piloted Solar System stage adventure built with **Three.js + Vite**. Zero external image or audio assets—featuring procedural 3D planetary textures, custom GLSL shaders, synthesized Web Audio soundscapes, 8 multi-phase orbital missions, and an unlockable **Deep-Space Codex** powered by real NASA / ESA science & mission archives.
 
 [Live demo (GitHub Pages)](https://miracle-tang.github.io/solar-system/) · [中文说明](README.md) · [MIT License](LICENSE)
 
-![Solar system overview](screenshots/overview.png)
+![SOLARIS 3D Solar System Title Screen](screenshots/title.png)
 
-## Explore
+## Highlights
 
-- **Top-down and tilted views.** Follow the Sun, eight planets, Pluto, an illustrative comet, Earth's Moon, and the four Galilean moons. Open a planet's dossier to visit its moons, or select a visible moon on the canvas.
-- **Timeline.** Click the date to scrub or select a date between 1900 and 2200. Use the year jumps, reset to today, and adjust playback between 0× and 10×. Scrubbing and choosing a date pause playback.
-- **Dossiers and comparison.** Read body facts, mission histories and sources, or compare any two bodies side by side.
-- **Guided tours.** Explore the Earth–Moon system or Jupiter's four large moons at your own pace.
-- **Share a scene.** The link stores the simulation time, target, viewing angle, zoom and free-camera position. A shared scene opens paused. Links from a hosted copy work across devices.
-- **Settings.** Toggle orbits, labels, synthesized audio and the frame-rate indicator. Preferences persist locally, audio suspends in a background tab, and the app honors the reduced-motion preference.
+- **Cinematic True-3D Solar System**: Procedural offscreen Canvas textures (albedo, bump, roughness, clouds, night city lights) paired with custom GLSL shaders—boiling granulated Sun with 3D prominence arcs, Earth day/night city-light terminator & Rayleigh halo, turbulent domain-warped Jupiter with Great Red Spot, Saturn rings with real geometric planet-shadow projection & Cassini Division, 98°-tilted Uranus, dual ion/dust comet tails, and `InstancedMesh` asteroid belt & ring ice pebbles.
+- **Accessible Arcade-Sim Flight**: Locked XZ-plane navigation with 3D roll banking, active inertial braking (`S` / `↓` stops cleanly in ~0.4s), softened gravity wells with 1.8s predicted trajectory arcs, 3-bar regenerating ion shields, `Shift` warp dashes, and `Tab` Chase / Tactical dual camera modes.
+- **8 Multi-Phase Solar Sectors**: Earth–Moon Launch → Venus Golden Storm → Mars Relay Corridor → Asteroid Belt Crossing → Jupiter Gravity Slingshot → Saturn Ring Waltz → Ice Giants Deep Warp → Halley's Comet Chase, with 3-star ratings and an optional *Unlock All Levels* exploration toggle in Settings.
+- **Unlockable Deep-Space Codex (24 Entries)**: Complete stages to unlock NASA JPL dossiers for 16 celestial bodies, and hunt down 8 hidden historical spacecraft relics (Apollo 11, Magellan, Ingenuity, BepiColombo, Juno, Cassini–Huygens, Voyager 2, Parker Solar Probe) by scanning their violet-gold signals with `Space`.
+- **Zero-Asset Web Audio & Thermal Hygiene**: Procedural ambient pad, velocity-linked thruster noise, pentatonic stardust combo chimes, and relic scan harmonics. Automatically pauses `requestAnimationFrame` and suspends `AudioContext` when backgrounded, with High (Bloom) / Standard quality presets and full `prefers-reduced-motion` support.
 
 ## Controls
 
-- **Explore.** Click a body or navigation button. Use `←` / `→` to change targets and `V` to toggle the tilted view.
-- **Camera.** Zoom with the wheel, a two-finger pinch, `+` / `−`, or the on-screen buttons. Drag the canvas to stop tracking and pan.
-- **Time and navigation.** `Space` toggles playback. `Esc` closes the active dialog, exits the tour, or returns to the overview. `?` / `H` opens help.
+| Key | Action |
+| --- | --- |
+| `W` / `↑` | Main ion thruster |
+| `A` `D` / `←` `→` | Yaw left / right with 3D roll banking |
+| `S` / `↓` | Inertial brake (rapid stabilization) |
+| `Shift` | Warp dash (speed burst + brief hazard immunity) |
+| `Space` | Deep-space scan pulse (beacons, samples & hidden probes) |
+| `Tab` | Toggle Chase / Tactical camera view |
+| `C` | Open / close Deep-Space Codex (auto-pauses gameplay) |
+| `R` | Quick restart current stage |
+| `P` / `Esc` | Pause menu / close dialog |
 
-## Run and test
-
-Open `index.html` directly, or serve the project directory and visit [the local preview](http://127.0.0.1:8000/).
+## Development, Build & Tests
 
 ```bash
-python3 -m http.server 8000
-node --test tests/solaris.test.cjs
+# Install dependencies
+npm install
+
+# Start Vite dev server
+npm run dev
+
+# Build static production bundle into dist/ (relative base './' for GitHub Pages / static hosting)
+npm run build
+
+# Preview production build locally
+npm run preview
+
+# Run Node native unit tests (orbits, flight physics, 8-stage campaign & save persistence)
+npm test
 ```
 
-For browser regression checks, install the optional Playwright tooling.
+## Architecture
 
-```bash
-npm install --no-save --package-lock=false playwright
-npx playwright install chromium
-node --test tests/browser.test.cjs
-```
+- `src/main.js` — Application state machine, keyboard bindings, visibility pause, and main `requestAnimationFrame` loop.
+- `src/core/` — Deterministic math/FBM noise (`math.js`), NASA/ESA 24-entry Codex catalog (`codexData.js`), and safe `localStorage` persistence (`save.js`).
+- `src/game/` — Keplerian 3D orbits (`orbits.js`), 8 campaign stages (`levels.js`), softened-gravity flight physics (`physics.js`), and multi-phase session engine (`gameSession.js`).
+- `src/render/` — Three.js scene manager & selective bloom (`sceneManager.js`), procedural texture cache (`textures.js`), custom GLSL shaders (`shaders.js`), 3D solar system & props (`solarObjects.js`), spacecraft mesh (`shipMesh.js`), and zero-allocation GPU particle VFX (`vfx.js`).
+- `src/audio/` — Pure Web Audio synthesizer (`soundEngine.js`).
+- `src/ui/` & `src/styles/` — Observatory glassmorphism design system (`main.css`), Title/Star Map/Briefing/Result overlays (`menus.js`), minimalist HUD & 2D mini-radar (`hud.js`), and Deep-Space Codex / Settings / Help dialogs (`codexModal.js`).
 
-To use an existing Chrome installation, run `SOLARIS_CHROME_CHANNEL=chrome node --test tests/browser.test.cjs`.
+## Data Sources
 
-HTML and CSS provide the interface. The scripts under `js/` handle the catalog, simulation, camera, input, Canvas rendering, controls, Web Audio and scene links. `js/app.js` connects them and runs the rendering loop.
-
-## Data
-
-Dossier values reference [NASA JPL planetary parameters](https://ssd.jpl.nasa.gov/planets/phys_par.html) and [NASA JPL satellite parameters](https://ssd.jpl.nasa.gov/sats/phys_par/). Orbit scales, body sizes, initial phases and surface textures are illustrative. Moon animation is slowed for readability, and simulated dates reproduce the corresponding demonstration scene.
+Celestial parameters reference [NASA JPL Planetary Physical Parameters](https://ssd.jpl.nasa.gov/planets/phys_par.html) and [NASA JPL Satellite Physical Parameters](https://ssd.jpl.nasa.gov/sats/phys_par/), alongside official NASA / ESA mission archives. Orbital distances, body radii, and time scales are stylized for smooth 3D gameplay.
 
 [MIT](LICENSE) © Miracle-Tang

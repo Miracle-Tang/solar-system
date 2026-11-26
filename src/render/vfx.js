@@ -1,0 +1,702 @@
+import * as THREE from 'three';
+import { TAU, clamp } from '../core/math.js';
+import { createParticlePointMaterial } from './shaders.js';
+
+const MAX_PARTICLES = 1500;
+const COMET_PARTICLES = 680;
+const RING_POOL_SIZE = 10;
+const SPEED_LINE_COUNT = 36;
+
+/**
+ * Zero-allocation object-pooled GPU VFX system:
+ * - Main burst/exhaust/sparkle/magnet particle pool (THREE.Points)
+ * - Dual Comet Tail particle pool (straight blue ion tail + curved golden dust tail)
+ * - Expanding holographic pulse rings (scan, phase_complete, probe_found, damage, boost, victory)
+ * - Warp-dash radial streak lines around spacecraft
+ */
+export function createVfxSystem(scene) {
+  const group = new THREE.Group();
+  group.name = 'VfxRoot';
+  scene.add(group);
+
+  // ---------------- 1. Main Pooled Particle System ----------------
+  const positions = new Float32Array(MAX_PARTICLES * 3);
+  const colors = new Float32Array(MAX_PARTICLES * 3);
+  const sizes = new Float32Array(MAX_PARTICLES);
+  const alphas = new Float32Array(MAX_PARTICLES);
+
+  const velX = new Float32Array(MAX_PARTICLES);
+  const velY = new Float32Array(MAX_PARTICLES);
+  const velZ = new Float32Array(MAX_PARTICLES);
+  const life = new Float32Array(MAX_PARTICLES);
+  const maxLife = new Float32Array(MAX_PARTICLES);
+  const baseSize = new Float32Array(MAX_PARTICLES);
+  const drag = new Float32Array(MAX_PARTICLES);
+
+  const mainGeo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  const colAttr = new THREE.BufferAttribute(colors, 3);
+  const sizeAttr = new THREE.BufferAttribute(sizes, 1);
+  const alphaAttr = new THREE.BufferAttribute(alphas, 1);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  colAttr.setUsage(THREE.DynamicDrawUsage);
+  sizeAttr.setUsage(THREE.DynamicDrawUsage);
+  alphaAttr.setUsage(THREE.DynamicDrawUsage);
+
+  mainGeo.setAttribute('position', posAttr);
+  mainGeo.setAttribute('aColor', colAttr);
+  mainGeo.setAttribute('aSize', sizeAttr);
+  mainGeo.setAttribute('aAlpha', alphaAttr);
+
+  const mainMat = createParticlePointMaterial();
+  const mainPoints = new THREE.Points(mainGeo, mainMat);
+  mainPoints.frustumCulled = false;
+  group.add(mainPoints);
+
+  let cursor = 0;
+
+  function spawnParticle(x, y, z, vx, vy, vz, r, g, b, size, ttl, pDrag = 1.2) {
+    const i = cursor;
+    cursor = (cursor + 1) % MAX_PARTICLES;
+
+    positions[i * 3] = x;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = z;
+    velX[i] = vx;
+    velY[i] = vy;
+    velZ[i] = vz;
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
+    baseSize[i] = size;
+    sizes[i] = size;
+    life[i] = ttl;
+    maxLife[i] = ttl;
+    alphas[i] = 1;
+    drag[i] = pDrag;
+  }
+
+  // ---------------- 2. Dual Comet Tail System ----------------
+  const cPos = new Float32Array(COMET_PARTICLES * 3);
+  const cCol = new Float32Array(COMET_PARTICLES * 3);
+  const cSize = new Float32Array(COMET_PARTICLES);
+  const cAlpha = new Float32Array(COMET_PARTICLES);
+
+  const cVx = new Float32Array(COMET_PARTICLES);
+  const cVy = new Float32Array(COMET_PARTICLES);
+  const cVz = new Float32Array(COMET_PARTICLES);
+  const cLife = new Float32Array(COMET_PARTICLES);
+  const cMaxLife = new Float32Array(COMET_PARTICLES);
+  const cBaseSize = new Float32Array(COMET_PARTICLES);
+
+  const cometGeo = new THREE.BufferGeometry();
+  const cPosAttr = new THREE.BufferAttribute(cPos, 3);
+  const cColAttr = new THREE.BufferAttribute(cCol, 3);
+  const cSizeAttr = new THREE.BufferAttribute(cSize, 1);
+  const cAlphaAttr = new THREE.BufferAttribute(cAlpha, 1);
+  cPosAttr.setUsage(THREE.DynamicDrawUsage);
+  cColAttr.setUsage(THREE.DynamicDrawUsage);
+  cSizeAttr.setUsage(THREE.DynamicDrawUsage);
+  cAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+
+  cometGeo.setAttribute('position', cPosAttr);
+  cometGeo.setAttribute('aColor', cColAttr);
+  cometGeo.setAttribute('aSize', cSizeAttr);
+  cometGeo.setAttribute('aAlpha', cAlphaAttr);
+
+  const cometMat = createParticlePointMaterial();
+  const cometPoints = new THREE.Points(cometGeo, cometMat);
+  cometPoints.frustumCulled = false;
+  group.add(cometPoints);
+
+  let cometCursor = 0;
+  let cometEmitAccum = 0;
+  let prevCometX = null;
+  let prevCometY = null;
+  let prevCometZ = null;
+
+  function spawnCometParticle(x, y, z, vx, vy, vz, r, g, b, size, ttl) {
+    const i = cometCursor;
+    cometCursor = (cometCursor + 1) % COMET_PARTICLES;
+    cPos[i * 3] = x;
+    cPos[i * 3 + 1] = y;
+    cPos[i * 3 + 2] = z;
+    cVx[i] = vx;
+    cVy[i] = vy;
+    cVz[i] = vz;
+    cCol[i * 3] = r;
+    cCol[i * 3 + 1] = g;
+    cCol[i * 3 + 2] = b;
+    cBaseSize[i] = size;
+    cSize[i] = size;
+    cLife[i] = ttl;
+    cMaxLife[i] = ttl;
+    cAlpha[i] = 0.85;
+  }
+
+  // ---------------- 3. Expanding Pulse Rings Pool ----------------
+  const ringPool = [];
+  const sharedRingGeo = new THREE.RingGeometry(0.84, 1.0, 56);
+  sharedRingGeo.rotateX(-Math.PI / 2);
+
+  for (let i = 0; i < RING_POOL_SIZE; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x6ce5ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(sharedRingGeo, mat);
+    mesh.visible = false;
+    group.add(mesh);
+    ringPool.push({
+      mesh,
+      mat,
+      active: false,
+      t: 0,
+      duration: 0.6,
+      startR: 1,
+      endR: 15,
+      baseOpacity: 0.9,
+    });
+  }
+
+  let ringCursor = 0;
+  function spawnRing(x, y, z, colorHex, startR, endR, duration, opacity = 0.9) {
+    const slot = ringPool[ringCursor];
+    ringCursor = (ringCursor + 1) % RING_POOL_SIZE;
+    slot.active = true;
+    slot.t = 0;
+    slot.duration = duration;
+    slot.startR = startR;
+    slot.endR = endR;
+    slot.baseOpacity = opacity;
+    slot.mat.color.setHex(colorHex);
+    slot.mesh.position.set(x, y + 0.12, z);
+    slot.mesh.scale.setScalar(startR);
+    slot.mesh.visible = true;
+  }
+
+  // ---------------- 4. Warp-Dash Radial Speed Lines ----------------
+  const speedLinePositions = new Float32Array(SPEED_LINE_COUNT * 2 * 3);
+  const speedLineGeo = new THREE.BufferGeometry();
+  const speedLineAttr = new THREE.BufferAttribute(speedLinePositions, 3);
+  speedLineAttr.setUsage(THREE.DynamicDrawUsage);
+  speedLineGeo.setAttribute('position', speedLineAttr);
+  const speedLineMat = new THREE.LineBasicMaterial({
+    color: 0x6ce5ff,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const speedLines = new THREE.LineSegments(speedLineGeo, speedLineMat);
+  speedLines.frustumCulled = false;
+  speedLines.visible = false;
+  group.add(speedLines);
+
+  // Precomputed offsets for subtle warp slipstream streaks
+  const streakMeta = [];
+  for (let i = 0; i < SPEED_LINE_COUNT; i++) {
+    const a = (i / SPEED_LINE_COUNT) * TAU + (i % 3) * 0.17;
+    const rad = 3.2 + (i % 7) * 1.15;
+    const phase = (i * 0.37) % 1;
+    const yOff = ((i % 5) - 2) * 0.9;
+    streakMeta.push({ a, rad, phase, yOff, len: 2.2 + (i % 4) * 0.95 });
+  }
+
+  let exhaustAccum = 0;
+  let elapsed = 0;
+  let shakeIntensity = 0;
+  const tmpLeft = new THREE.Vector3();
+  const tmpRight = new THREE.Vector3();
+
+  function emit(type, payload = {}) {
+    const x = payload.x ?? 0;
+    const y = payload.y ?? 0;
+    const z = payload.z ?? 0;
+
+    switch (type) {
+      case 'scan': {
+        const radius = payload.radius || 15;
+        spawnRing(x, y, z, 0x6ce5ff, 1.4, radius, 0.65, 0.92);
+        spawnRing(x, y, z, 0xffd288, 0.8, radius * 0.72, 0.52, 0.55);
+        for (let i = 0; i < 24; i++) {
+          const a = (i / 24) * TAU;
+          const spd = 12 + Math.random() * 8;
+          spawnParticle(
+            x + Math.cos(a) * 1.5,
+            y + 0.1,
+            z + Math.sin(a) * 1.5,
+            Math.cos(a) * spd,
+            (Math.random() - 0.5) * 2,
+            Math.sin(a) * spd,
+            0.45,
+            0.92,
+            1.0,
+            2.1,
+            0.55,
+            2.2
+          );
+        }
+        break;
+      }
+      case 'pickup': {
+        for (let i = 0; i < 16; i++) {
+          const a = Math.random() * TAU;
+          const spd = 4 + Math.random() * 11;
+          const isGold = i % 2 === 0;
+          spawnParticle(
+            x,
+            y + 0.2,
+            z,
+            Math.cos(a) * spd,
+            (Math.random() - 0.3) * 6,
+            Math.sin(a) * spd,
+            isGold ? 1.0 : 0.45,
+            isGold ? 0.84 : 0.92,
+            isGold ? 0.45 : 1.0,
+            2.4,
+            0.48 + Math.random() * 0.25,
+            3.0
+          );
+        }
+        break;
+      }
+      case 'damage': {
+        shakeIntensity = Math.max(shakeIntensity, 1.0);
+        spawnRing(x, y, z, 0xff6b5c, 1.2, 8.5, 0.42, 0.88);
+        for (let i = 0; i < 32; i++) {
+          const a = Math.random() * TAU;
+          const spd = 8 + Math.random() * 20;
+          spawnParticle(
+            x,
+            y,
+            z,
+            Math.cos(a) * spd,
+            (Math.random() - 0.5) * 10,
+            Math.sin(a) * spd,
+            1.0,
+            0.42 + Math.random() * 0.32,
+            0.22,
+            2.6,
+            0.45 + Math.random() * 0.35,
+            2.4
+          );
+        }
+        break;
+      }
+      case 'dash':
+      case 'boost': {
+        const isBoost = type === 'boost';
+        spawnRing(x, y, z, isBoost ? 0xffd288 : 0x6ce5ff, 1.0, 9.5, 0.38, 0.82);
+        const angle = payload.angle ?? 0;
+        const bx = -Math.cos(angle);
+        const bz = -Math.sin(angle);
+        for (let i = 0; i < 24; i++) {
+          const spread = (Math.random() - 0.5) * 0.9;
+          const ca = Math.cos(spread);
+          const sa = Math.sin(spread);
+          const dx = bx * ca - bz * sa;
+          const dz = bx * sa + bz * ca;
+          const spd = 14 + Math.random() * 18;
+          spawnParticle(
+            x,
+            y,
+            z,
+            dx * spd,
+            (Math.random() - 0.5) * 3.5,
+            dz * spd,
+            isBoost ? 1.0 : 0.48,
+            isBoost ? 0.86 : 0.94,
+            isBoost ? 0.48 : 1.0,
+            2.8,
+            0.42 + Math.random() * 0.2,
+            2.5
+          );
+        }
+        break;
+      }
+      case 'phase_complete': {
+        shakeIntensity = Math.max(shakeIntensity, 0.45);
+        spawnRing(x, y, z, 0xffd288, 1.5, 24, 0.88, 0.95);
+        spawnRing(x, y, z, 0x6ce5ff, 1.0, 17, 0.72, 0.72);
+        for (let i = 0; i < 48; i++) {
+          const a = (i / 48) * TAU;
+          const spd = 10 + Math.random() * 16;
+          spawnParticle(
+            x,
+            y + 0.3,
+            z,
+            Math.cos(a) * spd,
+            (Math.random() - 0.3) * 8,
+            Math.sin(a) * spd,
+            1.0,
+            0.85,
+            0.46,
+            2.8,
+            0.75 + Math.random() * 0.35,
+            1.8
+          );
+        }
+        break;
+      }
+      case 'probe_found': {
+        spawnRing(x, y, z, 0xc49bff, 1.2, 18, 0.85, 0.95);
+        spawnRing(x, y, z, 0xffd288, 0.8, 13, 0.7, 0.85);
+        for (let i = 0; i < 42; i++) {
+          const a = Math.random() * TAU;
+          const spd = 6 + Math.random() * 15;
+          const violet = i % 2 === 0;
+          spawnParticle(
+            x,
+            y + 0.4,
+            z,
+            Math.cos(a) * spd,
+            (Math.random() - 0.2) * 9,
+            Math.sin(a) * spd,
+            violet ? 0.78 : 1.0,
+            violet ? 0.56 : 0.86,
+            violet ? 1.0 : 0.52,
+            2.7,
+            0.8 + Math.random() * 0.4,
+            1.6
+          );
+        }
+        break;
+      }
+      case 'victory': {
+        shakeIntensity = Math.max(shakeIntensity, 0.35);
+        spawnRing(x, y, z, 0xffd288, 1.6, 34, 1.15, 0.95);
+        spawnRing(x, y, z, 0x6ce5ff, 1.2, 26, 0.95, 0.82);
+        for (let i = 0; i < 72; i++) {
+          const a = Math.random() * TAU;
+          const spd = 8 + Math.random() * 24;
+          const mode = i % 3;
+          spawnParticle(
+            x,
+            y + 0.5,
+            z,
+            Math.cos(a) * spd,
+            (Math.random() - 0.25) * 12,
+            Math.sin(a) * spd,
+            mode === 0 ? 1.0 : mode === 1 ? 0.48 : 0.86,
+            mode === 0 ? 0.86 : mode === 1 ? 0.94 : 0.68,
+            mode === 0 ? 0.44 : 1.0,
+            3.1,
+            0.95 + Math.random() * 0.55,
+            1.4
+          );
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  function emitMagnetTrail(fromX, fromZ, toX, toZ) {
+    const dx = toX - fromX;
+    const dz = toZ - fromZ;
+    spawnParticle(
+      fromX + (Math.random() - 0.5) * 0.4,
+      0.2,
+      fromZ + (Math.random() - 0.5) * 0.4,
+      dx * 2.2,
+      (Math.random() - 0.5) * 1.2,
+      dz * 2.2,
+      1.0,
+      0.88,
+      0.55,
+      1.7,
+      0.26,
+      1.0
+    );
+  }
+
+  function update(dt = 0.016, { ship = null, shipMesh = null, cometPos = null, reducedMotion = false } = {}) {
+    const safeDt = clamp(dt, 0, 0.05);
+    elapsed += safeDt;
+
+    // 1. Spawn ion thruster exhaust trail from live spacecraft nozzles
+    if (ship && ship.alive && shipMesh) {
+      const isDash = (ship.dashTimer || 0) > 0 || (ship.boostTimer || 0) > 0;
+      const thrust = isDash ? 1.5 : (ship.thrustLevel || 0);
+      if (thrust > 0.06) {
+        exhaustAccum += safeDt * (isDash ? 95 : 46 * thrust);
+        if (exhaustAccum >= 1) {
+          shipMesh.getNozzleWorldPositions(tmpLeft, tmpRight);
+          const angle = Number.isFinite(ship.angle) ? ship.angle : 0;
+          const bx = -Math.cos(angle);
+          const bz = -Math.sin(angle);
+          const count = Math.min(4, Math.floor(exhaustAccum));
+          exhaustAccum -= count;
+          for (let n = 0; n < count; n++) {
+            const nozzle = (n & 1) === 0 ? tmpLeft : tmpRight;
+            const spd = (isDash ? 18 : 10) + Math.random() * 5;
+            spawnParticle(
+              nozzle.x + (Math.random() - 0.5) * 0.18,
+              nozzle.y + (Math.random() - 0.5) * 0.14,
+              nozzle.z + (Math.random() - 0.5) * 0.18,
+              bx * spd + (ship.vx || 0) * 0.2 + (Math.random() - 0.5) * 2.0,
+              (Math.random() - 0.5) * 0.9,
+              bz * spd + (ship.vz || 0) * 0.2 + (Math.random() - 0.5) * 2.0,
+              isDash ? 1.0 : 0.36,
+              isDash ? 0.85 : 0.88,
+              isDash ? 0.52 : 1.0,
+              isDash ? 2.6 : 1.9,
+              isDash ? 0.36 : 0.28,
+              2.6
+            );
+          }
+        }
+      }
+
+      // Warp-dash speed streak lines around ship (soft cinematic slipstream)
+      const warpFactor =
+        !reducedMotion && isDash
+          ? clamp((ship.dashTimer || 0) > 0 ? 0.34 : 0.2, 0, 0.36)
+          : 0;
+      speedLineMat.opacity = clamp(
+        speedLineMat.opacity + (warpFactor - speedLineMat.opacity) * Math.min(1, safeDt * 12),
+        0,
+        0.4
+      );
+      speedLines.visible = speedLineMat.opacity > 0.02;
+      if (speedLines.visible) {
+        const fx = ship.forwardX ?? Math.cos(ship.angle || 0);
+        const fz = ship.forwardZ ?? Math.sin(ship.angle || 0);
+        const rx = -fz;
+        const rz = fx;
+        for (let i = 0; i < SPEED_LINE_COUNT; i++) {
+          const m = streakMeta[i];
+          const progress = (m.phase + elapsed * 3.8) % 1;
+          const along = 18 - progress * 34;
+          const lateral = Math.cos(m.a) * m.rad;
+          const vert = Math.sin(m.a) * m.rad * 0.45 + m.yOff;
+          const sx = ship.x + fx * along + rx * lateral;
+          const sy = (ship.y || 0) + vert;
+          const sz = ship.z + fz * along + rz * lateral;
+
+          const base = i * 6;
+          speedLinePositions[base] = sx;
+          speedLinePositions[base + 1] = sy;
+          speedLinePositions[base + 2] = sz;
+          speedLinePositions[base + 3] = sx - fx * m.len;
+          speedLinePositions[base + 4] = sy;
+          speedLinePositions[base + 5] = sz - fz * m.len;
+        }
+        speedLineAttr.needsUpdate = true;
+      }
+    } else {
+      speedLines.visible = false;
+    }
+
+    // 2. Step main particle pool
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      if (life[i] <= 0) {
+        alphas[i] = 0;
+        continue;
+      }
+      life[i] -= safeDt;
+      if (life[i] <= 0) {
+        alphas[i] = 0;
+        continue;
+      }
+      const dampFactor = Math.exp(-drag[i] * safeDt);
+      velX[i] *= dampFactor;
+      velY[i] *= dampFactor;
+      velZ[i] *= dampFactor;
+      positions[i * 3] += velX[i] * safeDt;
+      positions[i * 3 + 1] += velY[i] * safeDt;
+      positions[i * 3 + 2] += velZ[i] * safeDt;
+
+      const frac = life[i] / maxLife[i];
+      alphas[i] = frac * frac;
+      sizes[i] = baseSize[i] * (0.45 + 0.55 * frac);
+    }
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+    sizeAttr.needsUpdate = true;
+    alphaAttr.needsUpdate = true;
+
+    // 3. Dual Comet Tail (straight blue ion tail away from sun + curved warm dust tail)
+    if (cometPos) {
+      const cx = cometPos.x;
+      const cy = cometPos.y || 0;
+      const cz = cometPos.z;
+      const distSun = Math.hypot(cx, cy, cz) || 1;
+      // Away-from-Sun unit vector
+      const ax = cx / distSun;
+      const ay = cy / distSun;
+      const az = cz / distSun;
+
+      // Approximate comet velocity vector to curve dust tail naturally
+      let cvx = 0;
+      let cvy = 0;
+      let cvz = 0;
+      if (prevCometX !== null && safeDt > 1e-4) {
+        const dx = cx - prevCometX;
+        const dy = cy - prevCometY;
+        const dz = cz - prevCometZ;
+        // Guard against large simTime jumps on level switch
+        if (Math.hypot(dx, dy, dz) < 25) {
+          cvx = dx / safeDt;
+          cvy = dy / safeDt;
+          cvz = dz / safeDt;
+        }
+      }
+      prevCometX = cx;
+      prevCometY = cy;
+      prevCometZ = cz;
+
+      // Stronger tail intensity closer to perihelion
+      const intensity = clamp(1.35 - distSun / 360, 0.45, 1.35);
+      cometEmitAccum += safeDt * 120 * intensity;
+      const emitCount = Math.min(8, Math.floor(cometEmitAccum));
+      cometEmitAccum -= emitCount;
+
+      for (let n = 0; n < emitCount; n++) {
+        const isIon = (n & 1) === 0;
+        if (isIon) {
+          // Straight electric-cyan ion tail driven directly by solar wind
+          const spd = (24 + Math.random() * 14) * intensity;
+          const jitter = 0.85;
+          spawnCometParticle(
+            cx + (Math.random() - 0.5) * jitter,
+            cy + (Math.random() - 0.5) * jitter,
+            cz + (Math.random() - 0.5) * jitter,
+            ax * spd + (Math.random() - 0.5) * 1.4,
+            ay * spd + (Math.random() - 0.5) * 1.1,
+            az * spd + (Math.random() - 0.5) * 1.4,
+            0.34,
+            0.84,
+            1.0,
+            2.1 + Math.random() * 1.6,
+            1.2 + Math.random() * 0.7
+          );
+        } else {
+          // Curved warm champagne-gold dust tail lagging behind orbital trajectory
+          const spd = (11 + Math.random() * 8) * intensity;
+          const jitter = 1.25;
+          spawnCometParticle(
+            cx + (Math.random() - 0.5) * jitter,
+            cy + (Math.random() - 0.5) * jitter,
+            cz + (Math.random() - 0.5) * jitter,
+            ax * spd - cvx * 0.35 + (Math.random() - 0.5) * 2.4,
+            ay * spd - cvy * 0.35 + (Math.random() - 0.5) * 1.6,
+            az * spd - cvz * 0.35 + (Math.random() - 0.5) * 2.4,
+            1.0,
+            0.84,
+            0.56,
+            2.6 + Math.random() * 2.2,
+            1.6 + Math.random() * 0.9
+          );
+        }
+      }
+
+      for (let i = 0; i < COMET_PARTICLES; i++) {
+        if (cLife[i] <= 0) {
+          cAlpha[i] = 0;
+          continue;
+        }
+        cLife[i] -= safeDt;
+        if (cLife[i] <= 0) {
+          cAlpha[i] = 0;
+          continue;
+        }
+        cPos[i * 3] += cVx[i] * safeDt;
+        cPos[i * 3 + 1] += cVy[i] * safeDt;
+        cPos[i * 3 + 2] += cVz[i] * safeDt;
+        const frac = cLife[i] / cMaxLife[i];
+        cAlpha[i] = frac * 0.65;
+        cSize[i] = cBaseSize[i] * (1.25 - frac * 0.45);
+      }
+      cPosAttr.needsUpdate = true;
+      cColAttr.needsUpdate = true;
+      cSizeAttr.needsUpdate = true;
+      cAlphaAttr.needsUpdate = true;
+    }
+
+    // 4. Step expanding pulse rings
+    for (let i = 0; i < RING_POOL_SIZE; i++) {
+      const slot = ringPool[i];
+      if (!slot.active) continue;
+      slot.t += safeDt;
+      const u = slot.t / slot.duration;
+      if (u >= 1) {
+        slot.active = false;
+        slot.mesh.visible = false;
+        continue;
+      }
+      const easeOut = 1 - Math.pow(1 - u, 2.6);
+      const r = slot.startR + (slot.endR - slot.startR) * easeOut;
+      slot.mesh.scale.setScalar(r);
+      slot.mat.opacity = (1 - u) * (1 - u) * slot.baseOpacity;
+    }
+
+    // 5. Decay screen shake
+    if (shakeIntensity > 0) {
+      shakeIntensity = Math.max(0, shakeIntensity - safeDt * 2.8);
+    }
+  }
+
+  function getShakeOffset(outVec, reducedMotion = false) {
+    if (reducedMotion || shakeIntensity <= 0.005) {
+      outVec.set(0, 0, 0);
+      return outVec;
+    }
+    const amp = shakeIntensity * shakeIntensity * 1.45;
+    outVec.set(
+      (Math.sin(elapsed * 58) + Math.cos(elapsed * 41)) * 0.5 * amp,
+      Math.sin(elapsed * 67) * 0.4 * amp,
+      (Math.cos(elapsed * 53) - Math.sin(elapsed * 37)) * 0.5 * amp
+    );
+    return outVec;
+  }
+
+  function reset() {
+    life.fill(0);
+    alphas.fill(0);
+    alphaAttr.needsUpdate = true;
+    for (let i = 0; i < RING_POOL_SIZE; i++) {
+      ringPool[i].active = false;
+      ringPool[i].mesh.visible = false;
+    }
+    speedLineMat.opacity = 0;
+    speedLines.visible = false;
+    shakeIntensity = 0;
+    prevCometX = null;
+  }
+
+  function setPixelRatio(dpr) {
+    mainMat.uniforms.uPixelRatio.value = dpr;
+    cometMat.uniforms.uPixelRatio.value = dpr;
+  }
+
+  function dispose() {
+    scene.remove(group);
+    mainGeo.dispose();
+    mainMat.dispose();
+    cometGeo.dispose();
+    cometMat.dispose();
+    sharedRingGeo.dispose();
+    for (const slot of ringPool) {
+      slot.mat.dispose();
+    }
+    speedLineGeo.dispose();
+    speedLineMat.dispose();
+  }
+
+  return {
+    update,
+    emit,
+    emitMagnetTrail,
+    getShakeOffset,
+    reset,
+    setPixelRatio,
+    dispose,
+  };
+}
