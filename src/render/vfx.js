@@ -367,6 +367,60 @@ export function createVfxSystem(scene) {
         }
         break;
       }
+      case 'shield_regen': {
+        spawnRing(x, y, z, 0x54f0ff, 1.0, 9.5, 0.58, 0.92);
+        spawnRing(x, y, z, 0x86efac, 0.7, 6.8, 0.48, 0.65);
+        for (let i = 0; i < 24; i++) {
+          const a = (i / 24) * TAU;
+          const spd = 4.5 + Math.random() * 8;
+          spawnParticle(
+            x + Math.cos(a) * 1.4,
+            y + (Math.random() - 0.4) * 1.2,
+            z + Math.sin(a) * 1.4,
+            Math.cos(a) * spd,
+            1.5 + Math.random() * 3.5,
+            Math.sin(a) * spd,
+            0.38,
+            0.95,
+            1.0,
+            2.2,
+            0.55 + Math.random() * 0.25,
+            2.0
+          );
+        }
+        break;
+      }
+      case 'slingshot': {
+        shakeIntensity = Math.max(shakeIntensity, 0.28);
+        spawnRing(x, y, z, 0xffd27a, 1.2, 14.5, 0.55, 0.92);
+        spawnRing(x, y, z, 0x6ce5ff, 0.8, 10.5, 0.42, 0.6);
+        const angle = payload.angle ?? 0;
+        const bx = -Math.cos(angle);
+        const bz = -Math.sin(angle);
+        for (let i = 0; i < 32; i++) {
+          const spread = (Math.random() - 0.5) * 0.75;
+          const ca = Math.cos(spread);
+          const sa = Math.sin(spread);
+          const dx = bx * ca - bz * sa;
+          const dz = bx * sa + bz * ca;
+          const spd = 16 + Math.random() * 20;
+          spawnParticle(
+            x,
+            y + 0.1,
+            z,
+            dx * spd,
+            (Math.random() - 0.5) * 3.5,
+            dz * spd,
+            1.0,
+            0.86,
+            0.42,
+            2.7,
+            0.48 + Math.random() * 0.22,
+            1.9
+          );
+        }
+        break;
+      }
       case 'victory': {
         shakeIntensity = Math.max(shakeIntensity, 0.35);
         spawnRing(x, y, z, 0xffd288, 1.6, 34, 1.15, 0.95);
@@ -452,6 +506,29 @@ export function createVfxSystem(scene) {
             );
           }
         }
+      }
+
+      // Retro-brake forward cyan puff particles when braking at speed
+      if (ship.braking && (ship.speed || 0) > 4.5 && !reducedMotion && Math.random() < 0.55) {
+        const fx = ship.forwardX ?? Math.cos(ship.angle || 0);
+        const fz = ship.forwardZ ?? Math.sin(ship.angle || 0);
+        const rx = -fz;
+        const rz = fx;
+        const side = Math.random() < 0.5 ? -0.6 : 0.6;
+        spawnParticle(
+          ship.x + fx * 1.45 + rx * side,
+          (ship.y || 0) + (Math.random() - 0.5) * 0.2,
+          ship.z + fz * 1.45 + rz * side,
+          fx * 14 + rx * side * 4 + (ship.vx || 0) * 0.25,
+          (Math.random() - 0.5) * 1.0,
+          fz * 14 + rz * side * 4 + (ship.vz || 0) * 0.25,
+          0.46,
+          0.95,
+          1.0,
+          1.6,
+          0.22,
+          3.4
+        );
       }
 
       // Warp-dash speed streak lines around ship (soft cinematic slipstream)

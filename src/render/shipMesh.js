@@ -1,8 +1,170 @@
 import * as THREE from 'three';
-import { clamp, damp } from '../core/math.js';
+import { clamp, damp, angleDiff } from '../core/math.js';
 import { createShieldMaterial } from './shaders.js';
 
 const MAX_TRAJ_POINTS = 48;
+const TRAIL_SEGMENTS = 26;
+
+/**
+ * Create a single zero-allocation ring-buffered 3D engine ribbon strip in world space.
+ */
+function createEngineRibbon() {
+  const vertCount = TRAIL_SEGMENTS * 2;
+  const positions = new Float32Array(vertCount * 3);
+  const colors = new Float32Array(vertCount * 3);
+  const indices = [];
+  for (let i = 0; i < TRAIL_SEGMENTS - 1; i++) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    indices.push(a, b, c, b, d, c);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  const colAttr = new THREE.BufferAttribute(colors, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  colAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', posAttr);
+  geo.setAttribute('color', colAttr);
+  geo.setIndex(indices);
+
+  const mat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+
+  // Ring buffer of trail nodes: { x, y, z, rx, rz, width, intensity }
+  const nodes = Array.from({ length: TRAIL_SEGMENTS }, () => ({
+    x: 0,
+    y: 0,
+    z: 0,
+    rx: 0,
+    rz: 1,
+    width: 0,
+    intensity: 0,
+    dashMix: 0,
+  }));
+  let initialized = false;
+  let sampleAccum = 0;
+
+  function reset() {
+    initialized = false;
+    sampleAccum = 0;
+    for (let i = 0; i < TRAIL_SEGMENTS; i++) {
+      nodes[i].width = 0;
+      nodes[i].intensity = 0;
+    }
+    mesh.visible = false;
+  }
+
+  function update(worldX, worldY, worldZ, sideX, sideZ, width, intensity, dashMix, dt, reducedMotion) {
+    if (reducedMotion || intensity < 0.03) {
+      // Smoothly decay existing trail nodes
+      let maxInt = 0;
+      for (let i = 0; i < TRAIL_SEGMENTS; i++) {
+        nodes[i].intensity = Math.max(0, nodes[i].intensity - dt * 4.0);
+        maxInt = Math.max(maxInt, nodes[i].intensity);
+      }
+      if (maxInt < 0.015) {
+        mesh.visible = false;
+        initialized = false;
+        return;
+      }
+    }
+
+    if (!initialized) {
+      for (let i = 0; i < TRAIL_SEGMENTS; i++) {
+        nodes[i].x = worldX;
+        nodes[i].y = worldY;
+        nodes[i].z = worldZ;
+        nodes[i].rx = sideX;
+        nodes[i].rz = sideZ;
+        nodes[i].width = 0;
+        nodes[i].intensity = 0;
+        nodes[i].dashMix = dashMix;
+      }
+      initialized = true;
+    }
+
+    // Shift ring nodes cleanly at ~50Hz for silky curve resolution
+    sampleAccum += dt;
+    const stepInterval = 0.02;
+    if (sampleAccum >= stepInterval) {
+      sampleAccum %= stepInterval;
+      for (let i = TRAIL_SEGMENTS - 1; i > 0; i--) {
+        const prev = nodes[i - 1];
+        const cur = nodes[i];
+        cur.x = prev.x;
+        cur.y = prev.y;
+        cur.z = prev.z;
+        cur.rx = prev.rx;
+        cur.rz = prev.rz;
+        cur.width = prev.width * 0.95;
+        cur.intensity = prev.intensity * 0.92;
+        cur.dashMix = prev.dashMix;
+      }
+    }
+
+    // Always anchor head node directly to the live nozzle position
+    nodes[0].x = worldX;
+    nodes[0].y = worldY;
+    nodes[0].z = worldZ;
+    nodes[0].rx = sideX;
+    nodes[0].rz = sideZ;
+    nodes[0].width = width;
+    nodes[0].intensity = intensity;
+    nodes[0].dashMix = dashMix;
+
+    mesh.visible = true;
+
+    for (let i = 0; i < TRAIL_SEGMENTS; i++) {
+      const n = nodes[i];
+      const frac = 1 - i / (TRAIL_SEGMENTS - 1);
+      const halfW = n.width * frac * frac;
+      const vIdx = i * 6;
+
+      positions[vIdx] = n.x + n.rx * halfW;
+      positions[vIdx + 1] = n.y;
+      positions[vIdx + 2] = n.z + n.rz * halfW;
+
+      positions[vIdx + 3] = n.x - n.rx * halfW;
+      positions[vIdx + 4] = n.y;
+      positions[vIdx + 5] = n.z - n.rz * halfW;
+
+      const bright = n.intensity * frac * frac;
+      // Blend luminous ion-cyan (#45d8ff) to warm warp-gold (#ffd27a)
+      const r = (0.28 + n.dashMix * 0.72) * bright;
+      const g = (0.84 + n.dashMix * 0.04) * bright;
+      const b = (1.0 - n.dashMix * 0.48) * bright;
+
+      colors[vIdx] = r;
+      colors[vIdx + 1] = g;
+      colors[vIdx + 2] = b;
+      colors[vIdx + 3] = r;
+      colors[vIdx + 4] = g;
+      colors[vIdx + 5] = b;
+    }
+
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+  }
+
+  function dispose() {
+    geo.dispose();
+    mat.dispose();
+  }
+
+  return { mesh, update, reset, dispose };
+}
 
 /**
  * Procedural 3D Hero Spacecraft ("SOLARIS Navigator")
@@ -15,7 +177,7 @@ export function createShipMesh() {
   const root = new THREE.Group();
   root.name = 'PlayerShipRoot';
 
-  // Inner hull group handles hover bob + roll banking without affecting trajectory line
+  // Inner hull group handles hover bob + roll banking without affecting trajectory or compass
   const hull = new THREE.Group();
   hull.name = 'PlayerShipHull';
   root.add(hull);
@@ -99,12 +261,10 @@ export function createShipMesh() {
   });
   wingGeo.rotateX(Math.PI / 2);
 
-  // Starboard wing (+Z)
   const starboardWing = new THREE.Mesh(wingGeo, goldTrimMat);
   starboardWing.position.set(0, 0.02, 0);
   hull.add(starboardWing);
 
-  // Port wing (-Z) mirrored
   const portWing = new THREE.Mesh(wingGeo, goldTrimMat);
   portWing.scale.set(1, 1, -1);
   portWing.position.set(0, 0.02, 0);
@@ -158,7 +318,7 @@ export function createShipMesh() {
   nozzleGeo.rotateZ(-Math.PI / 2);
 
   const flameOuterGeo = new THREE.ConeGeometry(0.26, 1.9, 12, 1, true);
-  flameOuterGeo.rotateZ(Math.PI / 2); // Tip points toward -X
+  flameOuterGeo.rotateZ(Math.PI / 2);
   flameOuterGeo.translate(-0.95, 0, 0);
 
   const flameCoreGeo = new THREE.ConeGeometry(0.14, 1.35, 10, 1, true);
@@ -198,12 +358,11 @@ export function createShipMesh() {
     thrusters.push(flameGroup);
   }
 
-  // Soft thruster engine point light (subtle glow on tail wings)
   const engineLight = new THREE.PointLight(0x52dcff, 1.4, 12, 1.6);
   engineLight.position.set(-2.0, 0.1, 0);
   hull.add(engineLight);
 
-  // 5. Side RCS micro-thruster jets (puff when turning) + retro brake jets
+  // 5. Side RCS micro-thruster jets (puff when turning) + crisp forward-angled cyan retro-brake jets
   const rcsGeo = new THREE.ConeGeometry(0.11, 0.75, 8, 1, true);
   const rcsMatLeft = new THREE.MeshBasicMaterial({
     color: 0x9ef0ff,
@@ -215,34 +374,49 @@ export function createShipMesh() {
   });
   const rcsMatRight = rcsMatLeft.clone();
 
-  // Left turn fires starboard-front RCS outward (+Z)
   const rcsTurnLeft = new THREE.Mesh(rcsGeo, rcsMatLeft);
   rcsTurnLeft.rotation.x = Math.PI / 2;
   rcsTurnLeft.position.set(1.15, 0.0, 0.65);
   hull.add(rcsTurnLeft);
 
-  // Right turn fires port-front RCS outward (-Z)
   const rcsTurnRight = new THREE.Mesh(rcsGeo, rcsMatRight);
   rcsTurnRight.rotation.x = -Math.PI / 2;
   rcsTurnRight.position.set(1.15, 0.0, -0.65);
   hull.add(rcsTurnRight);
 
-  // Retro brake jets (amber-cyan glow facing forward when pressing S)
-  const brakeMat = new THREE.MeshBasicMaterial({
-    color: 0xffc470,
+  // Crisp forward-angled cyan retro-brake jets on the ship's bow
+  const brakeOuterMat = new THREE.MeshBasicMaterial({
+    color: 0x62ebff,
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const brakeConeGeo = new THREE.ConeGeometry(0.14, 0.85, 8, 1, true);
-  brakeConeGeo.rotateZ(-Math.PI / 2);
-  const brakeLeft = new THREE.Mesh(brakeConeGeo, brakeMat);
-  brakeLeft.position.set(0.85, -0.02, -0.78);
-  const brakeRight = new THREE.Mesh(brakeConeGeo, brakeMat);
-  brakeRight.position.set(0.85, -0.02, 0.78);
-  hull.add(brakeLeft, brakeRight);
+  const brakeCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xeafcff,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const brakeOuterGeo = new THREE.ConeGeometry(0.16, 1.25, 10, 1, true);
+  brakeOuterGeo.rotateZ(-Math.PI / 2); // Tip points toward +X (forward)
+  brakeOuterGeo.translate(0.62, 0, 0);
+  const brakeCoreGeo = new THREE.ConeGeometry(0.08, 0.82, 8, 1, true);
+  brakeCoreGeo.rotateZ(-Math.PI / 2);
+  brakeCoreGeo.translate(0.41, 0, 0);
+
+  const brakeJets = [];
+  for (const side of [-1, 1]) {
+    const bGroup = new THREE.Group();
+    bGroup.position.set(1.38, -0.02, side * 0.56);
+    bGroup.rotation.y = -side * 0.28; // Splayed slightly outward from bow
+    bGroup.add(new THREE.Mesh(brakeOuterGeo, brakeOuterMat), new THREE.Mesh(brakeCoreGeo, brakeCoreMat));
+    hull.add(bGroup);
+    brakeJets.push(bGroup);
+  }
 
   // 6. Translucent Hexagonal Energy Shield Shell
   const shieldGeo = new THREE.SphereGeometry(2.35, 24, 18);
@@ -251,7 +425,55 @@ export function createShipMesh() {
   shieldMesh.scale.set(1.22, 0.72, 1.05);
   hull.add(shieldMesh);
 
-  // 7. Pre-allocated 3D Dashed Trajectory Preview Line (in world space, attached to scene via root.parent or separate object)
+  // 7. World-Space Holographic Compass Chevron (hovering softly ~4.2u around ship pointing at primary target)
+  const compassRoot = new THREE.Group();
+  compassRoot.name = 'ShipCompassRoot';
+  compassRoot.visible = false;
+
+  // Faint perimeter orientation arc + sleek forward chevron arrow at +X = 4.25
+  const chevShape = new THREE.Shape();
+  chevShape.moveTo(0.82, 0);
+  chevShape.lineTo(-0.32, 0.56);
+  chevShape.lineTo(-0.08, 0);
+  chevShape.lineTo(-0.32, -0.56);
+  chevShape.closePath();
+
+  const chevGeo = new THREE.ShapeGeometry(chevShape);
+  chevGeo.rotateX(-Math.PI / 2);
+  const chevMat = new THREE.MeshBasicMaterial({
+    color: 0x6ce5ff,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const chevMesh = new THREE.Mesh(chevGeo, chevMat);
+  chevMesh.position.set(4.35, 0.22, 0);
+  compassRoot.add(chevMesh);
+
+  const arcGeo = new THREE.RingGeometry(3.72, 3.86, 20, 1, -0.34, 0.68);
+  arcGeo.rotateX(-Math.PI / 2);
+  const arcMat = new THREE.MeshBasicMaterial({
+    color: 0xffd288,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const arcMesh = new THREE.Mesh(arcGeo, arcMat);
+  arcMesh.position.y = 0.2;
+  compassRoot.add(arcMesh);
+
+  // 8. Paired World-Space Engine Ribbon Trails (one per twin nozzle)
+  const trailGroup = new THREE.Group();
+  trailGroup.name = 'ShipEngineTrails';
+  const leftRibbon = createEngineRibbon();
+  const rightRibbon = createEngineRibbon();
+  trailGroup.add(leftRibbon.mesh, rightRibbon.mesh);
+
+  // 9. Pre-allocated 3D Dashed Trajectory Preview Line
   const trajPositions = new Float32Array(MAX_TRAJ_POINTS * 3);
   const trajGeo = new THREE.BufferGeometry();
   trajGeo.setAttribute('position', new THREE.BufferAttribute(trajPositions, 3));
@@ -272,8 +494,13 @@ export function createShipMesh() {
   let manualShieldFlash = 0;
   let smoothThrust = 0.25;
   let smoothRoll = 0;
+  let smoothBrake = 0;
+  let compassAngle = 0;
+  let compassOpacity = 0;
   const cyanCol = new THREE.Color(0x45d8ff);
   const dashCol = new THREE.Color(0xffd27a);
+  const tmpLeftPos = new THREE.Vector3();
+  const tmpRightPos = new THREE.Vector3();
 
   function update(ship, dt = 0.016, reducedMotion = false) {
     elapsed += dt;
@@ -286,6 +513,7 @@ export function createShipMesh() {
 
     root.position.set(x, y, z);
     root.rotation.y = -angle;
+    compassRoot.position.set(x, y, z);
 
     // Gentle Y-axis hover bob + smooth 3D roll banking
     const bob = reducedMotion ? 0 : Math.sin(elapsed * 3.1) * 0.16;
@@ -295,7 +523,6 @@ export function createShipMesh() {
     smoothRoll = damp(smoothRoll, targetRoll, 12, dt);
     hull.rotation.x = smoothRoll;
 
-    // Subtle pitch-up on boost/dash or nose-down on braking
     const isDash = (ship.dashTimer || 0) > 0 || (ship.boostTimer || 0) > 0;
     const targetPitch = ship.braking ? -0.1 : isDash ? 0.07 : 0;
     hull.rotation.z = damp(hull.rotation.z, targetPitch, 9, dt);
@@ -317,11 +544,20 @@ export function createShipMesh() {
     engineLight.intensity = 0.7 + smoothThrust * 2.1;
     engineLight.color.copy(flameOuterMat.color);
 
-    // RCS micro-thruster jets on turn
+    // Side RCS jets
     const turn = ship.turnInput || 0;
     rcsMatLeft.opacity = damp(rcsMatLeft.opacity, turn < -0.1 ? 0.85 : 0, 18, dt);
     rcsMatRight.opacity = damp(rcsMatRight.opacity, turn > 0.1 ? 0.85 : 0, 18, dt);
-    brakeMat.opacity = damp(brakeMat.opacity, ship.braking ? 0.82 : 0, 16, dt);
+
+    // Crisp bow retro-brake jets
+    smoothBrake = damp(smoothBrake, ship.braking ? 1 : 0, 18, dt);
+    const brakeScale = 0.55 + smoothBrake * 0.75 * flicker;
+    for (let i = 0; i < brakeJets.length; i++) {
+      brakeJets[i].scale.set(brakeScale, 0.7 + smoothBrake * 0.4, 0.7 + smoothBrake * 0.4);
+      brakeJets[i].visible = smoothBrake > 0.03;
+    }
+    brakeOuterMat.opacity = smoothBrake * 0.84;
+    brakeCoreMat.opacity = smoothBrake * 0.96;
 
     // Hexagonal energy shield visibility & hit flash
     if (manualShieldFlash > 0) {
@@ -340,6 +576,81 @@ export function createShipMesh() {
       0.95
     );
     shieldMesh.visible = shieldMat.uniforms.uOpacity.value > 0.01;
+
+    // Update world matrices so twin ribbon trails lock seamlessly to moving nozzles
+    root.updateMatrixWorld(true);
+    thrusters[0].getWorldPosition(tmpLeftPos);
+    thrusters[1].getWorldPosition(tmpRightPos);
+
+    const speed = ship.speed ?? Math.hypot(ship.vx || 0, ship.vz || 0);
+    const sideX = -Math.sin(angle);
+    const sideZ = Math.cos(angle);
+    const trailInt = ship.alive && speed > 1.8
+      ? clamp((speed / 34) * 0.65 + smoothThrust * 0.35 + (isDash ? 0.35 : 0), 0, 1.0)
+      : 0;
+    const trailWidth = isDash ? 0.44 : 0.22 + smoothThrust * 0.14;
+    const dashMix = isDash ? 0.85 : (ship.slingshotActive ? 0.65 : 0);
+
+    leftRibbon.update(
+      tmpLeftPos.x,
+      tmpLeftPos.y,
+      tmpLeftPos.z,
+      sideX,
+      sideZ,
+      trailWidth,
+      trailInt,
+      dashMix,
+      dt,
+      reducedMotion
+    );
+    rightRibbon.update(
+      tmpRightPos.x,
+      tmpRightPos.y,
+      tmpRightPos.z,
+      sideX,
+      sideZ,
+      trailWidth,
+      trailInt,
+      dashMix,
+      dt,
+      reducedMotion
+    );
+  }
+
+  function setCompassTarget(ship, target, dt = 0.016, reducedMotion = false) {
+    if (!ship || !target || !ship.alive) {
+      compassOpacity = damp(compassOpacity, 0, 10, dt);
+    } else {
+      const dx = target.x - ship.x;
+      const dz = target.z - ship.z;
+      const dist = Math.hypot(dx, dz);
+      const desiredOp = dist > 7.5 ? clamp((dist - 7.5) / 10, 0, 0.78) : 0;
+      compassOpacity = damp(compassOpacity, desiredOp, 9, dt);
+
+      if (dist > 0.5) {
+        const targetAngle = Math.atan2(dz, dx);
+        const delta = angleDiff(compassAngle, targetAngle);
+        compassAngle += delta * Math.min(1, dt * 14);
+        compassRoot.rotation.y = -compassAngle;
+      }
+
+      const kind = target.kind || 'scan';
+      if (kind === 'dock') {
+        chevMat.color.setHex(0x4ade80);
+        arcMat.color.setHex(0x86efac);
+      } else if (kind === 'boost' || kind === 'stardust' || kind === 'collect_stardust') {
+        chevMat.color.setHex(0xffd288);
+        arcMat.color.setHex(0xffe7ad);
+      } else {
+        chevMat.color.setHex(0x6ce5ff);
+        arcMat.color.setHex(0xffd288);
+      }
+    }
+
+    const pulse = reducedMotion ? 1.0 : 0.86 + 0.14 * Math.sin(elapsed * 5.2);
+    chevMat.opacity = compassOpacity * pulse;
+    arcMat.opacity = compassOpacity * 0.45 * pulse;
+    compassRoot.visible = compassOpacity > 0.02;
   }
 
   function setTrajectory(points, visible = false, opacity = 0.68) {
@@ -372,6 +683,14 @@ export function createShipMesh() {
     thrusters[1].getWorldPosition(outRight);
   }
 
+  function resetEffects() {
+    leftRibbon.reset();
+    rightRibbon.reset();
+    compassOpacity = 0;
+    compassRoot.visible = false;
+    trajectoryLine.visible = false;
+  }
+
   function dispose() {
     root.traverse((obj) => {
       if (obj.geometry) obj.geometry.dispose();
@@ -380,17 +699,27 @@ export function createShipMesh() {
         else obj.material.dispose();
       }
     });
+    compassRoot.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) obj.material.dispose();
+    });
+    leftRibbon.dispose();
+    rightRibbon.dispose();
     trajGeo.dispose();
     trajMat.dispose();
   }
 
   return {
     group: root,
+    compassRoot,
+    trailGroup,
     trajectoryLine,
     update,
+    setCompassTarget,
     setTrajectory,
     flashShield,
     getNozzleWorldPositions,
+    resetEffects,
     dispose,
   };
 }

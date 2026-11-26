@@ -2,6 +2,7 @@ import { ALL_CODEX, CODEX_BY_ID, BODIES, PROBES } from '../core/codexData.js';
 import { LEVELS, getLevelById } from '../game/levels.js';
 
 const BODY_MAP = new Map(BODIES.map((b) => [b.id, b]));
+const CHAPTER_ROMAN = { 1: 'I', 2: 'II', 3: 'III' };
 
 function formatTime(sec, withTenths = false) {
   if (!Number.isFinite(sec) || sec < 0) return '--:--';
@@ -28,9 +29,11 @@ function getBodyColors(bodyId, fallbackAccent = '#67e8f9') {
   };
 }
 
-function getRingClass(bodyId) {
+function getOrbModifierClass(bodyId) {
   if (bodyId === 'saturn') return 'has-ring';
   if (bodyId === 'uranus') return 'has-tilt-ring';
+  if (bodyId === 'titan') return 'orb-titan';
+  if (bodyId === 'enceladus') return 'orb-enceladus';
   return '';
 }
 
@@ -42,6 +45,12 @@ function renderDifficultyStars(difficulty = 1) {
 function getStageNumStr(level, index) {
   const num = Number(level?.id) || index + 1;
   return String(num).padStart(2, '0');
+}
+
+function getLevelChapter(level, index) {
+  const ch = Number(level?.chapter);
+  if (ch >= 1 && ch <= 3) return ch;
+  return Math.min(3, Math.floor(index / 4) + 1);
 }
 
 function getLevelRegion(level) {
@@ -80,6 +89,8 @@ export function createMenus(callbacks = {}) {
   const mapSettingsBtn = document.getElementById('mapSettingsBtn');
   const mapStarTotal = document.getElementById('mapStarTotal');
   const mapStarBar = document.getElementById('mapStarBar');
+  const mapChapterTabs = document.getElementById('mapChapterTabs');
+  const mapPreviewNote = document.getElementById('mapPreviewNote');
   const mapLevelGrid = document.getElementById('mapLevelGrid');
 
   // Briefing elements
@@ -123,11 +134,17 @@ export function createMenus(callbacks = {}) {
   const resultRelicStatus = document.getElementById('resultRelicStatus');
   const resultUnlockStrip = document.getElementById('resultUnlockStrip');
   const resultUnlockChips = document.getElementById('resultUnlockChips');
+  const resultMilestone = document.getElementById('resultMilestone');
   const resultMapBtn = document.getElementById('resultMapBtn');
   const resultRestartBtn = document.getElementById('resultRestartBtn');
   const resultNextBtn = document.getElementById('resultNextBtn');
+  const resultNextLabel = document.getElementById('resultNextLabel');
 
   let currentScreen = 'title';
+  let activeChapter = 'all';
+  let previewedLevelId = null;
+  let previewTimer = null;
+  let lastHoverSfxLevelId = null;
   let currentSave = {
     levels: {},
     unlockedCodex: [],
@@ -170,6 +187,87 @@ export function createMenus(callbacks = {}) {
   bindClick(resultRestartBtn, () => callbacks.onRestart?.());
   bindClick(resultNextBtn, () => callbacks.onNextLevel?.());
 
+  // Chapter filter tab clicks
+  const chapterTabButtons = mapChapterTabs
+    ? Array.from(mapChapterTabs.querySelectorAll('[data-chapter]'))
+    : [];
+
+  chapterTabButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      clickSfx();
+      activeChapter = btn.dataset.chapter || 'all';
+      chapterTabButtons.forEach((b) => {
+        const isActive = b === btn;
+        b.classList.toggle('active', isActive);
+        b.setAttribute('aria-selected', String(isActive));
+      });
+      renderMapCards(currentSave);
+    });
+  });
+
+  // Debounced / deduped live 3D planet preview when hovering or focusing stage cards
+  function triggerPreview(level, cardEl, playSfx = true) {
+    if (!level) return;
+    if (playSfx && lastHoverSfxLevelId !== level.id) {
+      lastHoverSfxLevelId = level.id;
+      callbacks.onHoverSfx?.();
+    }
+
+    if (mapLevelGrid && cardEl) {
+      mapLevelGrid.querySelectorAll('.stage-card.is-previewing').forEach((el) => {
+        if (el !== cardEl) el.classList.remove('is-previewing');
+      });
+      cardEl.classList.add('is-previewing');
+    }
+
+    if (mapPreviewNote) {
+      const numStr = getStageNumStr(level, Math.max(0, LEVELS.indexOf(level)));
+      mapPreviewNote.textContent = `3D 预览 · ${numStr} ${level.title || level.name || ''}`;
+    }
+
+    if (previewedLevelId === level.id) return;
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => {
+      previewTimer = null;
+      previewedLevelId = level.id;
+      callbacks.onPreviewLevel?.(level.id);
+    }, 65);
+  }
+
+  // Keyboard arrow navigation across unlocked Star Map stage cards
+  mapLevelGrid?.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    const unlockedCards = Array.from(mapLevelGrid.querySelectorAll('.stage-card:not(:disabled)'));
+    if (unlockedCards.length === 0) return;
+
+    const currentIdx = unlockedCards.indexOf(document.activeElement);
+    if (currentIdx === -1) return;
+
+    e.preventDefault();
+
+    // Compute live column count from computed grid template
+    let cols = 1;
+    try {
+      const tpl = getComputedStyle(mapLevelGrid).gridTemplateColumns;
+      if (tpl) {
+        const parts = tpl.trim().split(/\s+/).filter(Boolean);
+        if (parts.length >= 1) cols = parts.length;
+      }
+    } catch {
+      cols = window.innerWidth > 1024 ? 4 : window.innerWidth > 740 ? 2 : 1;
+    }
+
+    let nextIdx = currentIdx;
+    if (e.key === 'ArrowRight') nextIdx = Math.min(unlockedCards.length - 1, currentIdx + 1);
+    else if (e.key === 'ArrowLeft') nextIdx = Math.max(0, currentIdx - 1);
+    else if (e.key === 'ArrowDown') nextIdx = Math.min(unlockedCards.length - 1, currentIdx + cols);
+    else if (e.key === 'ArrowUp') nextIdx = Math.max(0, currentIdx - cols);
+
+    if (nextIdx !== currentIdx) {
+      unlockedCards[nextIdx]?.focus();
+    }
+  });
+
   function showScreen(name) {
     const normalized =
       name === 'paused'
@@ -183,6 +281,17 @@ export function createMenus(callbacks = {}) {
       if (!el) continue;
       const shouldShow = key === normalized;
       el.hidden = !shouldShow;
+    }
+
+    if (normalized !== 'map') {
+      if (previewTimer) {
+        clearTimeout(previewTimer);
+        previewTimer = null;
+      }
+      previewedLevelId = null;
+      lastHoverSfxLevelId = null;
+    } else if (mapPreviewNote) {
+      mapPreviewNote.textContent = '悬停或方向键切换 · 实时 3D 星球预览';
     }
 
     if (normalized === 'briefing' && briefingLaunchBtn) {
@@ -222,12 +331,17 @@ export function createMenus(callbacks = {}) {
     const nextInfo = getContinueLevel(save);
 
     LEVELS.forEach((level, index) => {
+      const chapter = getLevelChapter(level, index);
+      if (activeChapter !== 'all' && String(chapter) !== String(activeChapter)) {
+        return;
+      }
+
       const rec = save?.levels?.[String(level.id)] || null;
       const unlocked = isLevelUnlocked(level, index, save);
       const isNext = !nextInfo.allCleared && nextInfo.level?.id === level.id;
       const focusId = getFocusBodyId(level);
       const { color, darkColor } = getBodyColors(focusId, level.accentColor || '#67e8f9');
-      const ringCls = getRingClass(focusId);
+      const orbModCls = getOrbModifierClass(focusId);
       const numStr = getStageNumStr(level, index);
 
       const card = document.createElement('button');
@@ -235,25 +349,36 @@ export function createMenus(callbacks = {}) {
       card.className = `stage-card${unlocked ? '' : ' is-locked'}${isNext ? ' is-next' : ''}`;
       card.setAttribute('role', 'listitem');
       card.dataset.levelId = String(level.id);
+      card.dataset.chapter = String(chapter);
       card.disabled = !unlocked;
       card.style.setProperty('--stage-accent', level.accentColor || color);
       card.style.setProperty('--stage-accent-soft', `${level.accentColor || color}33`);
 
-      // Card header: stage number + planet orb
+      // Card header: stage number + chapter numeral + planet orb
       const head = document.createElement('div');
       head.className = 'stage-card-head';
+
+      const headTags = document.createElement('div');
+      headTags.className = 'stage-head-tags';
 
       const numPill = document.createElement('span');
       numPill.className = 'stage-num-pill num';
       numPill.textContent = `STAGE ${numStr}`;
 
+      const chapPill = document.createElement('span');
+      chapPill.className = 'stage-chapter-pill';
+      chapPill.textContent = CHAPTER_ROMAN[chapter] || `C${chapter}`;
+      chapPill.title = level.chapterName || `第 ${chapter} 章`;
+
+      headTags.append(numPill, chapPill);
+
       const orb = document.createElement('span');
-      orb.className = `stage-orb ${ringCls}`.trim();
+      orb.className = `stage-orb ${orbModCls}`.trim();
       orb.style.setProperty('--orb-color', color);
       orb.style.setProperty('--orb-dark', darkColor);
       orb.setAttribute('aria-hidden', 'true');
 
-      head.append(numPill, orb);
+      head.append(headTags, orb);
 
       // Card body: title + region
       const body = document.createElement('div');
@@ -305,6 +430,8 @@ export function createMenus(callbacks = {}) {
           clickSfx();
           callbacks.onSelectLevel?.(level.id);
         });
+        card.addEventListener('pointerenter', () => triggerPreview(level, card, true));
+        card.addEventListener('focus', () => triggerPreview(level, card, true));
       } else {
         const lockPill = document.createElement('span');
         lockPill.className = 'stage-lock-pill';
@@ -350,6 +477,12 @@ export function createMenus(callbacks = {}) {
       mapStarBar.style.width = `${pct}%`;
     }
 
+    // Update "All N stages" chapter pill dynamically
+    const allTab = chapterTabButtons.find((b) => b.dataset.chapter === 'all');
+    if (allTab) {
+      allTab.textContent = `全部 ${LEVELS.length} 关`;
+    }
+
     // Update Title primary CTA
     const nextInfo = getContinueLevel(currentSave);
     if (titleStartLabel && titleStartSub && nextInfo.level) {
@@ -378,10 +511,14 @@ export function createMenus(callbacks = {}) {
 
     if (briefingStageNum) briefingStageNum.textContent = `STAGE ${numStr}`;
     if (briefingRegion) briefingRegion.textContent = getLevelRegion(level);
-    if (briefingDifficulty) briefingDifficulty.textContent = renderDifficultyStars(level.difficulty || Math.min(5, Math.ceil((idx + 1) / 1.7)));
+    if (briefingDifficulty) {
+      briefingDifficulty.textContent = renderDifficultyStars(
+        level.difficulty || Math.min(5, Math.ceil((idx + 1) / 2.4))
+      );
+    }
 
     if (briefingOrb) {
-      briefingOrb.className = `briefing-orb ${getRingClass(focusId)}`.trim();
+      briefingOrb.className = `briefing-orb ${getOrbModifierClass(focusId)}`.trim();
       briefingOrb.style.setProperty('--orb-color', color);
       briefingOrb.style.setProperty('--orb-dark', darkColor);
     }
@@ -483,7 +620,6 @@ export function createMenus(callbacks = {}) {
       starEls.forEach((el, i) => {
         el.classList.remove('is-earned');
         el.style.setProperty('--star-delay', `${120 + i * 170}ms`);
-        // Force reflow so cascade animation reliably replays on consecutive runs
         void el.offsetWidth;
         if (victory && i < stars) {
           el.classList.add('is-earned');
@@ -566,13 +702,48 @@ export function createMenus(callbacks = {}) {
       }
     }
 
+    // Campaign / Codex 100% Milestone celebration
+    if (resultMilestone) {
+      const levelsRec = currentSave?.levels || {};
+      const unlockedSet = new Set(currentSave?.unlockedCodex || []);
+      const allCleared =
+        victory && LEVELS.every((lv) => lv.id === level?.id || levelsRec[String(lv.id)]?.completed);
+      const totalStars = LEVELS.reduce(
+        (acc, lv) => acc + Math.max(lv.id === level?.id ? stars : 0, Number(levelsRec[String(lv.id)]?.stars) || 0),
+        0
+      );
+      const allStars = victory && totalStars >= LEVELS.length * 3;
+      const allCodex = victory && ALL_CODEX.length > 0 && ALL_CODEX.every((it) => unlockedSet.has(it.id));
+
+      if (allStars && allCodex) {
+        resultMilestone.hidden = false;
+        resultMilestone.textContent = `★ 传奇领航员达成！全 ${LEVELS.length} 关 ${LEVELS.length * 3} 星 + ${ALL_CODEX.length}/${ALL_CODEX.length} 深空档案 100% 完满收集！`;
+      } else if (allCodex) {
+        resultMilestone.hidden = false;
+        resultMilestone.textContent = `✦ 恭喜！全部 ${ALL_CODEX.length} 项太阳系天体与历史探测器深空档案已 100% 解锁！`;
+      } else if (allStars) {
+        resultMilestone.hidden = false;
+        resultMilestone.textContent = `★ 辉煌成就！全 ${LEVELS.length} 大星域 ${LEVELS.length * 3} 星满星通关！`;
+      } else if (allCleared && idx === LEVELS.length - 1) {
+        resultMilestone.hidden = false;
+        resultMilestone.textContent = `✦ 全太阳系 ${LEVELS.length} 大星域征程达成！继续收集隐藏探测器解锁完整图鉴吧`;
+      } else {
+        resultMilestone.hidden = true;
+      }
+    }
+
     // Next level CTA
     if (resultNextBtn) {
       const hasNext = victory && idx >= 0 && idx < LEVELS.length - 1;
       resultNextBtn.hidden = !hasNext;
       if (hasNext) {
         const nextLv = LEVELS[idx + 1];
-        resultNextBtn.textContent = `下一星域 · ${nextLv.title || nextLv.name} →`;
+        const nextText = `下一星域 · ${nextLv.title || nextLv.name} →`;
+        if (resultNextLabel) {
+          resultNextLabel.textContent = nextText;
+        } else {
+          resultNextBtn.textContent = nextText;
+        }
       }
     }
 

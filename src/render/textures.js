@@ -1086,6 +1086,140 @@ function generateGanymedeTextures() {
   };
 }
 
+function generateTitanTextures() {
+  const w = 512;
+  const h = 256;
+  const canvas = createCanvas(w, h);
+  const bumpCanvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  const bCtx = bumpCanvas.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  const bImg = bCtx.createImageData(w, h);
+
+  const brightGold = [248, 206, 122];
+  const warmAmber = [224, 152, 66];
+  const deepOchre = [166, 94, 34];
+  const polarHood = [118, 86, 62];
+
+  for (let y = 0; y < h; y++) {
+    const v = (y + 0.5) / h;
+    const lat = v * Math.PI;
+    const sinLat = Math.sin(lat);
+    const sy = Math.cos(lat);
+    for (let x = 0; x < w; x++) {
+      const u = (x + 0.5) / w;
+      const lon = u * TAU;
+      const sx = Math.cos(lon) * sinLat;
+      const sz = Math.sin(lon) * sinLat;
+      const idx = (y * w + x) * 4;
+
+      // Swirling golden-amber methane haze bands
+      const swirl = (fbm3D(sx * 2.6, sy * 6.2, sz * 2.6, 4, 8311) - 0.5) * 0.14;
+      const haze1 = fbm3D(sx * 3.4 + swirl, (sy + swirl) * 7.5, sz * 3.4 - swirl, 4, 8377);
+      const haze2 = fbm3D(sx * 7.2, sy * 12.0, sz * 7.2, 3, 8443);
+      const band = Math.sin((sy + swirl) * 10.5) * 0.5 + 0.5;
+
+      let rgb = mixRGB(deepOchre, warmAmber, smoothstep(0.2, 0.72, haze1 * 0.7 + band * 0.3));
+      rgb = mixRGB(rgb, brightGold, smoothstep(0.45, 0.85, haze2 * 0.65 + (1 - Math.abs(sy)) * 0.35));
+
+      // Iconic north polar dark detached haze hood
+      const northHood = smoothstep(0.68, 0.94, sy + (haze1 - 0.5) * 0.08);
+      rgb = mixRGB(rgb, polarHood, northHood * 0.62);
+
+      img.data[idx] = Math.round(clamp(rgb[0], 0, 255));
+      img.data[idx + 1] = Math.round(clamp(rgb[1], 0, 255));
+      img.data[idx + 2] = Math.round(clamp(rgb[2], 0, 255));
+      img.data[idx + 3] = 255;
+
+      const bv = Math.round(clamp(128 + (haze2 - 0.5) * 32, 0, 255));
+      bImg.data[idx] = bv;
+      bImg.data[idx + 1] = bv;
+      bImg.data[idx + 2] = bv;
+      bImg.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+  return {
+    map: toTexture(canvas, { srgb: true, repeat: true }),
+    bumpMap: toTexture(bumpCanvas, { srgb: false, repeat: true }),
+  };
+}
+
+function generateEnceladusTextures() {
+  const w = 512;
+  const h = 256;
+  const canvas = createCanvas(w, h);
+  const bumpCanvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  const bCtx = bumpCanvas.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  const bImg = bCtx.createImageData(w, h);
+  const craters = makeCraters(8609, 32, 0.03, 0.12);
+
+  for (let y = 0; y < h; y++) {
+    const v = (y + 0.5) / h;
+    const lat = v * Math.PI;
+    const sinLat = Math.sin(lat);
+    const sy = Math.cos(lat);
+    for (let x = 0; x < w; x++) {
+      const u = (x + 0.5) / w;
+      const lon = u * TAU;
+      const sx = Math.cos(lon) * sinLat;
+      const sz = Math.sin(lon) * sinLat;
+      const idx = (y * w + x) * 4;
+
+      const frost = fbm3D(sx * 4.0, sy * 4.0, sz * 4.0, 4, 8627);
+      const ridge = ridged3D(sx * 7.5, sy * 7.5, sz * 7.5, 3, 8693);
+      const { height: cH } = sampleCraters(sx, sy, sz, craters);
+      // Young resurfaced south polar terrain has few craters
+      const craterMask = smoothstep(-0.3, 0.25, sy);
+
+      let rgb = mixRGB([212, 232, 246], [248, 252, 255], smoothstep(0.25, 0.78, frost));
+      rgb = mixRGB(rgb, [176, 214, 238], smoothstep(0.68, 0.9, ridge) * 0.35);
+
+      // Iconic cyan-blue south-pole "Tiger Stripes" cryo-geyser fissures (Alexandria, Cairo, Baghdad, Damascus)
+      let tigerStripe = 0;
+      if (sy < -0.45) {
+        const southMask = smoothstep(-0.45, -0.68, sy);
+        const warp = (fbm3D(sx * 6.5, sy * 6.5, sz * 6.5, 3, 8741) - 0.5) * 0.12;
+        const coord = sx * 0.85 + sz * 0.52 + warp;
+        // 4 parallel glowing cyan tectonic fissures
+        const stripeOffsets = [-0.24, -0.08, 0.08, 0.24];
+        for (let s = 0; s < stripeOffsets.length; s++) {
+          const d = Math.abs(coord - stripeOffsets[s]);
+          if (d < 0.032) {
+            tigerStripe = Math.max(tigerStripe, (1 - d / 0.032) * southMask);
+          }
+        }
+      }
+
+      if (tigerStripe > 0.01) {
+        rgb = mixRGB(rgb, [56, 186, 252], tigerStripe * 0.92);
+      }
+
+      img.data[idx] = Math.round(clamp(rgb[0], 0, 255));
+      img.data[idx + 1] = Math.round(clamp(rgb[1], 0, 255));
+      img.data[idx + 2] = Math.round(clamp(rgb[2], 0, 255));
+      img.data[idx + 3] = 255;
+
+      const bv = Math.round(
+        clamp(134 + (ridge - 0.5) * 32 + cH * 52 * craterMask - tigerStripe * 74, 0, 255)
+      );
+      bImg.data[idx] = bv;
+      bImg.data[idx + 1] = bv;
+      bImg.data[idx + 2] = bv;
+      bImg.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+  return {
+    map: toTexture(canvas, { srgb: true, repeat: true }),
+    bumpMap: toTexture(bumpCanvas, { srgb: false, repeat: true }),
+  };
+}
+
 function generateCometTextures() {
   const w = 256;
   const h = 128;
@@ -1207,6 +1341,12 @@ export function getBodyTextures(bodyId) {
         craterCount: 115,
         brightCraters: true,
       });
+      break;
+    case 'titan':
+      result = generateTitanTextures();
+      break;
+    case 'enceladus':
+      result = generateEnceladusTextures();
       break;
     case 'comet':
       result = generateCometTextures();

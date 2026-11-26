@@ -43,6 +43,8 @@ const BODY_GRAVITY_MASS = {
   europa: 10,
   ganymede: 15,
   callisto: 13,
+  enceladus: 6,
+  titan: 16,
 };
 
 export function getBodyGravityMass(body) {
@@ -86,11 +88,14 @@ export function createShipState(spawn = {}) {
     maxShield: SHIP_CONFIG.maxShield,
     invulnTimer: 0,
     timeSinceDamage: 0,
+    shieldRegenProgress: 0,
     damageFlash: 0,
     nearestGravityBody: null,
     gravityStrength: 0,
     gravityAx: 0,
     gravityAz: 0,
+    slingshotActive: false,
+    slingshotCooldown: 0,
     inWindZone: false,
     alive: true,
   };
@@ -104,6 +109,7 @@ function applyShieldDamage(ship, amount, source, events, noDamage) {
   ship.shield = Math.max(0, ship.shield - amount);
   ship.invulnTimer = SHIP_CONFIG.invulnDuration;
   ship.timeSinceDamage = 0;
+  ship.shieldRegenProgress = 0;
   ship.damageFlash = 1;
   if (ship.shield <= 0) {
     ship.alive = false;
@@ -200,6 +206,7 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
   // Timers
   if (ship.invulnTimer > 0) ship.invulnTimer = Math.max(0, ship.invulnTimer - safeDt);
   if (ship.dashCooldown > 0) ship.dashCooldown = Math.max(0, ship.dashCooldown - safeDt);
+  if (ship.slingshotCooldown > 0) ship.slingshotCooldown = Math.max(0, ship.slingshotCooldown - safeDt);
   if (ship.boostTimer > 0) {
     ship.boostTimer = Math.max(0, ship.boostTimer - safeDt);
     if (ship.boostTimer === 0) ship.boostMaxSpeed = SHIP_CONFIG.maxSpeed;
@@ -209,13 +216,16 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
   // Shield regeneration after safe cooldown
   if (ship.shield < ship.maxShield) {
     ship.timeSinceDamage += safeDt;
+    ship.shieldRegenProgress = clamp(ship.timeSinceDamage / SHIP_CONFIG.shieldRegenDelay, 0, 1);
     if (ship.timeSinceDamage >= SHIP_CONFIG.shieldRegenDelay) {
       ship.shield = Math.min(ship.maxShield, ship.shield + 1);
       ship.timeSinceDamage = 0;
+      ship.shieldRegenProgress = 0;
       events.push({ type: 'shield_regen', shield: ship.shield, x: ship.x, z: ship.z });
     }
   } else {
     ship.timeSinceDamage = 0;
+    ship.shieldRegenProgress = 0;
   }
 
   // Energy recharge / deep-space drain
@@ -298,7 +308,7 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
     }
   }
 
-  // Softened celestial gravity
+  // Softened celestial gravity + natural gravity-assist slingshot detection
   const grav = computeGravityAt(ship.x, ship.z, worldBodies);
   ship.gravityAx = grav.ax;
   ship.gravityAz = grav.az;
@@ -308,6 +318,38 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
     ship.vx += grav.ax * safeDt;
     ship.vz += grav.az * safeDt;
   }
+
+  // Detect natural gravity slingshot when curving fast through a strong gravity well
+  const preSlingshotSpeed = Math.hypot(ship.vx, ship.vz);
+  let curvingInWell = false;
+  if (grav.nearestGravityBody && grav.gravityStrength > 0.35 && preSlingshotSpeed > 28) {
+    const rx = ship.x - grav.nearestGravityBody.x;
+    const rz = ship.z - grav.nearestGravityBody.z;
+    const rDist = Math.hypot(rx, rz) || 1;
+    // Tangential alignment: |v x r| / (|v| * |r|) > 0.45 means flying tangentially around the body
+    const crossNorm = Math.abs((ship.vx * rz - ship.vz * rx) / (preSlingshotSpeed * rDist));
+    if (crossNorm > 0.45) {
+      curvingInWell = true;
+      const vnx = ship.vx / preSlingshotSpeed;
+      const vnz = ship.vz / preSlingshotSpeed;
+      ship.vx += vnx * 14 * safeDt;
+      ship.vz += vnz * 14 * safeDt;
+      ship.boostTimer = Math.max(ship.boostTimer, 1.35);
+      ship.boostMaxSpeed = Math.max(ship.boostMaxSpeed, 44);
+      if (ship.slingshotCooldown <= 0) {
+        ship.slingshotCooldown = 3.5;
+        events.push({
+          type: 'slingshot',
+          bodyId: grav.nearestGravityBody.id,
+          bodyName: grav.nearestGravityBody.name,
+          speed: Math.hypot(ship.vx, ship.vz),
+          x: ship.x,
+          z: ship.z,
+        });
+      }
+    }
+  }
+  ship.slingshotActive = curvingInWell;
 
   // Environmental hazards & force fields
   ship.inWindZone = false;

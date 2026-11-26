@@ -34,6 +34,9 @@
   <!-- Offscreen 3D -> 2D Target Directional Indicators -->
   <div id="targetPointers" aria-hidden="true"></div>
 
+  <!-- 3D -> 2D Floating Action Callouts (Score, Scan, Slingshot, Shield) -->
+  <div id="floatingCallouts" aria-hidden="true"></div>
+
   <!-- Cinematic Phase Transition Banner -->
   <div id="phaseBanner" class="phase-banner" aria-live="polite" aria-atomic="true" hidden>
     <div class="phase-banner-inner">
@@ -71,7 +74,7 @@
 
         <h1 class="title-wordmark">SOLARIS</h1>
         <p class="title-subtitle">星际领航员 · ORBITAL ODYSSEY</p>
-        <p class="title-lead">驾驶领航艇穿梭真 3D 太阳系八大星域，借助柔化引力弹弓完成深空测绘，解锁真实 NASA / ESA 天体与探测器档案。</p>
+        <p class="title-lead">驾驶领航艇穿梭真 3D 太阳系十二大星域，借助柔化引力弹弓完成深空测绘，解锁真实 NASA / ESA 天体与历史探测器档案。</p>
 
         <div class="title-actions">
           <button id="titleStartBtn" type="button" class="btn btn-primary btn-lg">
@@ -87,7 +90,7 @@
             <button id="titleCodexBtn" type="button" class="btn btn-glass">
               <span class="btn-icon" aria-hidden="true">✦</span>
               <span>深空档案</span>
-              <span class="pill-counter" id="titleCodexBadge">0/24</span>
+              <span class="pill-counter" id="titleCodexBadge">0/30</span>
             </button>
             <button id="titleHelpBtn" type="button" class="btn btn-ghost">
               <span class="btn-icon" aria-hidden="true">⌨</span>
@@ -103,12 +106,12 @@
         <div class="title-telemetry-bar" aria-label="航行总进度">
           <div class="telemetry-chip">
             <span class="telemetry-label">STAR RATING</span>
-            <strong class="telemetry-value num" id="titleStarCount">★ 0 / 24</strong>
+            <strong class="telemetry-value num" id="titleStarCount">★ 0 / 36</strong>
           </div>
           <div class="telemetry-divider" aria-hidden="true"></div>
           <div class="telemetry-chip">
             <span class="telemetry-label">RELIC SIGNALS</span>
-            <strong class="telemetry-value num" id="titleProbeCount">◆ 0 / 8</strong>
+            <strong class="telemetry-value num" id="titleProbeCount">◆ 0 / 12</strong>
           </div>
           <div class="telemetry-divider" aria-hidden="true"></div>
           <div class="telemetry-chip">
@@ -138,7 +141,7 @@
           <div class="star-progress-box">
             <div class="star-progress-meta">
               <span class="eyebrow">星域总评</span>
-              <strong class="num" id="mapStarTotal">★ 0 / 24</strong>
+              <strong class="num" id="mapStarTotal">★ 0 / 36</strong>
             </div>
             <div class="progress-track" aria-hidden="true">
               <div class="progress-fill progress-gold" id="mapStarBar" style="width: 0%"></div>
@@ -146,15 +149,25 @@
           </div>
           <button id="mapCodexBtn" type="button" class="btn btn-glass btn-sm">
             <span>✦ 深空档案</span>
-            <span class="pill-counter" id="mapCodexBadge">0/24</span>
+            <span class="pill-counter" id="mapCodexBadge">0/30</span>
           </button>
           <button id="mapSettingsBtn" type="button" class="btn btn-ghost btn-icon-only" aria-label="系统设置" title="系统设置">⚙</button>
         </div>
       </header>
 
+      <div class="map-chapter-bar glass-panel">
+        <div id="mapChapterTabs" class="map-chapter-tabs" role="tablist" aria-label="星域章节筛选">
+          <button type="button" class="chapter-tab active" role="tab" aria-selected="true" data-chapter="all">全部 12 关</button>
+          <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="1">I · 内太阳系 (01-04)</button>
+          <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="2">II · 气态巨星 (05-08)</button>
+          <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="3">III · 深空终章 (09-12)</button>
+        </div>
+        <span class="map-preview-note" id="mapPreviewNote">悬停或方向键切换 · 实时 3D 星球预览</span>
+      </div>
+
       <div class="map-stage-wrap">
         <div class="orbital-track-bg" aria-hidden="true"></div>
-        <div id="mapLevelGrid" class="map-level-grid" role="list" aria-label="八大星域关卡"></div>
+        <div id="mapLevelGrid" class="map-level-grid" role="list" aria-label="十二大星域关卡"></div>
       </div>
     </div>
   </section>
@@ -248,7 +261,12 @@
         <div class="hud-metric">
           <span class="hud-metric-label">SCORE</span>
           <strong class="hud-metric-val num" id="hudScore">0</strong>
-          <span class="hud-combo-badge num" id="hudCombo" hidden>×2</span>
+          <span class="hud-combo-wrap" id="hudComboWrap" hidden>
+            <span class="hud-combo-badge num" id="hudCombo">×2</span>
+            <span class="hud-combo-meter" id="hudComboBarWrap">
+              <span class="hud-combo-fill" id="hudComboBar" style="width: 100%"></span>
+            </span>
+          </span>
         </div>
       </div>
 
@@ -419,10 +437,19 @@
         <div id="resultUnlockChips" class="result-unlock-chips"></div>
       </div>
 
+      <!-- Campaign / Codex 100% Milestone Celebration Banner -->
+      <div id="resultMilestone" class="result-milestone" hidden></div>
+
       <div class="result-actions">
         <button id="resultMapBtn" type="button" class="btn btn-ghost">返回星图</button>
-        <button id="resultRestartBtn" type="button" class="btn btn-glass">重玩本关</button>
-        <button id="resultNextBtn" type="button" class="btn btn-primary">下一星域 →</button>
+        <button id="resultRestartBtn" type="button" class="btn btn-glass">
+          <span>重玩本关</span>
+          <kbd class="kbd-inline">R</kbd>
+        </button>
+        <button id="resultNextBtn" type="button" class="btn btn-primary">
+          <span id="resultNextLabel">下一星域 →</span>
+          <kbd class="kbd-inline">Space</kbd>
+        </button>
       </div>
     </div>
   </section>
@@ -438,8 +465,9 @@
           <h2 id="codexTitle">深空档案 · 彩蛋图鉴</h2>
         </div>
         <div class="codex-header-right">
+          <span id="codexCompleteBadge" class="codex-complete-badge" hidden>★ 全太阳系测绘完成</span>
           <div class="codex-progress-wrap">
-            <span class="num" id="codexCountText">已解锁 0 / 24</span>
+            <span class="num" id="codexCountText">已解锁 0 / 30</span>
             <div class="progress-track progress-track-sm">
               <div class="progress-fill progress-violet" id="codexProgressBar" style="width: 0%"></div>
             </div>
@@ -449,9 +477,9 @@
       </header>
 
       <div class="codex-tabs" role="tablist" aria-label="档案分类">
-        <button type="button" class="codex-tab active" role="tab" aria-selected="true" data-codex-tab="all">全部 <span class="tab-count num" id="codexCountAll">24</span></button>
-        <button type="button" class="codex-tab" role="tab" aria-selected="false" data-codex-tab="body">星体档案 <span class="tab-count num" id="codexCountBodies">16</span></button>
-        <button type="button" class="codex-tab" role="tab" aria-selected="false" data-codex-tab="probe">历史探测器彩蛋 <span class="tab-count num" id="codexCountProbes">8</span></button>
+        <button type="button" class="codex-tab active" role="tab" aria-selected="true" data-codex-tab="all">全部 <span class="tab-count num" id="codexCountAll">30</span></button>
+        <button type="button" class="codex-tab" role="tab" aria-selected="false" data-codex-tab="body">星体档案 <span class="tab-count num" id="codexCountBodies">18</span></button>
+        <button type="button" class="codex-tab" role="tab" aria-selected="false" data-codex-tab="probe">历史探测器彩蛋 <span class="tab-count num" id="codexCountProbes">12</span></button>
       </div>
 
       <div class="codex-body">
@@ -509,7 +537,7 @@
 
         <label class="setting-row">
           <div class="setting-info">
-            <strong>探索模式：解锁全部 8 个星域</strong>
+            <strong>探索模式：解锁全部 12 个星域</strong>
             <span>允许在星域选关图直接前往任意行星关卡体验</span>
           </div>
           <input type="checkbox" id="setUnlockAll" class="space-switch">

@@ -16,6 +16,7 @@ import {
 } from './shaders.js';
 
 const ASTEROID_BELT_COUNT = 760;
+const KUIPER_BELT_COUNT = 420;
 const SATURN_PEBBLE_COUNT = 540;
 const MAX_STARDUST_INSTANCES = 64;
 
@@ -391,12 +392,14 @@ export function createSolarSystem(scene) {
       tiltGroup.add(mesh);
       entry.spinMesh = mesh;
 
-      // Planetary atmospheric Fresnel halos
+      // Planetary & moon atmospheric Fresnel halos
       const atmoConfigs = {
         venus: { color: 0xffd076, intensity: 0.68, power: 2.7, scale: 1.075 },
         mars: { color: 0xf07d4c, intensity: 0.38, power: 3.5, scale: 1.06 },
         jupiter: { color: 0xf0c994, intensity: 0.36, power: 3.8, scale: 1.055 },
         saturn: { color: 0xf4dca4, intensity: 0.32, power: 3.9, scale: 1.055 },
+        titan: { color: 0xffa63b, intensity: 0.94, power: 2.35, scale: 1.13 },
+        enceladus: { color: 0xa2ecff, intensity: 0.58, power: 3.1, scale: 1.075 },
         uranus: { color: 0x8ef0f5, intensity: 0.56, power: 3.1, scale: 1.075 },
         neptune: { color: 0x4b8cff, intensity: 0.68, power: 3.0, scale: 1.08 },
       };
@@ -409,6 +412,28 @@ export function createSolarSystem(scene) {
           sunAware: true,
         });
         bodyRoot.add(new THREE.Mesh(atmoGeo, atmoMat));
+      }
+
+      // Delicate Enceladus south-pole cryo-geyser mist plume
+      if (body.id === 'enceladus') {
+        const plumeTex = getRadialGlowTexture('enceladus_geyser', [
+          [0.0, 'rgba(220, 248, 255, 0.85)'],
+          [0.35, 'rgba(130, 224, 255, 0.38)'],
+          [0.75, 'rgba(80, 185, 255, 0.08)'],
+          [1.0, 'rgba(60, 160, 255, 0.0)'],
+        ]);
+        const geyser = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: plumeTex,
+            transparent: true,
+            opacity: 0.72,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        geyser.position.set(0, -body.size * 1.18, 0);
+        geyser.scale.set(body.size * 2.2, body.size * 2.6, 1);
+        tiltGroup.add(geyser);
       }
 
       // Saturn Rings (real planet-shadow shader + 540 InstancedMesh ring ice pebbles!)
@@ -536,11 +561,48 @@ export function createSolarSystem(scene) {
   if (beltMesh.instanceColor) beltMesh.instanceColor.needsUpdate = true;
   root.add(beltMesh);
 
+  // 5. Outer Icy Kuiper Belt (420 pale ice-blue rocks at r = 435..488 around Pluto's frontier)
+  const kuiperGeo = createIrregularRockGeometry(0.84, 0, 11027, 0.34);
+  const kuiperMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.52,
+    metalness: 0.14,
+    emissive: 0x102840,
+    emissiveIntensity: 0.25,
+  });
+  const kuiperMesh = new THREE.InstancedMesh(kuiperGeo, kuiperMat, KUIPER_BELT_COUNT);
+  const kuiperRng = mulberry32(11083);
+  const kuiperData = [];
+  for (let i = 0; i < KUIPER_BELT_COUNT; i++) {
+    const r = 434 + kuiperRng() * 54;
+    const angle = kuiperRng() * TAU;
+    const y = (kuiperRng() - 0.5) * 18.0;
+    const sx = 0.55 + Math.pow(kuiperRng(), 1.9) * 2.1;
+    const sy = sx * (0.62 + kuiperRng() * 0.52);
+    const sz = sx * (0.62 + kuiperRng() * 0.52);
+    const orbitSpeed = 0.004 + (1 - (r - 434) / 54) * 0.005;
+    const rotX = kuiperRng() * TAU;
+    const rotY = kuiperRng() * TAU;
+    const tumbleX = (kuiperRng() - 0.5) * 0.7;
+    const tumbleY = (kuiperRng() - 0.5) * 0.7;
+    kuiperData.push({ r, angle, y, sx, sy, sz, orbitSpeed, rotX, rotY, tumbleX, tumbleY });
+
+    // Frosted icy pale cyan-blue / silver-lavender Kuiper tones
+    const iceBright = 0.58 + kuiperRng() * 0.36;
+    tmpColor.setRGB(iceBright * 0.78, iceBright * 0.9, Math.min(1, iceBright * 1.04));
+    kuiperMesh.setColorAt(i, tmpColor);
+  }
+  if (kuiperMesh.instanceColor) kuiperMesh.instanceColor.needsUpdate = true;
+  root.add(kuiperMesh);
+
   const dummy = new THREE.Object3D();
   let animTime = 0;
+  let lastSimTime = null;
 
   function update(simTimeSec, dt = 0.016, bodiesSnapshot = null, gravityInfo = null, reducedMotion = false) {
     animTime += dt;
+    const jumped = lastSimTime === null || Math.abs(simTimeSec - lastSimTime) > 8;
+    lastSimTime = simTimeSec;
 
     // Update shaders time
     if (sunMat) sunMat.uniforms.uTime.value = animTime;
@@ -575,11 +637,22 @@ export function createSolarSystem(scene) {
       entry.root.position.set(pos.x, pos.y || 0, pos.z);
 
       if (entry.spinMesh) {
-        if (id === 'jupiter') {
-          // Deterministic spin phase so the Great Red Spot faces the sunlit briefing camera cleanly
-          entry.spinMesh.rotation.y = -1.31 + simTimeSec * 0.02 + animTime * 0.12;
+        if (jumped && (id === 'jupiter' || id === 'pluto' || id === 'neptune')) {
+          const sunAngle = Math.atan2(-pos.z, -pos.x);
+          const targetWorldAngle = sunAngle + 0.34;
+          if (id === 'jupiter') {
+            // Great Red Spot at u=0.36 -> local angle 0.8796 rad
+            entry.spinMesh.rotation.y = 0.8796 - targetWorldAngle;
+          } else if (id === 'pluto') {
+            // Tombaugh Regio heart at u=0.50 with axialTilt=2.138 -> orient sunlit & facing briefing camera
+            entry.spinMesh.rotation.y = Math.PI + targetWorldAngle;
+          } else if (id === 'neptune') {
+            // Great Dark Spot at u=0.42 -> local angle 0.5026 rad
+            entry.spinMesh.rotation.y = 0.5026 - targetWorldAngle;
+          }
         } else {
-          entry.spinMesh.rotation.y += (entry.body.spinSpeed || 0.15) * dt;
+          const spinMul = id === 'jupiter' || id === 'pluto' ? 0.35 : 1.0;
+          entry.spinMesh.rotation.y += (entry.body.spinSpeed || 0.15) * spinMul * dt;
         }
       }
       if (entry.cloudMesh) {
@@ -633,6 +706,18 @@ export function createSolarSystem(scene) {
       beltMesh.setMatrixAt(i, dummy.matrix);
     }
     beltMesh.instanceMatrix.needsUpdate = true;
+
+    // Update InstancedMesh Outer Icy Kuiper Belt
+    for (let i = 0; i < kuiperData.length; i++) {
+      const k = kuiperData[i];
+      const ang = k.angle + simTimeSec * k.orbitSpeed * 0.25;
+      dummy.position.set(Math.cos(ang) * k.r, k.y, Math.sin(ang) * k.r);
+      dummy.rotation.set(k.rotX + animTime * k.tumbleX, k.rotY + animTime * k.tumbleY, 0);
+      dummy.scale.set(k.sx, k.sy, k.sz);
+      dummy.updateMatrix();
+      kuiperMesh.setMatrixAt(i, dummy.matrix);
+    }
+    kuiperMesh.instanceMatrix.needsUpdate = true;
   }
 
   function getBodyPosition(id) {
@@ -765,7 +850,7 @@ function buildObjectiveMesh(obj) {
     const disc = new THREE.Mesh(discGeo, discMat);
     group.add(disc);
 
-    // Base XZ locator ring
+    // Base XZ locator ring + subtle vertical holographic light pillar
     const baseGeo = new THREE.RingGeometry(r * 1.12, r * 1.28, 48);
     baseGeo.rotateX(-Math.PI / 2);
     const baseMat = new THREE.MeshBasicMaterial({
@@ -778,7 +863,20 @@ function buildObjectiveMesh(obj) {
     });
     group.add(new THREE.Mesh(baseGeo, baseMat));
 
-    meta.refs = { torus, torusMat, innerTorus, disc, discMat };
+    const gateBeamGeo = new THREE.CylinderGeometry(0.18, 0.9, 15, 12, 1, true);
+    const gateBeamMat = new THREE.MeshBasicMaterial({
+      color: isBoost ? 0xffd27a : 0x6ce5ff,
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const gateBeam = new THREE.Mesh(gateBeamGeo, gateBeamMat);
+    gateBeam.position.y = 7.5;
+    group.add(gateBeam);
+
+    meta.refs = { torus, torusMat, innerTorus, disc, discMat, gateBeamMat };
   } else if (kind === 'collect_crystal' || kind === 'pickup_cell') {
     const isCell = kind === 'pickup_cell';
     const core = new THREE.Group();
@@ -871,7 +969,7 @@ function buildObjectiveMesh(obj) {
     group.add(ring2);
 
     // Flat XZ scan radius indicator ring (brightens when ship enters range)
-    const rangeGeo = new THREE.RingGeometry(4.2, 4.7, 48);
+    const rangeGeo = new THREE.RingGeometry(4.2, 4.65, 48);
     rangeGeo.rotateX(-Math.PI / 2);
     const rangeMat = new THREE.MeshBasicMaterial({
       color: 0x6ce5ff,
@@ -884,7 +982,53 @@ function buildObjectiveMesh(obj) {
     const rangeRing = new THREE.Mesh(rangeGeo, rangeMat);
     group.add(rangeRing);
 
-    meta.refs = { core, coreMat, ring1, ring2, rangeRing, rangeMat };
+    // Subtle vertical holographic light pillar for instant 3D spatial clarity
+    const beamGeo = new THREE.CylinderGeometry(0.14, 0.62, 16, 12, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0x6ce5ff,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.y = 8.0;
+    group.add(beam);
+
+    // 4 rotating holographic lock brackets that tighten inward when ship enters scan range!
+    const bracketGroup = new THREE.Group();
+    bracketGroup.position.y = 0.25;
+    const bracketMat = new THREE.MeshBasicMaterial({
+      color: 0x6ce5ff,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const bracketArcGeo = new THREE.RingGeometry(0.88, 1.0, 10, 1, -0.26, 0.52);
+    bracketArcGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 4; i++) {
+      const b = new THREE.Mesh(bracketArcGeo, bracketMat);
+      b.rotation.y = (i / 4) * TAU;
+      bracketGroup.add(b);
+    }
+    bracketGroup.scale.setScalar(5.8);
+    group.add(bracketGroup);
+
+    meta.refs = {
+      core,
+      coreMat,
+      ring1,
+      ring2,
+      rangeRing,
+      rangeMat,
+      beamMat,
+      bracketGroup,
+      bracketMat,
+      lockTighten: 0,
+    };
   }
 
   return meta;
@@ -969,9 +1113,23 @@ function buildProbeMesh() {
     depthWrite: false,
   });
   const ring2 = new THREE.Mesh(ring2Geo, ring2Mat);
-  group.add(ring1, ring2);
 
-  return { group, craft, ring1, ring1Mat, ring2, ring2Mat };
+  // Wide medium-range periodic violet-gold sonar ripple so explorers detect the relic from afar
+  const sonarGeo = new THREE.RingGeometry(0.95, 1.0, 56);
+  sonarGeo.rotateX(-Math.PI / 2);
+  const sonarMat = new THREE.MeshBasicMaterial({
+    color: 0xc49bff,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const sonarRing = new THREE.Mesh(sonarGeo, sonarMat);
+
+  group.add(ring1, ring2, sonarRing);
+
+  return { group, craft, ring1, ring1Mat, ring2, ring2Mat, sonarRing, sonarMat };
 }
 
 function buildHazardMesh(h) {
@@ -1025,22 +1183,42 @@ function buildHazardMesh(h) {
     const minR = h.minR || 20;
     const maxR = h.maxR || 125;
     const halfW = h.arcHalfWidth || 0.34;
+    const flareRoot = new THREE.Group();
+
+    // Outer telegraph boundary wedge
     const wedgeGeo = new THREE.RingGeometry(minR, maxR, 28, 1, -halfW, halfW * 2);
     wedgeGeo.rotateX(-Math.PI / 2);
     const wedgeMat = new THREE.MeshBasicMaterial({
       color: 0xff7a29,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.16,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     const wedge = new THREE.Mesh(wedgeGeo, wedgeMat);
-    group.add(wedge);
-    meta.refs = { wedge, wedgeMat };
+    flareRoot.add(wedge);
+
+    // Smooth radial charge-up fill wedge (expands radially from minR -> maxR during warning)
+    const chargeGeo = new THREE.RingGeometry(0.16, 1.0, 28, 1, -halfW, halfW * 2);
+    chargeGeo.rotateX(-Math.PI / 2);
+    const chargeMat = new THREE.MeshBasicMaterial({
+      color: 0xffc857,
+      transparent: true,
+      opacity: 0.32,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const chargeWedge = new THREE.Mesh(chargeGeo, chargeMat);
+    chargeWedge.position.y = 0.08;
+    flareRoot.add(chargeWedge);
+
+    group.add(flareRoot);
+    meta.refs = { flareRoot, wedge, wedgeMat, chargeWedge, chargeMat, minR, maxR };
   } else if (type === 'wind') {
     const r = h.radius || 22;
-    const zoneGeo = new THREE.RingGeometry(r * 0.88, r, 48);
+    const zoneGeo = new THREE.RingGeometry(r * 0.9, r, 48);
     zoneGeo.rotateX(-Math.PI / 2);
     const zoneMat = new THREE.MeshBasicMaterial({
       color: 0x6ce5ff,
@@ -1052,28 +1230,40 @@ function buildHazardMesh(h) {
     });
     group.add(new THREE.Mesh(zoneGeo, zoneMat));
 
-    // Flowing directional wind ribbons inside the zone
+    // Animated directional chevron flow arrows aligned with wind vector (forceX, forceZ)
     const streamGroup = new THREE.Group();
-    const ribbonGeo = new THREE.PlaneGeometry(r * 0.55, 0.52);
-    ribbonGeo.rotateX(-Math.PI / 2);
-    const ribbonMat = new THREE.MeshBasicMaterial({
-      color: 0x9ef0ff,
+    const chevShape = new THREE.Shape();
+    chevShape.moveTo(1.5, 0);
+    chevShape.lineTo(-0.9, 1.45);
+    chevShape.lineTo(-0.35, 0);
+    chevShape.lineTo(-0.9, -1.45);
+    chevShape.closePath();
+    const chevGeo = new THREE.ShapeGeometry(chevShape);
+    chevGeo.rotateX(-Math.PI / 2);
+
+    const chevMat = new THREE.MeshBasicMaterial({
+      color: 0x8ef0ff,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.44,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
+
     const ribbons = [];
-    for (let i = 0; i < 6; i++) {
-      const m = new THREE.Mesh(ribbonGeo, ribbonMat);
-      const zOff = ((i / 5) - 0.5) * r * 1.15;
-      m.position.set(0, 0.2, zOff);
-      streamGroup.add(m);
-      ribbons.push({ mesh: m, phase: i * 0.22, zOff });
+    const lanes = [-0.62, -0.22, 0.22, 0.62];
+    for (let l = 0; l < lanes.length; l++) {
+      for (let k = 0; k < 2; k++) {
+        const m = new THREE.Mesh(chevGeo, chevMat);
+        const zOff = lanes[l] * r * 0.85;
+        m.position.set(0, 0.22, zOff);
+        m.scale.setScalar(clamp(r / 20, 0.75, 1.4));
+        streamGroup.add(m);
+        ribbons.push({ mesh: m, phase: (l * 0.23 + k * 0.5) % 1, zOff });
+      }
     }
     group.add(streamGroup);
-    meta.refs = { streamGroup, ribbons, radius: r, ribbonMat, zoneMat };
+    meta.refs = { streamGroup, ribbons, radius: r, chevMat, zoneMat };
   } else if (type === 'boost_ring') {
     const r = (h.radius || 9) * 0.65;
     const torusGeo = new THREE.TorusGeometry(r, 0.36, 12, 40);
@@ -1191,7 +1381,7 @@ export function createSessionPropsManager(scene) {
         fillMat.opacity = 0.16 + p * 0.42;
       } else if (entry.kind === 'gate' || entry.kind === 'boost') {
         const isBoost = entry.kind === 'boost';
-        const { torus, torusMat, innerTorus, discMat } = entry.refs;
+        const { torus, torusMat, innerTorus, discMat, gateBeamMat } = entry.refs;
         torus.rotation.y = elapsed * (obj.locked ? 0.2 : 0.85);
         innerTorus.rotation.z = -elapsed * 2.1;
         innerTorus.rotation.y = elapsed * 0.85;
@@ -1199,10 +1389,12 @@ export function createSessionPropsManager(scene) {
           torusMat.color.setHex(0x64748b);
           torusMat.emissiveIntensity = 0.18;
           discMat.opacity = 0.04;
+          if (gateBeamMat) gateBeamMat.opacity = 0.03;
         } else {
           torusMat.color.setHex(isBoost ? 0xffd27a : 0x6ce5ff);
           torusMat.emissiveIntensity = 1.25 * pulse;
           discMat.opacity = 0.22 * pulse;
+          if (gateBeamMat) gateBeamMat.opacity = 0.15 * pulse;
         }
       } else if (entry.kind === 'collect_crystal' || entry.kind === 'pickup_cell') {
         const { core, halo } = entry.refs;
@@ -1211,16 +1403,28 @@ export function createSessionPropsManager(scene) {
         halo.rotation.z = elapsed * 1.9;
         halo.position.y = core.position.y;
       } else {
-        const { core, ring1, ring2, rangeRing, rangeMat } = entry.refs;
+        const { core, ring1, ring2, rangeRing, rangeMat, beamMat, bracketGroup, bracketMat } = entry.refs;
         core.rotation.y = elapsed * 1.9;
         core.position.y = 1.1 + Math.sin(elapsed * 3.2) * 0.25;
         ring1.rotation.x = elapsed * 1.4;
         ring1.rotation.y = elapsed * 0.9;
         ring2.rotation.y = -elapsed * 1.2;
         ring2.rotation.z = elapsed * 0.7;
-        const inRangeScale = obj.inRange ? 1.22 + 0.1 * Math.sin(elapsed * 8) : 1.0;
+        const inRangeScale = obj.inRange ? 1.18 + 0.08 * Math.sin(elapsed * 8) : 1.0;
         rangeRing.scale.setScalar(inRangeScale);
         rangeMat.opacity = obj.inRange ? 0.82 : 0.28 * pulse;
+        if (beamMat) {
+          beamMat.opacity = obj.inRange ? 0.28 : 0.14 * pulse;
+          beamMat.color.setHex(obj.inRange ? 0xffd288 : 0x6ce5ff);
+        }
+        if (bracketGroup && bracketMat) {
+          entry.refs.lockTighten = damp(entry.refs.lockTighten || 0, obj.inRange ? 1 : 0, 10, dt);
+          const lt = entry.refs.lockTighten;
+          bracketGroup.scale.setScalar(5.9 - lt * 2.35);
+          bracketGroup.rotation.y += dt * (0.65 + lt * 1.85);
+          bracketMat.color.setHex(lt > 0.35 ? 0xffd288 : 0x6ce5ff);
+          bracketMat.opacity = 0.32 + lt * 0.58;
+        }
       }
     }
 
@@ -1279,6 +1483,12 @@ export function createSessionPropsManager(scene) {
       probeMesh.ring1Mat.opacity = (1 - p1) * (probe.inRange ? 0.95 : 0.65);
       probeMesh.ring2.scale.setScalar(0.75 + p2 * 1.5);
       probeMesh.ring2Mat.opacity = (1 - p2) * (probe.inRange ? 0.85 : 0.45);
+
+      // Gentle medium-range violet-gold sonar ripple (visible from afar every ~2.8s)
+      const sonarPhase = (elapsed / 2.8) % 1;
+      const sonarEase = 1 - Math.pow(1 - sonarPhase, 2.2);
+      probeMesh.sonarRing.scale.setScalar(2.6 + sonarEase * 17.5);
+      probeMesh.sonarMat.opacity = Math.pow(1 - sonarPhase, 1.8) * (probe.inRange ? 0.65 : 0.36);
     } else if (probeMesh) {
       probeMesh.group.visible = false;
     }
@@ -1336,27 +1546,47 @@ export function createSessionPropsManager(scene) {
           entry.group.visible = false;
         }
       } else if (h.type === 'solar_flare') {
-        const { wedge, wedgeMat } = entry.refs;
-        // RingGeometry angles increase CCW in XY -> after rotateX(-PI/2), angle runs in -Z, so rotateY(-angle) aligns with (cos(angle), sin(angle))
-        wedge.rotation.y = -(h.angle || 0);
+        const { flareRoot, wedge, wedgeMat, chargeWedge, chargeMat, minR, maxR } = entry.refs;
+        flareRoot.rotation.y = -(h.angle || 0);
         if (h.active) {
+          flareRoot.visible = true;
           wedge.visible = true;
-          wedgeMat.color.setHex(0xff6229);
-          wedgeMat.opacity = 0.58 + 0.14 * Math.sin(elapsed * 22);
+          wedgeMat.color.setHex(0xff5e24);
+          wedgeMat.opacity = 0.58 + 0.16 * Math.sin(elapsed * 22);
+          chargeWedge.visible = true;
+          chargeWedge.scale.setScalar(maxR);
+          chargeMat.color.setHex(0xffe09e);
+          chargeMat.opacity = 0.34 + 0.12 * Math.sin(elapsed * 28);
         } else if (h.warning) {
+          flareRoot.visible = true;
           wedge.visible = true;
-          wedgeMat.color.setHex(0xffd270);
-          wedgeMat.opacity = 0.14 + 0.2 * Math.sin(elapsed * 14);
+          wedgeMat.color.setHex(0xffb84d);
+          wedgeMat.opacity = 0.1 + 0.08 * Math.sin(elapsed * 12);
+          // Smooth radial charge-up fill from minR -> maxR before eruption
+          const wp = clamp(h.warningProgress || 0, 0, 1);
+          chargeWedge.visible = true;
+          chargeWedge.scale.setScalar(minR + (maxR - minR) * wp);
+          chargeMat.color.setHex(0xffd270);
+          chargeMat.opacity = 0.16 + wp * 0.32;
         } else {
-          wedge.visible = false;
+          flareRoot.visible = false;
         }
       } else if (h.type === 'wind') {
-        const { streamGroup, ribbons, radius } = entry.refs;
-        const dirAngle = Math.atan2(h.forceZ || 0, h.forceX || 1);
+        const { streamGroup, ribbons, radius, chevMat } = entry.refs;
+        const fx = h.forceX || 0;
+        const fz = h.forceZ || 0;
+        const forceMag = Math.hypot(fx, fz);
+        const dirAngle = forceMag > 1e-3 ? Math.atan2(fz, fx) : 0;
         streamGroup.rotation.y = -dirAngle;
+        const flowSpeed = clamp(0.48 + forceMag * 0.025, 0.55, 1.55);
         for (const r of ribbons) {
-          const t = ((elapsed * 0.9 + r.phase) % 1) - 0.5;
-          r.mesh.position.x = t * radius * 1.1;
+          const t = ((elapsed * flowSpeed + r.phase) % 1) - 0.5;
+          r.mesh.position.x = t * radius * 1.45;
+          const edgeFade = 1 - Math.abs(t * 2);
+          r.mesh.scale.setScalar(clamp(radius / 20, 0.72, 1.35) * (0.65 + edgeFade * 0.45));
+        }
+        if (chevMat) {
+          chevMat.color.setHex(forceMag > 16 ? 0xffd27a : 0x8ef0ff);
         }
       } else if (h.type === 'boost_ring') {
         const { torus } = entry.refs;

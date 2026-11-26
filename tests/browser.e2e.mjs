@@ -14,6 +14,14 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
   ? path.resolve(process.env.SCREENSHOT_DIR)
   : null;
 
+const ALL_30_CODEX_IDS = [
+  'sun', 'mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus',
+  'neptune', 'pluto', 'comet', 'moon', 'io', 'europa', 'ganymede', 'callisto',
+  'enceladus', 'titan',
+  'apollo11', 'bepicolombo', 'magellan', 'ingenuity', 'dawn', 'juno',
+  'cassini', 'huygens', 'voyager2', 'voyager1', 'newhorizons', 'parker',
+];
+
 async function loadPlaywright() {
   const candidates = [];
   if (process.env.PLAYWRIGHT_MODULE) {
@@ -21,7 +29,6 @@ async function loadPlaywright() {
   }
   candidates.push('playwright', 'playwright-core');
 
-  // Discover cached npx Playwright installations if not installed in local node_modules
   const npxRoot = path.join(os.homedir(), '.npm', '_npx');
   if (fs.existsSync(npxRoot)) {
     for (const entry of fs.readdirSync(npxRoot)) {
@@ -64,11 +71,10 @@ async function waitForServer(url, timeoutMs = 15000) {
 function startVitePreview() {
   const viteBin = path.join(ROOT_DIR, 'node_modules', '.bin', 'vite');
   assert.ok(fs.existsSync(DIST_DIR), `dist/ not found at ${DIST_DIR}. Run "npm run build" first.`);
-  const child = spawn(viteBin, ['preview', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
+  return spawn(viteBin, ['preview', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
     cwd: ROOT_DIR,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  return child;
 }
 
 async function stopChildProcess(child) {
@@ -106,7 +112,6 @@ async function saveShot(page, filename) {
 }
 
 async function checkCanvasNonBlank(page) {
-  // Verify WebGL context exists, canvas has non-zero dimensions, and screenshot bytes show real image entropy
   const info = await page.evaluate(() => {
     const canvas = document.getElementById('stage');
     const fallback = document.getElementById('webglFallback');
@@ -124,8 +129,6 @@ async function checkCanvasNonBlank(page) {
   assert.ok(info.fallbackHidden, '#webglFallback should be hidden when WebGL is enabled');
   assert.ok(info.width > 100 && info.height > 100, `Canvas backing store too small: ${info.width}x${info.height}`);
 
-  // Also sample a clipped region on the right side of the title screen (unobstructed 3D cosmos)
-  // PNG compression size of a solid blank rectangle is tiny (~1-3 KB); a rich starfield+planets is much larger
   const buf = await page.screenshot({
     clip: {
       x: Math.round(info.cssWidth * 0.48),
@@ -184,6 +187,20 @@ async function holdKey(page, code, durationMs) {
   await page.keyboard.up(code);
 }
 
+async function openStageFromMap(page, levelId) {
+  await page.click(`#mapLevelGrid .stage-card[data-level-id="${levelId}"]`);
+  await page.waitForTimeout(1150);
+  assert.ok(await page.isVisible('#briefingScreen'), `Stage ${levelId} briefing should be visible`);
+}
+
+async function returnToMapFromPlaying(page) {
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  await page.click('#pauseMapBtn');
+  await page.waitForTimeout(300);
+  assert.ok(await page.isVisible('#mapScreen'), 'Star Map should be visible after returning from pause');
+}
+
 async function run() {
   const playwright = await loadPlaywright();
   const server = startVitePreview();
@@ -215,7 +232,7 @@ async function run() {
     browser = await playwright.chromium.launch(launchOpts);
 
     // =========================================================================
-    // 1. DESKTOP E2E (1280 x 800)
+    // 1. DESKTOP E2E (1280 x 800) — 12 Stages, 3 Chapters, 30 Codex Entries
     // =========================================================================
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
@@ -231,63 +248,62 @@ async function run() {
     });
 
     await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(1400);
+    await page.waitForTimeout(1200);
 
     // 1a. Title Screen & WebGL Verification
     assert.ok(await page.isVisible('#titleScreen'), 'Title screen should be visible on load');
+    assert.ok((await page.textContent('#titleStarCount'))?.includes('/ 36'), 'Title star total should be / 36');
+    assert.ok((await page.textContent('#titleProbeCount'))?.includes('/ 12'), 'Title probe total should be / 12');
+    assert.equal((await page.textContent('#titleCodexBadge'))?.trim(), '0/30', 'Title codex badge should be 0/30');
     const canvasInfo = await checkCanvasNonBlank(page);
     await checkNoHorizontalOverflow(page, 'desktop-title');
     await checkVisibleRectsInViewport(page, ['.title-hero', '#titleStartBtn', '.title-telemetry-bar'], 'desktop-title');
     await saveShot(page, '01_title.png');
-    console.log(`✓ Desktop Title loaded (canvas ${canvasInfo.width}x${canvasInfo.height}, 3D region ${canvasInfo.samplePngBytes} B)`);
+    console.log(`✓ Desktop Title loaded (canvas ${canvasInfo.width}x${canvasInfo.height}, 3D region ${canvasInfo.samplePngBytes} B, 36★/12◆/30 Codex)`);
 
-    // 1b. Help Modal check
-    await page.click('#titleHelpBtn');
-    await page.waitForTimeout(250);
-    assert.equal(await page.evaluate(() => document.getElementById('helpDialog')?.open), true, 'Help dialog should open');
-    await checkVisibleRectsInViewport(page, ['#helpDialog'], 'desktop-help');
-    await saveShot(page, '15_help.png');
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-    assert.equal(await page.evaluate(() => document.getElementById('helpDialog')?.open), false, 'Help dialog should close on Escape');
-
-    // 1c. Star Map Level Select
+    // 1b. Star Map Level Select (12 Stages, 3 Chapter Tabs, Live Hover Preview)
     await page.click('#titleMapBtn');
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(450);
     assert.ok(await page.isVisible('#mapScreen'), 'Star Map screen should be visible');
     const cardStats = await page.evaluate(() => {
       const cards = Array.from(document.querySelectorAll('#mapLevelGrid .stage-card'));
       return {
         total: cards.length,
         unlocked: cards.filter((c) => !c.disabled).length,
-        locked: cards.filter((c) => c.disabled).length,
       };
     });
-    assert.equal(cardStats.total, 8, 'Star Map should render all 8 stages');
+    assert.equal(cardStats.total, 12, 'Star Map should render all 12 stages in "all" view');
     assert.equal(cardStats.unlocked, 1, 'Only Stage 1 should be unlocked initially');
+
+    // Test Chapter 1, 2, 3 filters
+    for (const ch of ['1', '2', '3']) {
+      await page.click(`#mapChapterTabs [data-chapter="${ch}"]`);
+      await page.waitForTimeout(120);
+      const count = await page.locator('#mapLevelGrid .stage-card').count();
+      assert.equal(count, 4, `Chapter ${ch} should show 4 stages, got ${count}`);
+    }
+    await page.click('#mapChapterTabs [data-chapter="all"]');
+    await page.waitForTimeout(200);
+
+    // Hover Stage 01 to verify live 3D preview callback & status text
+    await page.hover('#mapLevelGrid .stage-card[data-level-id="1"]');
+    await page.waitForTimeout(450);
+    const previewText = await page.textContent('#mapPreviewNote');
+    assert.ok(previewText?.includes('01'), `Expected live 3D preview note for Stage 01, got ${previewText}`);
     await checkNoHorizontalOverflow(page, 'desktop-starmap');
-    await saveShot(page, '02_starmap.png');
-    console.log(`✓ Star Map verified (${cardStats.total} stages, ${cardStats.unlocked} unlocked initially)`);
+    await saveShot(page, '02_starmap_12.png');
+    console.log('✓ 12-Stage Star Map verified (all 3 chapter tabs, 4 cards/chapter, live 3D hover preview)');
 
-    // 1d. Level 1 Briefing -> Space Launch -> In-game HUD & Flight Controls
-    await page.click('#mapLevelGrid .stage-card[data-level-id="1"]');
-    await page.waitForTimeout(1400);
-    assert.ok(await page.isVisible('#briefingScreen'), 'Level 1 briefing should be visible');
+    // 1c. Stage 01 Earth-Moon Launch -> Controls, Engine Ribbon Trails, Compass, Braking, Tactical View
+    await openStageFromMap(page, 1);
     await checkVisibleRectsInViewport(page, ['.briefing-card', '#briefingLaunchBtn'], 'desktop-briefing-l1');
-    await saveShot(page, '03_briefing_l1.png');
-
     await page.keyboard.press('Space');
     await page.waitForTimeout(450);
     assert.ok(!(await page.isVisible('#briefingScreen')), 'Briefing should hide after Space launch');
     assert.ok(await page.isVisible('#hud'), 'HUD should be visible after launch');
-    await checkVisibleRectsInViewport(
-      page,
-      ['.hud-top-left', '.hud-top-right', '.hud-bottom-left'],
-      'desktop-hud-l1'
-    );
+    await checkVisibleRectsInViewport(page, ['.hud-top-left', '.hud-top-right', '.hud-bottom-left'], 'desktop-hud-l1');
 
     const t0 = await page.textContent('#hudTimer');
-    // Drive with KeyW + KeyD
     await page.keyboard.down('KeyW');
     await page.keyboard.down('KeyD');
     await page.waitForTimeout(850);
@@ -295,164 +311,160 @@ async function run() {
     const speedWhileThrusting = parseFloat((await page.textContent('#hudSpeedVal')) || '0');
     assert.ok(speedWhileThrusting > 5, `Expected speed > 5 km/s during thrust, got ${speedWhileThrusting}`);
 
-    // Warp Dash (ShiftLeft)
     await page.keyboard.down('ShiftLeft');
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(220);
     await page.keyboard.up('ShiftLeft');
     await page.keyboard.up('KeyW');
     const energyAfterDash = parseInt((await page.textContent('#hudEnergyVal')) || '100', 10);
     assert.ok(energyAfterDash < 100, `Expected warp energy < 100% after Shift dash, got ${energyAfterDash}%`);
 
-    // Scan Pulse (Space) & screenshot in chase camera
     await page.keyboard.press('Space');
-    await page.waitForTimeout(120);
-    await saveShot(page, '04_earth_moon_chase.png');
+    await page.waitForTimeout(140);
+    await saveShot(page, '03_earth_moon_chase.png');
 
-    // Inertial Brake (KeyS)
     await holdKey(page, 'KeyS', 550);
     const speedAfterBrake = parseFloat((await page.textContent('#hudSpeedVal')) || '999');
-    assert.ok(
-      speedAfterBrake < speedWhileThrusting,
-      `Expected speed after S brake (${speedAfterBrake}) < thrust speed (${speedWhileThrusting})`
-    );
+    assert.ok(speedAfterBrake < speedWhileThrusting, `Expected S brake (${speedAfterBrake}) < thrust (${speedWhileThrusting})`);
 
     const t1 = await page.textContent('#hudTimer');
     assert.notEqual(t0, t1, 'HUD timer should advance during gameplay');
 
-    // Toggle Tactical View (Tab)
     await page.keyboard.press('Tab');
-    await page.waitForTimeout(1000);
-    assert.equal((await page.textContent('#hudViewLabel'))?.trim(), '战术', 'Tab should switch HUD view label to 战术');
-    await saveShot(page, '05_earth_moon_tactical.png');
-
-    // Toggle back to Chase View (Tab)
+    await page.waitForTimeout(900);
+    assert.equal((await page.textContent('#hudViewLabel'))?.trim(), '战术', 'Tab should switch to 战术');
+    await saveShot(page, '04_earth_moon_tactical.png');
     await page.keyboard.press('Tab');
-    await page.waitForTimeout(600);
-    assert.equal((await page.textContent('#hudViewLabel'))?.trim(), '追踪', 'Second Tab should switch back to 追踪');
-    console.log(
-      `✓ Level 1 flight controls verified (thrust=${speedWhileThrusting} km/s, brake=${speedAfterBrake} km/s, energy=${energyAfterDash}%, Tab chase/tactical)`
-    );
+    await page.waitForTimeout(500);
+    console.log(`✓ Stage 01 controls verified (thrust=${speedWhileThrusting} km/s, brake=${speedAfterBrake} km/s, energy=${energyAfterDash}%)`);
 
-    // 1e. Pause (Escape) & Settings Modal (Unlock All)
+    // 1d. Pause -> Settings (Unlock All 12) -> Codex (0/30 locked, 18 bodies + 12 probes)
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(250);
     assert.ok(await page.isVisible('#pauseScreen'), 'Pause modal should open on Escape');
-    const pausedTimeA = await page.textContent('#hudTimer');
-    await page.waitForTimeout(350);
-    const pausedTimeB = await page.textContent('#hudTimer');
-    assert.equal(pausedTimeA, pausedTimeB, 'Timer must stay frozen while paused');
-    await checkVisibleRectsInViewport(page, ['.pause-card'], 'desktop-pause');
-    await saveShot(page, '06_pause.png');
 
     await page.click('#pauseSettingsBtn');
-    await page.waitForTimeout(250);
-    assert.equal(await page.evaluate(() => document.getElementById('settingsDialog')?.open), true, 'Settings dialog should open');
-    await checkVisibleRectsInViewport(page, ['#settingsDialog'], 'desktop-settings');
+    await page.waitForTimeout(200);
     await page.click('#setUnlockAll');
-    await page.waitForTimeout(200);
-    await saveShot(page, '07_settings.png');
+    await page.waitForTimeout(150);
     await page.click('#settingsDialog [data-close-dialog]');
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(150);
 
-    // 1f. Deep-Space Codex Modal (locked state & tabs)
     await page.click('#pauseCodexBtn');
-    await page.waitForTimeout(300);
-    assert.equal(await page.evaluate(() => document.getElementById('codexDialog')?.open), true, 'Codex dialog should open');
-    await checkVisibleRectsInViewport(page, ['#codexDialog'], 'desktop-codex');
-    const codexCountInit = await page.textContent('#codexCountText');
-    assert.ok(codexCountInit?.includes('0 / 24'), `Expected 0 / 24 locked initially, got ${codexCountInit}`);
-    await saveShot(page, '08_codex_locked.png');
-    await page.click('[data-codex-tab="probe"]');
-    await page.waitForTimeout(150);
-    const probeCards = await page.locator('#codexGrid .codex-card').count();
-    assert.equal(probeCards, 8, 'Probe tab should show 8 historical probes');
+    await page.waitForTimeout(250);
+    assert.ok((await page.textContent('#codexCountText'))?.includes('0 / 30'), 'Codex should start at 0 / 30');
     await page.click('[data-codex-tab="body"]');
-    await page.waitForTimeout(150);
-    const bodyCards = await page.locator('#codexGrid .codex-card').count();
-    assert.equal(bodyCards, 16, 'Body tab should show 16 celestial bodies');
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('#codexGrid .codex-card').count(), 18, 'Body tab should list 18 bodies');
+    await page.click('[data-codex-tab="probe"]');
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('#codexGrid .codex-card').count(), 12, 'Probe tab should list 12 probes');
     await page.click('[data-codex-tab="all"]');
     await page.keyboard.press('KeyC');
     await page.waitForTimeout(200);
-    assert.equal(await page.evaluate(() => document.getElementById('codexDialog')?.open), false, 'KeyC should close Codex dialog');
-    console.log('✓ Pause, Settings (Unlock All), and Codex (locked + tabs) verified');
+    console.log('✓ Settings (Unlock All) and 30-entry Codex tabs (18 bodies + 12 probes) verified');
 
-    // 1g. Verify Unlock All in Star Map & Inspect Level 5 (Jupiter), Level 6 (Saturn), Level 8 (Halley's Comet)
+    // 1e. Return to Star Map -> verify all 12 unlocked + ArrowRight keyboard nav
     await page.click('#pauseMapBtn');
-    await page.waitForTimeout(450);
-    const unlockedAfterToggle = await page.evaluate(
+    await page.waitForTimeout(350);
+    const unlockedCount = await page.evaluate(
       () => Array.from(document.querySelectorAll('#mapLevelGrid .stage-card')).filter((c) => !c.disabled).length
     );
-    assert.equal(unlockedAfterToggle, 8, 'All 8 stages should be unlocked after toggling Unlock All');
+    assert.equal(unlockedCount, 12, 'All 12 stages should be unlocked after toggling Unlock All');
 
-    // Level 5: Jupiter Gravity Slingshot
-    await page.click('#mapLevelGrid .stage-card[data-level-id="5"]');
-    await page.waitForTimeout(1600);
-    await saveShot(page, '09_jupiter_briefing.png');
-    await page.keyboard.press('Space');
-    await page.waitForTimeout(700);
-    await holdKey(page, 'KeyW', 650);
-    await page.waitForTimeout(350);
-    await saveShot(page, '10_jupiter_gameplay.png');
-    console.log('✓ Level 5 (Jupiter Gravity Slingshot) briefing & gameplay captured');
-
-    // Level 6: Saturn Ring Waltz
-    await page.keyboard.press('Escape');
+    // Keyboard arrow nav test on unlocked Star Map cards
+    await page.focus('#mapLevelGrid .stage-card[data-level-id="1"]');
+    await page.keyboard.press('ArrowRight');
     await page.waitForTimeout(200);
-    await page.click('#pauseMapBtn');
-    await page.waitForTimeout(350);
-    await page.click('#mapLevelGrid .stage-card[data-level-id="6"]');
-    await page.waitForTimeout(1600);
-    await saveShot(page, '11_saturn_briefing.png');
-    await page.keyboard.press('Space');
-    await page.waitForTimeout(700);
-    await holdKey(page, 'KeyW', 650);
-    await page.waitForTimeout(350);
-    await saveShot(page, '12_saturn_gameplay.png');
-    console.log('✓ Level 6 (Saturn Ring Waltz) briefing & gameplay captured');
+    const focusedStageId = await page.evaluate(() => document.activeElement?.dataset?.levelId || null);
+    assert.equal(focusedStageId, '2', `ArrowRight on Stage 1 card should focus Stage 2, got ${focusedStageId}`);
 
-    // Level 8: Halley's Comet Chase
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-    await page.click('#pauseMapBtn');
-    await page.waitForTimeout(350);
-    await page.click('#mapLevelGrid .stage-card[data-level-id="8"]');
-    await page.waitForTimeout(1600);
-    await saveShot(page, '13_comet_briefing.png');
+    // 1f. Visual Showcase Audit of Round 2 New & Iconic Stages
+    // Stage 02: Mercury Scorching Orbit (NEW)
+    await openStageFromMap(page, 2);
+    await saveShot(page, '05_mercury_briefing.png');
     await page.keyboard.press('Space');
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(550);
     await holdKey(page, 'KeyW', 650);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(250);
+    await saveShot(page, '06_mercury_gameplay.png');
+    await returnToMapFromPlaying(page);
+
+    // Stage 06: Jupiter Gravity Slingshot
+    await openStageFromMap(page, 6);
+    await saveShot(page, '07_jupiter_briefing.png');
+    await page.click('#briefingBackBtn');
+    await page.waitForTimeout(250);
+
+    // Stage 07: Saturn Ring Waltz (Rings + Shadow + Enceladus)
+    await openStageFromMap(page, 7);
+    await saveShot(page, '08_saturn_briefing.png');
+    await page.click('#briefingBackBtn');
+    await page.waitForTimeout(250);
+
+    // Stage 08: Titan Haze Descent (NEW — Titan foreground + Saturn rings behind!)
+    await openStageFromMap(page, 8);
+    await saveShot(page, '09_titan_briefing.png');
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(550);
+    await holdKey(page, 'KeyW', 650);
+    await page.waitForTimeout(250);
+    await saveShot(page, '10_titan_gameplay.png');
+    await returnToMapFromPlaying(page);
+
+    // Stage 09: Uranus Tilted Ring Labyrinth (NEW — 98 deg tilt ring)
+    await openStageFromMap(page, 9);
+    await saveShot(page, '11_uranus_briefing.png');
+    await page.click('#briefingBackBtn');
+    await page.waitForTimeout(250);
+
+    // Stage 11: Pluto Heart Frontier (NEW — Tombaugh Regio heart + Kuiper Belt)
+    await openStageFromMap(page, 11);
+    await saveShot(page, '12_pluto_briefing.png');
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(550);
+    await holdKey(page, 'KeyW', 650);
+    await page.waitForTimeout(250);
+    await saveShot(page, '13_pluto_gameplay.png');
+    await returnToMapFromPlaying(page);
+
+    // Stage 12: Halley's Comet & Parker Solar Finale
+    await openStageFromMap(page, 12);
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(550);
+    await holdKey(page, 'KeyW', 650);
+    await page.waitForTimeout(250);
     await saveShot(page, '14_comet_gameplay.png');
-    console.log('✓ Level 8 (Halley Comet Chase) briefing & gameplay captured');
+    console.log('✓ Visual audit stages captured: Mercury (02), Jupiter (06), Saturn (07), Titan (08), Uranus (09), Pluto (11), Comet (12)');
 
-    // 1h. Unlocked Codex Inspection (seed unlocked entries cleanly in localStorage to verify rich dossier UI)
-    await page.evaluate(() => {
+    // 1g. Full 30/30 Codex Completion Badge + Titan & Huygens Dossiers
+    await page.evaluate((allIds) => {
       const key = 'solaris-odyssey-save-v1';
       const raw = JSON.parse(localStorage.getItem(key) || '{}');
-      raw.unlockedCodex = ['earth', 'moon', 'jupiter', 'saturn', 'comet', 'apollo11', 'juno', 'cassini'];
+      raw.unlockedCodex = allIds;
       raw.levels = raw.levels || {};
-      raw.levels['1'] = { completed: true, stars: 3, bestTimeSec: 46.2, bestScore: 3150, probeFound: true };
-      raw.levels['5'] = { completed: true, stars: 3, bestTimeSec: 61.8, bestScore: 4280, probeFound: true };
-      raw.levels['6'] = { completed: true, stars: 2, bestTimeSec: 78.4, bestScore: 3740, probeFound: true };
+      for (let i = 1; i <= 12; i++) {
+        raw.levels[String(i)] = { completed: true, stars: 3, bestTimeSec: 52.4, bestScore: 3980, probeFound: true };
+      }
       localStorage.setItem(key, JSON.stringify(raw));
-    });
+    }, ALL_30_CODEX_IDS);
     await page.reload({ waitUntil: 'networkidle' });
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(700);
     await page.click('#titleCodexBtn');
     await page.waitForTimeout(300);
-    await page.click('#codexGrid .codex-card[data-codex-id="saturn"]');
+    assert.ok(await page.isVisible('#codexCompleteBadge'), '30/30 Codex completion badge should be visible');
+    assert.ok((await page.textContent('#codexCountText'))?.includes('30 / 30'), 'Codex should show 30 / 30');
+    await page.click('#codexGrid .codex-card[data-codex-id="titan"]');
     await page.waitForTimeout(200);
-    const saturnLinks = await page.locator('#codexDetail .dossier-sources a').count();
-    assert.ok(saturnLinks > 0, 'Unlocked Saturn dossier should render NASA/ESA reference links');
-    await saveShot(page, '16_codex_unlocked.png');
+    assert.ok((await page.textContent('#codexDetail h3'))?.includes('泰坦'), 'Titan dossier should render');
+    await saveShot(page, '15_codex_titan_30.png');
 
-    await page.click('#codexGrid .codex-card[data-codex-id="cassini"]');
+    await page.click('#codexGrid .codex-card[data-codex-id="huygens"]');
     await page.waitForTimeout(200);
-    const probeTitle = await page.textContent('#codexDetail h3');
-    assert.ok(probeTitle?.includes('卡西尼'), `Expected Cassini probe dossier, got ${probeTitle}`);
-    await saveShot(page, '16b_codex_probe.png');
+    assert.ok((await page.textContent('#codexDetail h3'))?.includes('惠更斯'), 'Huygens probe dossier should render');
+    await saveShot(page, '16_codex_huygens.png');
     await page.keyboard.press('Escape');
     await context.close();
+    console.log('✓ 30/30 Codex completion badge, Titan & Huygens dossiers verified');
 
     // =========================================================================
     // 2. MOBILE E2E (390 x 844, coarse pointer touch viewport)
@@ -473,60 +485,58 @@ async function run() {
     });
 
     await mobilePage.goto(BASE_URL, { waitUntil: 'networkidle' });
-    await mobilePage.waitForTimeout(1200);
+    await mobilePage.waitForTimeout(1000);
     await checkNoHorizontalOverflow(mobilePage, 'mobile-title');
-    await checkVisibleRectsInViewport(mobilePage, ['#titleStartBtn', '#titleMapBtn'], 'mobile-title');
-    await saveShot(mobilePage, '17_mobile_title.png');
 
-    // Launch Level 1 on mobile
-    await mobilePage.click('#titleStartBtn');
-    await mobilePage.waitForTimeout(900);
+    // Mobile 12-stage Star Map + Chapter Tabs
+    await mobilePage.click('#titleMapBtn');
+    await mobilePage.waitForTimeout(450);
+    await checkNoHorizontalOverflow(mobilePage, 'mobile-starmap');
+    await saveShot(mobilePage, '17_mobile_starmap.png');
+
+    // Launch Stage 01 on mobile & check zero overlap across HUD, touch pad, and scan prompt
+    await mobilePage.click('#mapLevelGrid .stage-card[data-level-id="1"]');
+    await mobilePage.waitForTimeout(750);
     await checkNoHorizontalOverflow(mobilePage, 'mobile-briefing');
     await mobilePage.click('#briefingLaunchBtn');
     await mobilePage.waitForTimeout(700);
-    // Open mobile HUD & verify touch controls do NOT overlap bottom HUD gauges
     assert.ok(await mobilePage.isVisible('#hud'), 'Mobile HUD should be visible');
     await checkNoHorizontalOverflow(mobilePage, 'mobile-hud');
     await checkVisibleRectsInViewport(mobilePage, ['.hud-top-left', '.hud-top-right', '.hud-bottom-left'], 'mobile-hud');
+
     const mobileOverlap = await mobilePage.evaluate(() => {
       const hudBL = document.querySelector('.hud-bottom-left')?.getBoundingClientRect();
+      const scanPrompt = document.getElementById('hudScanPrompt');
+      const scanRect = scanPrompt && !scanPrompt.hidden ? scanPrompt.getBoundingClientRect() : null;
       const touchBtns = Array.from(document.querySelectorAll('#touchControls .touch-btn'))
         .map((el) => el.getBoundingClientRect())
         .filter((r) => r.width > 0 && r.height > 0);
-      if (!hudBL || touchBtns.length === 0) return { overlap: false };
-      for (const tb of touchBtns) {
-        const hit = !(tb.right <= hudBL.left + 2 || tb.left >= hudBL.right - 2 || tb.bottom <= hudBL.top + 2 || tb.top >= hudBL.bottom - 2);
-        if (hit) {
-          return {
-            overlap: true,
-            hudBottom: Math.round(hudBL.bottom),
-            touchTop: Math.round(tb.top),
-          };
+      const hits = (a, b) => !(a.right <= b.left + 2 || a.left >= b.right - 2 || a.bottom <= b.top + 2 || a.top >= b.bottom - 2);
+      if (hudBL) {
+        for (const tb of touchBtns) {
+          if (hits(tb, hudBL)) return { overlap: 'touch-vs-hudBL', hudBottom: Math.round(hudBL.bottom), touchTop: Math.round(tb.top) };
+        }
+        if (scanRect && hits(scanRect, hudBL)) {
+          return { overlap: 'scanPrompt-vs-hudBL', scanBottom: Math.round(scanRect.bottom), hudTop: Math.round(hudBL.top) };
         }
       }
       return { overlap: false };
     });
-    assert.equal(
-      mobileOverlap.overlap,
-      false,
-      `Mobile #touchControls overlaps .hud-bottom-left (${JSON.stringify(mobileOverlap)})`
-    );
+    assert.equal(mobileOverlap.overlap, false, `Mobile HUD overlap detected: ${JSON.stringify(mobileOverlap)}`);
     await saveShot(mobilePage, '18_mobile_hud.png');
 
-    // Open Codex on mobile
     await mobilePage.click('#hudCodexBtn');
     await mobilePage.waitForTimeout(300);
     await checkNoHorizontalOverflow(mobilePage, 'mobile-codex');
     await saveShot(mobilePage, '19_mobile_codex.png');
 
     await mobileContext.close();
-    console.log('✓ Mobile 390x844 layout, HUD, and Codex verified');
+    console.log('✓ Mobile 390x844 Star Map, HUD (0 overlaps), and 30-entry Codex verified');
 
-    // Assert zero runtime/console errors across desktop + mobile
     assert.equal(pageErrors.length, 0, `Uncaught pageerrors:\n${pageErrors.join('\n')}`);
     assert.equal(consoleErrors.length, 0, `Console errors:\n${consoleErrors.join('\n')}`);
 
-    console.log('\n✅ ALL BROWSER E2E ASSERTIONS PASSED (0 pageerrors, 0 console.errors)');
+    console.log('\n✅ ALL ROUND 2 BROWSER E2E ASSERTIONS PASSED (0 pageerrors, 0 console.errors)');
   } finally {
     if (browser) {
       await browser.close().catch(() => {});

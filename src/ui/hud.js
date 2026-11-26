@@ -41,6 +41,8 @@ function readCoords(obj) {
   return null;
 }
 
+const VALID_TONES = new Set(['gold', 'cyan', 'violet', 'coral', 'emerald']);
+
 export function createHud(callbacks = {}) {
   const hudRoot = document.getElementById('hud');
   const stageBadgeEl = document.getElementById('hudStageBadge');
@@ -53,7 +55,10 @@ export function createHud(callbacks = {}) {
   const timerEl = document.getElementById('hudTimer');
   const recTimeEl = document.getElementById('hudRecTime');
   const scoreEl = document.getElementById('hudScore');
+  const comboWrapEl = document.getElementById('hudComboWrap');
   const comboEl = document.getElementById('hudCombo');
+  const comboBarWrapEl = document.getElementById('hudComboBarWrap');
+  const comboBarEl = document.getElementById('hudComboBar');
 
   const viewBtn = document.getElementById('hudViewBtn');
   const viewLabelEl = document.getElementById('hudViewLabel');
@@ -78,6 +83,7 @@ export function createHud(callbacks = {}) {
   const keyHintEl = document.getElementById('hudKeyHint');
   const scanPromptEl = document.getElementById('hudScanPrompt');
   const targetPointersEl = document.getElementById('targetPointers');
+  const floatingCalloutsEl = document.getElementById('floatingCallouts');
   const phaseBannerEl = document.getElementById('phaseBanner');
   const phaseBannerTitleEl = document.getElementById('phaseBannerTitle');
   const phaseBannerSubtitleEl = document.getElementById('phaseBannerSubtitle');
@@ -158,6 +164,65 @@ export function createHud(callbacks = {}) {
     return entry;
   }
 
+  // Pooled 3D -> 2D floating callout DOM nodes (ring buffer, max 12 active)
+  const MAX_CALLOUTS = 12;
+  const calloutPool = [];
+  let calloutCursor = 0;
+
+  function ensureCalloutNode(index) {
+    if (calloutPool[index]) return calloutPool[index];
+    const el = document.createElement('div');
+    el.className = 'floating-callout tone-cyan';
+    el.hidden = true;
+    floatingCalloutsEl?.appendChild(el);
+    const entry = { el, timer: null };
+    calloutPool[index] = entry;
+    return entry;
+  }
+
+  function clearCallouts() {
+    for (const c of calloutPool) {
+      if (c.timer) {
+        clearTimeout(c.timer);
+        c.timer = null;
+      }
+      c.el.hidden = true;
+    }
+  }
+
+  function spawnCallout(screenX, screenY, text, tone = 'cyan') {
+    if (!floatingCalloutsEl || !visible || !text) return;
+    if (!Number.isFinite(screenX) || !Number.isFinite(screenY)) return;
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const x = Math.max(58, Math.min(vw - 58, screenX));
+    const y = Math.max(70, Math.min(vh - 76, screenY));
+    const safeTone = VALID_TONES.has(tone) ? tone : 'cyan';
+
+    const entry = ensureCalloutNode(calloutCursor);
+    calloutCursor = (calloutCursor + 1) % MAX_CALLOUTS;
+
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+
+    entry.el.hidden = false;
+    entry.el.className = `floating-callout tone-${safeTone}`;
+    entry.el.textContent = String(text);
+    entry.el.style.left = `${Math.round(x)}px`;
+    entry.el.style.top = `${Math.round(y)}px`;
+    entry.el.style.animation = 'none';
+    void entry.el.offsetWidth;
+    entry.el.style.animation = '';
+
+    entry.timer = setTimeout(() => {
+      entry.el.hidden = true;
+      entry.timer = null;
+    }, 960);
+  }
+
   // State caches to prevent redundant DOM writes every frame
   let visible = false;
   let lastStageId = null;
@@ -192,6 +257,7 @@ export function createHud(callbacks = {}) {
     if (hudRoot) hudRoot.hidden = !visible;
     if (!visible) {
       clearPointers();
+      clearCallouts();
       if (phaseBannerEl) phaseBannerEl.hidden = true;
       if (scanPromptEl) scanPromptEl.hidden = true;
     } else {
@@ -226,7 +292,7 @@ export function createHud(callbacks = {}) {
     }
   }
 
-  function updateShieldSegments(shield, maxShield, timeSinceDamage) {
+  function updateShieldSegments(shield, maxShield, regenProgress, timeSinceDamage) {
     if (!shieldBarsEl) return;
     const maxS = Math.max(1, Math.round(Number(maxShield) || 3));
     const curS = Math.max(0, Math.min(maxS, Math.round(Number(shield) || 0)));
@@ -243,11 +309,24 @@ export function createHud(callbacks = {}) {
     }
 
     const segs = shieldBarsEl.children;
-    const isRegen = curS < maxS && (Number(timeSinceDamage) || 0) > 1.5;
+    const regen01 = Number.isFinite(regenProgress)
+      ? Math.max(0, Math.min(1, regenProgress))
+      : curS < maxS && (Number(timeSinceDamage) || 0) > 1.5
+        ? Math.min(1, (Number(timeSinceDamage) - 1.5) / 5)
+        : 0;
+    const isRegen = curS < maxS && regen01 > 0.01;
+
     for (let i = 0; i < segs.length; i++) {
-      segs[i].classList.toggle('active', i < curS);
+      const active = i < curS;
+      const regenThis = isRegen && i === curS;
+      segs[i].classList.toggle('active', active);
       segs[i].classList.toggle('is-low', curS === 1);
-      segs[i].classList.toggle('is-regen', isRegen && i === curS);
+      segs[i].classList.toggle('is-regen', regenThis);
+      if (regenThis) {
+        segs[i].style.setProperty('--regen', `${Math.round(regen01 * 100)}%`);
+      } else {
+        segs[i].style.removeProperty('--regen');
+      }
     }
 
     if (curS !== lastShield && shieldValEl) {
@@ -495,7 +574,6 @@ export function createHud(callbacks = {}) {
 
       if (inBounds) continue;
 
-      // Direction vector from screen center to target projection
       let dx = proj.x - cx;
       let dy = proj.y - cy;
       if (proj.inFront === false) {
@@ -507,7 +585,6 @@ export function createHud(callbacks = {}) {
       const ux = dx / len;
       const uy = dy / len;
 
-      // Clamp to safe inner viewport rectangle
       const halfW = Math.max(60, cx - padX);
       const halfHTop = Math.max(60, cy - padTop);
       const halfHBot = Math.max(60, cy - padBottom);
@@ -532,13 +609,11 @@ export function createHud(callbacks = {}) {
       node.label.textContent = item.label;
       node.dist.textContent = distText;
 
-      // Keep the entire pill strictly inside viewport bounds using its real width
       const pillHalfW = Math.min(104, Math.max(58, (node.el.offsetWidth || 160) * 0.5 + 8));
       const pillHalfH = 16;
       px = Math.max(pillHalfW + 8, Math.min(vw - pillHalfW - 8, px));
       py = Math.max(padTop, Math.min(vh - padBottom, py));
 
-      // Keep clear of the bottom-left HUD instrument cluster
       if (blAvoidRight > 0 && px - pillHalfW < blAvoidRight && py + pillHalfH > blAvoidTop) {
         if (blAvoidTop - pillHalfH - 8 >= padTop) {
           py = blAvoidTop - pillHalfH - 8;
@@ -547,7 +622,6 @@ export function createHud(callbacks = {}) {
         }
       }
 
-      // Gently nudge apart if two pointers overlap closely
       for (const prev of placed) {
         if (Math.abs(px - prev.x) < 130 && Math.abs(py - prev.y) < 30) {
           py = py >= prev.y ? Math.min(vh - padBottom, prev.y + 32) : Math.max(padTop, prev.y - 32);
@@ -574,7 +648,9 @@ export function createHud(callbacks = {}) {
       lastStageId = level.id;
       if (stageBadgeEl) stageBadgeEl.textContent = String(level.id).padStart(2, '0');
       if (stageNameEl) stageNameEl.textContent = level.title || level.name || '';
-      if (recTimeEl) recTimeEl.textContent = `/ ${formatShortTime(snapshot.recommendedTimeSec ?? level.recommendedTimeSec)}`;
+      if (recTimeEl) {
+        recTimeEl.textContent = `/ ${formatShortTime(snapshot.recommendedTimeSec ?? level.recommendedTimeSec)}`;
+      }
     }
 
     const totalPhases = snapshot.totalPhases ?? level?.phases?.length ?? 1;
@@ -621,11 +697,25 @@ export function createHud(callbacks = {}) {
       timerEl.classList.toggle('is-over', elapsed > rec);
     }
 
-    if (scoreEl) scoreEl.textContent = Math.max(0, Math.round(Number(snapshot.score) || 0)).toLocaleString('en-US');
+    if (scoreEl) {
+      scoreEl.textContent = Math.max(0, Math.round(Number(snapshot.score) || 0)).toLocaleString('en-US');
+    }
+
+    // Combo badge + slim decay bar
+    const combo = Number(snapshot.combo) || 0;
+    const showCombo = combo > 1;
+    if (comboWrapEl) comboWrapEl.hidden = !showCombo;
     if (comboEl) {
-      const combo = Number(snapshot.combo) || 0;
-      comboEl.hidden = combo <= 1;
-      if (combo > 1) comboEl.textContent = `×${combo}`;
+      comboEl.hidden = !showCombo;
+      if (showCombo) comboEl.textContent = `×${combo}`;
+    }
+    if (comboBarWrapEl && comboBarEl && showCombo) {
+      const hasTimer = Number.isFinite(snapshot.comboTimer01);
+      comboBarWrapEl.hidden = !hasTimer;
+      if (hasTimer) {
+        const pct = Math.max(0, Math.min(100, Math.round(snapshot.comboTimer01 * 100)));
+        comboBarEl.style.width = `${pct}%`;
+      }
     }
 
     // Audio & Camera toolbar states
@@ -647,7 +737,8 @@ export function createHud(callbacks = {}) {
     const ship = snapshot.ship || {};
     const shield = ship.shield ?? ship.shields ?? 3;
     const maxShield = ship.maxShield ?? 3;
-    updateShieldSegments(shield, maxShield, ship.timeSinceDamage);
+    const regenProgress = snapshot.shieldRegenProgress ?? ship.shieldRegenProgress;
+    updateShieldSegments(shield, maxShield, regenProgress, ship.timeSinceDamage);
 
     const energy = Math.max(0, Number(ship.energy ?? ship.warpEnergy ?? 100));
     const maxEnergy = Math.max(1, Number(ship.maxEnergy ?? 100));
@@ -701,7 +792,6 @@ export function createHud(callbacks = {}) {
     phaseBannerTitleEl.textContent = title || '';
     if (phaseBannerSubtitleEl) phaseBannerSubtitleEl.textContent = subtitle || 'MISSION PHASE';
     phaseBannerEl.hidden = false;
-    // Replay entrance animation cleanly
     const inner = phaseBannerEl.querySelector('.phase-banner-inner');
     if (inner) {
       inner.style.animation = 'none';
@@ -735,6 +825,7 @@ export function createHud(callbacks = {}) {
   return {
     setVisible,
     update,
+    spawnCallout,
     showPhaseBanner,
     showToast,
     flashDamage,

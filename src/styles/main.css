@@ -597,8 +597,8 @@ a:focus-visible {
    ========================================================================== */
 
 .screen-map {
-  padding: clamp(14px, 2.5vw, 28px);
-  background: radial-gradient(circle at 50% 35%, rgba(8, 14, 34, 0.45) 0%, rgba(4, 6, 15, 0.78) 100%);
+  padding: clamp(12px, 2vw, 22px);
+  background: radial-gradient(circle at 50% 35%, rgba(8, 14, 34, 0.36) 0%, rgba(4, 6, 15, 0.72) 100%);
   overflow-y: auto;
 }
 
@@ -608,16 +608,69 @@ a:focus-visible {
   margin: auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
 }
 
 .map-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 14px 18px;
+  gap: 14px;
+  padding: 12px 16px;
   flex-wrap: wrap;
+}
+
+.map-chapter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  flex-wrap: wrap;
+}
+
+.map-chapter-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chapter-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: rgba(12, 20, 44, 0.52);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.18s ease;
+}
+
+.chapter-tab:hover {
+  border-color: var(--border-bright);
+  color: var(--text-primary);
+}
+
+.chapter-tab.active {
+  color: #161004;
+  background: linear-gradient(135deg, #ffebc2, var(--gold));
+  border-color: rgba(255, 240, 204, 0.72);
+  box-shadow: 0 0 16px rgba(255, 212, 138, 0.25);
+}
+
+.map-preview-note {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .map-header-left,
@@ -692,30 +745,55 @@ a:focus-visible {
   z-index: 1;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  gap: 11px;
 }
 
 .stage-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 11px;
-  padding: 16px;
+  gap: 8px;
+  padding: 13px 14px;
   text-align: left;
   color: var(--text-primary);
-  background: linear-gradient(166deg, rgba(16, 25, 56, 0.78) 0%, rgba(8, 12, 28, 0.84) 100%);
-  backdrop-filter: blur(16px) saturate(130%);
-  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  background: linear-gradient(166deg, rgba(16, 25, 56, 0.74) 0%, rgba(8, 12, 28, 0.82) 100%);
+  backdrop-filter: blur(15px) saturate(130%);
+  -webkit-backdrop-filter: blur(15px) saturate(130%);
   border: 1px solid var(--border-hairline);
-  border-radius: 16px;
+  border-radius: 15px;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 12px 30px rgba(2, 4, 14, 0.46);
+    0 10px 26px rgba(2, 4, 14, 0.44);
   cursor: pointer;
   transition:
-    transform 0.22s var(--ease-out),
-    border-color 0.22s ease,
-    box-shadow 0.22s ease;
+    transform 0.2s var(--ease-out),
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.stage-card.is-previewing:not(.is-locked) {
+  border-color: var(--stage-accent, var(--cyan));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 14px 32px rgba(2, 4, 14, 0.58),
+    0 0 22px var(--stage-accent-soft, rgba(103, 232, 249, 0.22));
+}
+
+.stage-head-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.stage-chapter-pill {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(170, 200, 255, 0.08);
+  border: 1px solid rgba(170, 200, 255, 0.14);
 }
 
 .stage-card::before {
@@ -807,6 +885,21 @@ a:focus-visible {
   border: 1.5px solid rgba(153, 246, 228, 0.72);
   transform: rotate(74deg);
   pointer-events: none;
+}
+
+.orb-titan {
+  background: radial-gradient(circle at 34% 30%, #fff0c8 0%, #e6a95c 45%, #7c4714 100%) !important;
+  box-shadow:
+    inset -5px -6px 12px rgba(42, 18, 2, 0.62),
+    0 0 18px rgba(230, 169, 92, 0.54),
+    0 0 4px rgba(255, 214, 140, 0.6) !important;
+}
+
+.orb-enceladus {
+  background: radial-gradient(circle at 32% 28%, #ffffff 0%, #dcf4ff 48%, #6d90ab 100%) !important;
+  box-shadow:
+    inset -4px -5px 10px rgba(24, 52, 78, 0.45),
+    0 0 18px rgba(165, 243, 252, 0.56) !important;
 }
 
 .stage-card-body h3 {
@@ -1278,15 +1371,41 @@ a:focus-visible {
   background: var(--border-subtle);
 }
 
+.hud-combo-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  align-self: center;
+}
+
 .hud-combo-badge {
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 700;
+  line-height: 1.25;
   padding: 1px 6px;
   border-radius: var(--radius-pill);
   color: #161004;
   background: var(--gold);
   box-shadow: 0 0 10px var(--gold-glow);
+}
+
+.hud-combo-meter {
+  width: 100%;
+  min-width: 24px;
+  height: 2.5px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 212, 138, 0.22);
+  overflow: hidden;
+}
+
+.hud-combo-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--gold-deep), #fff3cc);
+  transition: width 0.08s linear;
 }
 
 .hud-tools {
@@ -1417,6 +1536,8 @@ a:focus-visible {
 }
 
 .shield-seg {
+  position: relative;
+  overflow: hidden;
   height: 7px;
   border-radius: 4px;
   background: rgba(170, 200, 255, 0.12);
@@ -1437,8 +1558,19 @@ a:focus-visible {
 }
 
 .shield-seg.is-regen {
-  background: linear-gradient(90deg, rgba(103, 232, 249, 0.4), rgba(103, 232, 249, 0.15));
-  border-color: rgba(103, 232, 249, 0.38);
+  background: rgba(103, 232, 249, 0.1);
+  border-color: rgba(103, 232, 249, 0.42);
+}
+
+.shield-seg.is-regen::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--regen, 35%);
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.55), rgba(165, 243, 252, 0.92));
+  box-shadow: 0 0 8px var(--cyan-glow);
+  transition: width 0.1s linear;
 }
 
 .energy-track {
@@ -1805,6 +1937,87 @@ a:focus-visible {
 }
 
 /* ==========================================================================
+   3D -> 2D Floating Action Callouts
+   ========================================================================== */
+
+#floatingCallouts {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.floating-callout {
+  position: fixed;
+  top: 0;
+  left: 0;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(6, 10, 24, 0.74);
+  border: 1px solid rgba(103, 232, 249, 0.45);
+  color: var(--cyan);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  text-shadow: 0 0 12px rgba(103, 232, 249, 0.45);
+  box-shadow: 0 6px 18px rgba(2, 4, 14, 0.45);
+  will-change: transform, opacity;
+  animation: calloutRise 0.94s var(--ease-out) forwards;
+}
+
+.floating-callout.tone-gold {
+  color: var(--gold-bright);
+  border-color: rgba(255, 212, 138, 0.58);
+  text-shadow: 0 0 12px var(--gold-glow);
+}
+
+.floating-callout.tone-cyan {
+  color: var(--cyan);
+  border-color: rgba(103, 232, 249, 0.54);
+  text-shadow: 0 0 12px var(--cyan-glow);
+}
+
+.floating-callout.tone-violet {
+  color: var(--violet);
+  border-color: rgba(196, 181, 253, 0.62);
+  text-shadow: 0 0 12px var(--violet-glow);
+}
+
+.floating-callout.tone-coral {
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.62);
+  text-shadow: 0 0 12px var(--coral-glow);
+}
+
+.floating-callout.tone-emerald {
+  color: var(--emerald);
+  border-color: rgba(110, 231, 183, 0.58);
+  text-shadow: 0 0 12px var(--emerald-glow);
+}
+
+@keyframes calloutRise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -20%) scale(0.88);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -62%) scale(1.04);
+  }
+  75% {
+    opacity: 0.95;
+    transform: translate(-50%, -135%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -185%) scale(0.96);
+  }
+}
+
+/* ==========================================================================
    5 & 6. Pause & Result Modal Overlays
    ========================================================================== */
 
@@ -2002,6 +2215,19 @@ a:focus-visible {
   background: var(--gold);
 }
 
+.result-milestone {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(255, 212, 138, 0.2), rgba(103, 232, 249, 0.1));
+  border: 1px solid rgba(255, 212, 138, 0.56);
+  color: var(--gold-bright);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  box-shadow: 0 0 22px rgba(255, 212, 138, 0.18);
+}
+
 .result-actions {
   display: flex;
   align-items: center;
@@ -2110,7 +2336,25 @@ a:focus-visible {
 .codex-header-right {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.codex-complete-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #161004;
+  background: linear-gradient(135deg, #fff2cc, var(--gold));
+  border: 1px solid rgba(255, 246, 214, 0.8);
+  box-shadow: 0 0 18px var(--gold-glow);
+  white-space: nowrap;
 }
 
 .codex-progress-wrap {
@@ -2798,6 +3042,19 @@ input[type="range"] {
     padding: 12px 14px;
   }
 
+  .map-preview-note {
+    display: none;
+  }
+
+  .map-chapter-bar {
+    padding: 7px 9px;
+  }
+
+  .chapter-tab {
+    padding: 5px 10px;
+    font-size: 11.5px;
+  }
+
   /* Compact mobile HUD */
   .hud-top-left {
     top: 10px;
@@ -3030,4 +3287,16 @@ body.reduced-motion *::after {
 
 body.reduced-motion .radar-scan-sweep {
   display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floating-callout {
+    animation: none !important;
+    transform: translate(-50%, -100%);
+  }
+}
+
+body.reduced-motion .floating-callout {
+  animation: none !important;
+  transform: translate(-50%, -100%);
 }

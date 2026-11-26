@@ -39,10 +39,16 @@ function safeCloseDialog(dialog) {
   }
 }
 
-function getRingClass(id) {
+function getOrbModifierClass(id) {
   if (id === 'saturn') return 'has-ring';
   if (id === 'uranus') return 'has-tilt-ring';
+  if (id === 'titan') return 'orb-titan';
+  if (id === 'enceladus') return 'orb-enceladus';
   return '';
+}
+
+function formatStageCode(num) {
+  return String(Math.max(1, Number(num) || 1)).padStart(2, '0');
 }
 
 export function createCodexAndModals(callbacks = {}) {
@@ -52,6 +58,7 @@ export function createCodexAndModals(callbacks = {}) {
   const allDialogs = [codexDialog, settingsDialog, helpDialog].filter(Boolean);
 
   // Codex elements
+  const codexCompleteBadge = document.getElementById('codexCompleteBadge');
   const codexCountText = document.getElementById('codexCountText');
   const codexProgressBar = document.getElementById('codexProgressBar');
   const codexCountAll = document.getElementById('codexCountAll');
@@ -113,7 +120,7 @@ export function createCodexAndModals(callbacks = {}) {
     });
   });
 
-  // Tab counts
+  // Dynamic tab counts (30 total = 18 bodies + 12 probes)
   if (codexCountAll) codexCountAll.textContent = String(ALL_CODEX.length);
   if (codexCountBodies) codexCountBodies.textContent = String(BODIES.length);
   if (codexCountProbes) codexCountProbes.textContent = String(PROBES.length);
@@ -150,6 +157,9 @@ export function createCodexAndModals(callbacks = {}) {
       const pct = total > 0 ? Math.round((unlockedCount / total) * 100) : 0;
       codexProgressBar.style.width = `${pct}%`;
     }
+    if (codexCompleteBadge) {
+      codexCompleteBadge.hidden = !(total > 0 && unlockedCount >= total);
+    }
   }
 
   function renderCodexGrid() {
@@ -179,7 +189,7 @@ export function createCodexAndModals(callbacks = {}) {
         orb.className = 'codex-orb is-probe-badge';
         orb.textContent = '◆';
       } else {
-        orb.className = 'codex-orb';
+        orb.className = `codex-orb ${getOrbModifierClass(item.id)}`.trim();
         orb.style.setProperty('--orb-color', item.color || '#67e8f9');
         orb.style.setProperty('--orb-dark', item.darkColor || '#111d3a');
       }
@@ -198,9 +208,7 @@ export function createCodexAndModals(callbacks = {}) {
 
       const sub = document.createElement('div');
       sub.className = 'codex-card-sub';
-      sub.textContent = unlocked
-        ? item.en || ''
-        : `在第 ${unlockStage} 关探索解锁`;
+      sub.textContent = unlocked ? item.en || '' : `在第 ${unlockStage} 关探索解锁`;
 
       card.append(top, title, sub);
       card.addEventListener('click', () => {
@@ -238,6 +246,7 @@ export function createCodexAndModals(callbacks = {}) {
     const unlocked = unlockedSet.has(item.id);
     const isProbe = item.category === 'probe';
     const unlockStage = item.unlockLevel ?? item.levelId ?? 1;
+    const stageCode = formatStageCode(unlockStage);
 
     if (!unlocked) {
       const panel = document.createElement('div');
@@ -256,8 +265,8 @@ export function createCodexAndModals(callbacks = {}) {
 
       const p = document.createElement('p');
       p.textContent = isProbe
-        ? `在第 ${unlockStage} 关的偏航星域中搜寻紫金色脉冲信号，飞近后按 Space 深空扫描即可解密这枚真实航天史彩蛋。`
-        : `完成第 ${unlockStage} 关星域测绘任务即可解锁该天体的 NASA JPL 完整物理参数、深空趣闻与探测史。`;
+        ? `在第 ${stageCode} 关的偏航星域中搜寻紫金色脉冲信号，飞近后按 Space 深空扫描即可解密这枚真实航天史彩蛋。`
+        : `完成第 ${stageCode} 关星域测绘任务即可解锁该天体的 NASA JPL 完整物理参数、深空趣闻与探测史。`;
 
       panel.append(icon, kicker, h3, p);
       codexDetail.appendChild(panel);
@@ -273,7 +282,7 @@ export function createCodexAndModals(callbacks = {}) {
       visual.className = 'dossier-visual is-probe';
       visual.innerHTML = PROBE_SVG;
     } else {
-      visual.className = `dossier-visual ${getRingClass(item.id)}`.trim();
+      visual.className = `dossier-visual ${getOrbModifierClass(item.id)}`.trim();
       visual.style.setProperty('--orb-color', item.color || '#67e8f9');
       visual.style.setProperty('--orb-dark', item.darkColor || '#0f1b38');
       visual.style.setProperty('--orb-glow', `${item.color || '#67e8f9'}66`);
@@ -283,8 +292,8 @@ export function createCodexAndModals(callbacks = {}) {
     const kicker = document.createElement('div');
     kicker.className = 'eyebrow';
     kicker.textContent = isProbe
-      ? `HISTORICAL PROBE · STAGE 0${unlockStage} RELIC`
-      : `NASA JPL ARCHIVE · STAGE 0${unlockStage}`;
+      ? `HISTORICAL PROBE · STAGE ${stageCode} RELIC`
+      : `NASA JPL ARCHIVE · STAGE ${stageCode}`;
 
     const h3 = document.createElement('h3');
     h3.textContent = item.name;
@@ -320,7 +329,7 @@ export function createCodexAndModals(callbacks = {}) {
     if (isProbe) {
       appendStat(dl, '任务年代', item.year);
       appendStat(dl, '主导航天机构', item.agency);
-      appendStat(dl, '彩蛋发现星域', `第 0${unlockStage} 关`);
+      appendStat(dl, '彩蛋发现星域', `第 ${stageCode} 关`);
       appendStat(dl, '档案类型', '真实历史探测器');
     } else {
       appendStat(dl, '直径', item.dia);
@@ -455,7 +464,6 @@ export function createCodexAndModals(callbacks = {}) {
     closeAll();
     if (focusId && CODEX_BY_ID.has(focusId)) {
       selectedId = focusId;
-      // Ensure tab shows the focused item
       activeTab = 'all';
       codexTabButtons.forEach((b) => {
         const isAll = b.dataset.codexTab === 'all';
@@ -472,7 +480,6 @@ export function createCodexAndModals(callbacks = {}) {
     renderCodexDetail();
     safeOpenDialog(codexDialog);
 
-    // Scroll selected card into view gently
     if (selectedId && codexGrid) {
       const activeCard = codexGrid.querySelector(`[data-codex-id="${CSS.escape(selectedId)}"]`);
       activeCard?.scrollIntoView({ block: 'nearest' });

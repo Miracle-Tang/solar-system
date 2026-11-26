@@ -337,6 +337,38 @@ export function createSoundEngine() {
     tone(620, 860, 0.08, 0.06, 'triangle', 0);
   }
 
+  function playHover() {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    tone(760, 920, 0.036, 0.024, 'sine', 0);
+  }
+
+  function playLockTick() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    tone(1180, 1520, 0.068, 0.048, 'sine', 0);
+    tone(1760, 1760, 0.055, 0.022, 'triangle', 0.02);
+  }
+
+  function playDockTick(progress01 = 0) {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    const p = clamp(Number.isFinite(progress01) ? progress01 : 0, 0, 1);
+    const freq = 420 + p * 360;
+    tone(freq, freq * 1.06, 0.095, 0.055, 'triangle', 0);
+    tone(freq * 2, freq * 2.04, 0.08, 0.022, 'sine', 0.015);
+  }
+
+  function playShieldRegen() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    tone(659.25, 659.25, 0.2, 0.065, 'sine', 0);
+    tone(880, 880, 0.24, 0.065, 'triangle', 0.06);
+    tone(1318.51, 1318.51, 0.34, 0.05, 'sine', 0.13);
+  }
+
   function suspend() {
     setThrust(0);
     if (ctx && ctx.state === 'running') {
@@ -363,6 +395,10 @@ export function createSoundEngine() {
     playVictory,
     playFail,
     playClick,
+    playHover,
+    playLockTick,
+    playDockTick,
+    playShieldRegen,
     suspend,
     resume,
     isEnabled: () => enabled,

@@ -119,6 +119,8 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   const shipMesh = createShipMesh();
   shipMesh.group.visible = false;
   scene.add(shipMesh.group);
+  scene.add(shipMesh.compassRoot);
+  scene.add(shipMesh.trailGroup);
   scene.add(shipMesh.trajectoryLine);
 
   const vfx = createVfxSystem(scene);
@@ -141,26 +143,69 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   const shakeVec = new THREE.Vector3();
   const projVec = new THREE.Vector3();
 
-  function computeBriefingCamera(bodyId, timeVal, outPos, outTarget) {
+  function computeBriefingCamera(bodyId, timeVal, outPos, outTarget, isPreview = false) {
     const pos = solarSystem.getBodyPosition(bodyId);
     const size = solarSystem.getBodySize(bodyId);
-    const isSaturn = bodyId === 'saturn';
-    const isComet = bodyId === 'comet';
-    const dist = isSaturn
-      ? size * 4.9 + 16
-      : isComet
-        ? 30
-        : Math.max(24, size * 4.1 + 12);
-    const height = isSaturn
-      ? size * 2.55 + 15
-      : isComet
-        ? 15
-        : size * 1.45 + 7.5;
-
-    const sweep = isReducedMotion ? 0.0 : Math.sin(timeVal * 0.16) * 0.22;
+    const sweep = isReducedMotion ? 0.0 : Math.sin(timeVal * 0.16) * 0.18;
     const sunAngle = Math.atan2(-pos.z, -pos.x);
-    // For Saturn, position on the -X sunlit side so axial tilt opens the rings & planet shadow dramatically!
-    const camAngle = isSaturn ? sunAngle - 0.86 + sweep : sunAngle + 0.56 + sweep;
+
+    let dist = Math.max(22, size * 4.1 + 11.5);
+    let height = size * 1.45 + 7.2;
+    let camAngle = sunAngle + 0.56 + sweep;
+    let rightBias = isPreview ? 0.08 : 0.185;
+
+    if (bodyId === 'saturn') {
+      dist = size * 4.9 + 16;
+      height = size * 2.55 + 15;
+      // -X sunlit side opens Saturn's axial-tilted rings & geometric planet shadow dramatically
+      camAngle = sunAngle - 0.86 + sweep;
+      rightBias = isPreview ? 0.07 : 0.17;
+    } else if (bodyId === 'titan') {
+      // Frame golden-amber Titan in foreground with Saturn & its glowing rings gleaming behind it!
+      const satPos = solarSystem.getBodyPosition('saturn');
+      const awaySatAngle = Math.atan2(pos.z - satPos.z, pos.x - satPos.x);
+      dist = 17.5;
+      height = 7.4;
+      // Blend away-from-Saturn sightline with slight sunlit angle so Titan has a glowing amber crescent + Saturn backdrop
+      camAngle = awaySatAngle + 0.34 + sweep * 0.65;
+      rightBias = isPreview ? 0.06 : 0.17;
+    } else if (bodyId === 'mercury') {
+      // Dramatic sunlit/shadow terminator close-up with boiling Sun gleaming nearby
+      dist = 18.5;
+      height = 6.2;
+      camAngle = sunAngle + 1.15 + sweep * 0.6;
+      rightBias = isPreview ? 0.06 : 0.18;
+    } else if (bodyId === 'uranus') {
+      // Ensure strong +-X component so Uranus's 98 deg vertical tilted ring is displayed wide & unmistakable
+      dist = size * 4.3 + 13;
+      height = size * 1.4 + 6.5;
+      const candA = sunAngle + 0.58;
+      const candB = sunAngle + 1.18;
+      const candC = sunAngle - 1.18;
+      const best =
+        Math.abs(Math.cos(candA)) >= 0.66
+          ? candA
+          : Math.abs(Math.cos(candB)) >= Math.abs(Math.cos(candC))
+            ? candB
+            : candC;
+      camAngle = best + sweep * 0.7;
+      rightBias = isPreview ? 0.07 : 0.18;
+    } else if (bodyId === 'neptune') {
+      dist = size * 4.1 + 12;
+      height = size * 1.35 + 6.5;
+      camAngle = sunAngle + 0.52 + sweep;
+    } else if (bodyId === 'pluto') {
+      // Close-up framing Tombaugh Regio heart plain with icy Kuiper rocks sparkling behind
+      dist = 16.5;
+      height = 5.4;
+      camAngle = sunAngle + 0.44 + sweep * 0.7;
+      rightBias = isPreview ? 0.06 : 0.175;
+    } else if (bodyId === 'comet') {
+      dist = 28;
+      height = 14.5;
+      camAngle = sunAngle + 0.72 + sweep;
+      rightBias = isPreview ? 0.06 : 0.16;
+    }
 
     outPos.set(
       pos.x + Math.cos(camAngle) * dist,
@@ -168,10 +213,10 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       pos.z + Math.sin(camAngle) * dist
     );
 
-    // Offset look-at slightly toward camera-left so the hero planet sits cleanly in the unobstructed right ~62% of viewport
+    // Offset look-at slightly toward camera-left so the hero planet sits cleanly in the unobstructed right ~62%
     tmpForward.set(pos.x - outPos.x, (pos.y || 0) - outPos.y, pos.z - outPos.z).normalize();
     tmpRight.crossVectors(tmpForward, upAxis).normalize();
-    const rightShift = dist * (isSaturn ? 0.17 : 0.185);
+    const rightShift = dist * rightBias;
     outTarget.set(
       pos.x - tmpRight.x * rightShift,
       pos.y || 0,
@@ -227,12 +272,21 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       focusBodyId = nextFocusBodyId;
     }
     if (cameraMode === 'briefing') {
-      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget);
+      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, false);
       if (camPos.distanceTo(desiredPos) > 75) {
         camPos.copy(desiredPos);
         camTarget.copy(desiredTarget);
         camera.position.copy(camPos);
         camera.lookAt(camTarget);
+      }
+      return;
+    }
+    if (cameraMode === 'preview') {
+      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, true);
+      if (camPos.distanceTo(desiredPos) > 220) {
+        // Bring closer cleanly when hopping across the solar system on Star Map hover while keeping glide silky
+        camPos.lerp(desiredPos, 0.55);
+        camTarget.lerp(desiredTarget, 0.55);
       }
       return;
     }
@@ -294,10 +348,46 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       }
     }
 
-    // Sync spacecraft mesh & trajectory preview
+    // Sync spacecraft mesh, world-space compass chevron, ribbon trails & trajectory preview
     if (ship) {
       shipMesh.group.visible = true;
       shipMesh.update(ship, safeDt, isReducedMotion);
+
+      // Resolve primary objective target for the 3D holographic compass chevron
+      let primaryTarget = session.activePrimaryTarget || null;
+      if (!primaryTarget && session.state === 'playing') {
+        const objs = session.objectives || [];
+        let bestDist = Infinity;
+        for (let i = 0; i < objs.length; i++) {
+          const o = objs[i];
+          if (o.completed || o.locked) continue;
+          if (o.kind === 'collect_stardust') {
+            const dustList = session.stardust || [];
+            for (let j = 0; j < dustList.length; j++) {
+              const d = dustList[j];
+              if (d.collected) continue;
+              const dd = Math.hypot(d.x - ship.x, d.z - ship.z);
+              if (dd < bestDist) {
+                bestDist = dd;
+                primaryTarget = { x: d.x, z: d.z, kind: 'stardust' };
+              }
+            }
+          } else {
+            const od = Math.hypot(o.x - ship.x, o.z - ship.z);
+            if (od < bestDist) {
+              bestDist = od;
+              primaryTarget = { x: o.x, z: o.z, kind: o.kind };
+            }
+          }
+        }
+      }
+      shipMesh.setCompassTarget(
+        ship,
+        session.state === 'playing' ? primaryTarget : null,
+        safeDt,
+        isReducedMotion
+      );
+
       const traj = session.trajectory;
       const showTraj =
         Array.isArray(traj) &&
@@ -307,6 +397,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       shipMesh.setTrajectory(traj, showTraj, trajOpacity);
     } else {
       shipMesh.group.visible = false;
+      shipMesh.setCompassTarget(null, null, safeDt, isReducedMotion);
       shipMesh.setTrajectory(null, false);
     }
 
@@ -318,8 +409,10 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     vfx.emit(type, payload);
     if (type === 'damage') {
       shipMesh.flashShield(1.0);
-    } else if (type === 'dash' || type === 'boost') {
+    } else if (type === 'dash' || type === 'boost' || type === 'slingshot') {
       shipMesh.flashShield(0.45);
+    } else if (type === 'shield_regen') {
+      shipMesh.flashShield(0.62);
     }
   }
 
@@ -339,9 +432,14 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       targetFov = 50;
     } else if (cameraMode === 'briefing') {
       // Hero close-up sweeping smoothly around the level's featured planet (framed clear of left briefing card)
-      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget);
+      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, false);
       lerpRate = 3.8;
       targetFov = 48;
+    } else if (cameraMode === 'preview') {
+      // Smooth Star Map hover/focus live 3D planet preview
+      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, true);
+      lerpRate = 3.4;
+      targetFov = 50;
     } else if (cameraMode === 'tactical' && lastShip) {
       // Elevated strategic overview centered smoothly on ship & surrounding theater
       const vx = lastShip.vx || 0;
@@ -459,7 +557,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     sessionProps.clear();
     vfx.reset();
     shipMesh.group.visible = false;
-    shipMesh.setTrajectory(null, false);
+    shipMesh.resetEffects();
     lastShip = null;
     lastGravityInfo = null;
   }

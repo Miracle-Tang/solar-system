@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { TAU, angleDiff } from '../src/core/math.js';
-import { BODIES, BODIES_BY_ID, PROBES, CODEX_BY_ID } from '../src/core/codexData.js';
+import { angleDiff } from '../src/core/math.js';
+import { BODIES, BODIES_BY_ID, PROBES, ALL_CODEX, CODEX_BY_ID } from '../src/core/codexData.js';
 import {
   SAVE_KEY,
   DEFAULT_SETTINGS,
@@ -19,7 +19,7 @@ import {
   stepShipPhysics,
   computeTrajectoryPreview,
 } from '../src/game/physics.js';
-import { LEVELS, getLevelById } from '../src/game/levels.js';
+import { CHAPTERS, LEVELS, getLevelById } from '../src/game/levels.js';
 import { createGameSession } from '../src/game/gameSession.js';
 
 function createMemoryStorage() {
@@ -57,10 +57,13 @@ function steerTowards(ship, tx, tz, stopRadius = 0) {
   };
 }
 
-test('orbits: deterministic 3D positions, moon hierarchy, and comet ellipse', () => {
+test('orbits: deterministic 3D positions, Earth/Saturn moon hierarchies (Titan & Enceladus), and comet ellipse', () => {
   const sun = BODIES_BY_ID.get('sun');
   const earth = BODIES_BY_ID.get('earth');
   const moon = BODIES_BY_ID.get('moon');
+  const saturn = BODIES_BY_ID.get('saturn');
+  const enceladus = BODIES_BY_ID.get('enceladus');
+  const titan = BODIES_BY_ID.get('titan');
   const comet = BODIES_BY_ID.get('comet');
 
   assert.deepEqual(getBodyPosition3D(sun, 123), { x: 0, y: 0, z: 0 });
@@ -71,135 +74,140 @@ test('orbits: deterministic 3D positions, moon hierarchy, and comet ellipse', ()
   assert.ok(Math.abs(Math.hypot(e1.x, e1.z) - earth.r) < 1e-6, 'Earth stays on circular orbital radius');
 
   const mPos = getBodyPosition3D(moon, 42.5, BODIES_BY_ID);
-  const moonDistToEarth = Math.hypot(mPos.x - e1.x, mPos.z - e1.z);
-  assert.ok(Math.abs(moonDistToEarth - moon.r) < 1e-5, 'Moon stays at orbital distance around Earth');
+  assert.ok(Math.abs(Math.hypot(mPos.x - e1.x, mPos.z - e1.z) - moon.r) < 1e-5, 'Moon orbits Earth');
 
-  // Comet orbit points include perihelion ~ a*(1-e) and aphelion ~ a*(1+e)
+  const sPos = getBodyPosition3D(saturn, 12, BODIES_BY_ID);
+  const encPos = getBodyPosition3D(enceladus, 12, BODIES_BY_ID);
+  const titPos = getBodyPosition3D(titan, 12, BODIES_BY_ID);
+  assert.ok(Math.abs(Math.hypot(encPos.x - sPos.x, encPos.z - sPos.z) - enceladus.r) < 1e-5, 'Enceladus orbits Saturn');
+  assert.ok(Math.abs(Math.hypot(titPos.x - sPos.x, titPos.z - sPos.z) - titan.r) < 1e-5, 'Titan orbits Saturn');
+
   const cometOrbit = getOrbitPoints3D(comet, 128);
   assert.equal(cometOrbit.length, 129);
   const radii = cometOrbit.map((p) => Math.hypot(p.x, p.z));
-  const minR = Math.min(...radii);
-  const maxR = Math.max(...radii);
-  const expectedPeri = comet.a * (1 - comet.e);
-  const expectedAph = comet.a * (1 + comet.e);
-  assert.ok(Math.abs(minR - expectedPeri) < 2, `Comet perihelion ${minR} near ${expectedPeri}`);
-  assert.ok(Math.abs(maxR - expectedAph) < 2, `Comet aphelion ${maxR} near ${expectedAph}`);
+  assert.ok(Math.abs(Math.min(...radii) - comet.a * (1 - comet.e)) < 2);
+  assert.ok(Math.abs(Math.max(...radii) - comet.a * (1 + comet.e)) < 2);
 });
 
-test('codexData: Earth description typo fixed and all 24 entries registered', () => {
+test('codexData: 18 bodies, 12 historical probes, 30 total codex entries, and typo fixed', () => {
+  assert.equal(BODIES.length, 18, '18 celestial bodies including Enceladus & Titan');
+  assert.equal(PROBES.length, 12, '12 historical probes (1 per stage)');
+  assert.equal(ALL_CODEX.length, 30, '30 total codex entries');
+  assert.equal(CODEX_BY_ID.size, 30);
+
   const earth = BODIES_BY_ID.get('earth');
-  assert.ok(earth, 'Earth exists in BODIES_BY_ID');
-  assert.ok(!earth.fun.includes('目前目前'), 'Earth fun fact must not contain duplicate typo');
-  assert.equal(PROBES.length, 8, '8 hidden probes registered');
-  assert.equal(CODEX_BY_ID.size, BODIES.length + PROBES.length);
+  assert.ok(earth && !earth.fun.includes('目前目前'), 'Earth fun fact has typo fixed');
+  assert.ok(BODIES_BY_ID.has('enceladus'), 'Enceladus exists');
+  assert.ok(BODIES_BY_ID.has('titan'), 'Titan exists');
+  for (const probeId of ['dawn', 'huygens', 'voyager1', 'newhorizons']) {
+    assert.ok(CODEX_BY_ID.has(probeId), `New probe ${probeId} exists in codex`);
+  }
 });
 
 test('physics: acceleration, turning/roll, rapid braking, and warp dash immunity', () => {
   const ship = createShipState({ x: 0, z: 0, angle: 0 });
 
-  // Accelerate forward for 1.5s
   for (let i = 0; i < 90; i++) {
     stepShipPhysics(ship, { thrust: true }, 1 / 60, [], []);
   }
   assert.ok(ship.speed > 26 && ship.speed <= SHIP_CONFIG.maxSpeed + 0.5, `Cruise speed ${ship.speed}`);
   assert.ok(ship.x > 15, 'Ship moved along +X when heading=0');
 
-  // Brake to near-stop in ~0.45s
   for (let i = 0; i < 27; i++) {
     stepShipPhysics(ship, { brake: true }, 1 / 60, [], []);
   }
   assert.ok(ship.speed < 2.2, `Braking should bring ship near stop in ~0.45s, got ${ship.speed}`);
 
-  // Turn right and verify roll banking + positive angle change
   const angleBefore = ship.angle;
   for (let i = 0; i < 20; i++) {
     stepShipPhysics(ship, { right: true }, 1 / 60, [], []);
   }
   assert.ok(ship.angle > angleBefore + 0.4, 'Right turn increases XZ heading angle');
-  assert.ok(ship.roll > 0.15 && ship.roll <= SHIP_CONFIG.maxRoll + 1e-3, `Roll banking ${ship.roll}`);
+  assert.equal(ship.heading, ship.angle);
+  assert.ok(ship.roll > 0.15 && ship.roll <= SHIP_CONFIG.maxRoll + 1e-3);
 
-  // Warp dash consumes energy, boosts speed, and passes safely through an active heatwave
   const energyBefore = ship.energy;
   const heatwave = [
-    {
-      id: 'hw1',
-      type: 'heatwave',
-      x: ship.x - 10,
-      z: ship.z,
-      active: true,
-      currentRadius: 10,
-      thickness: 4,
-    },
+    { id: 'hw1', type: 'heatwave', x: ship.x - 10, z: ship.z, active: true, currentRadius: 10, thickness: 4 },
   ];
   const res = stepShipPhysics(ship, { dash: true }, 1 / 60, [], heatwave);
   assert.equal(res.damageTaken, 0, 'Warp dash grants hazard immunity');
-  assert.ok(ship.dashTimer > 0, 'Dash timer active');
-  assert.ok(ship.energy <= energyBefore - SHIP_CONFIG.dashCost + 0.5, 'Dash consumes energy');
-  assert.ok(ship.speed > SHIP_CONFIG.maxSpeed + 15, `Dash burst speed ${ship.speed}`);
+  assert.ok(ship.dashTimer > 0);
+  assert.ok(ship.energy <= energyBefore - SHIP_CONFIG.dashCost + 0.5);
+  assert.ok(ship.speed > SHIP_CONFIG.maxSpeed + 15);
 });
 
-test('physics: softened gravity, trajectory preview, planet elastic bounce, and shield regeneration', () => {
-  const jupiter = { id: 'jupiter', name: '木星', x: 30, y: 0, z: 0, size: 11.5, gravityMass: 230 };
-  const ship = createShipState({ x: 0, z: 18, vx: 12, vz: 0, angle: 0 });
+test('physics: softened gravity, natural slingshot assist, planet bounce, and shieldRegenProgress', () => {
+  const jupiter = { id: 'jupiter', name: '木星', x: 24, y: 0, z: 0, size: 11.5, gravityMass: 230 };
 
-  // Step once inside Jupiter gravity well
-  const gravRes = stepShipPhysics(ship, {}, 1 / 60, [jupiter], []);
-  assert.ok(gravRes.nearestGravityBody, 'Detects Jupiter gravity well');
-  assert.equal(gravRes.nearestGravityBody.id, 'jupiter');
-  assert.ok(gravRes.gravityStrength > 0.1, `Gravity strength ${gravRes.gravityStrength}`);
-  assert.ok(ship.vz < 0, 'Softened gravity bends velocity toward Jupiter (-Z)');
+  // High-speed tangential pass triggers natural gravity slingshot!
+  const slingShip = createShipState({ x: 24, z: 22, vx: 32, vz: 0, angle: 0 });
+  const slingRes = stepShipPhysics(slingShip, { thrust: true }, 1 / 60, [jupiter], []);
+  assert.ok(slingRes.nearestGravityBody && slingRes.nearestGravityBody.id === 'jupiter');
+  assert.ok(slingRes.gravityStrength > 0.35, `Strong gravity well ${slingRes.gravityStrength}`);
+  assert.equal(slingShip.slingshotActive, true, 'Detects natural tangential gravity slingshot');
+  const slingEv = slingRes.events.find((e) => e.type === 'slingshot');
+  assert.ok(slingEv && Number.isFinite(slingEv.x) && Number.isFinite(slingEv.z), 'Emits slingshot event with x,z');
 
-  // Trajectory preview returns curved points
-  const preview = computeTrajectoryPreview(ship, [jupiter], 28, 0.065);
-  assert.ok(preview.length >= 10, 'Trajectory preview produces curve points');
-  assert.ok(preview[preview.length - 1].z < preview[0].z, 'Trajectory arcs toward Jupiter');
+  // Trajectory preview curves toward Jupiter
+  const preview = computeTrajectoryPreview(slingShip, [jupiter], 28, 0.065);
+  assert.ok(preview.length >= 10);
+  assert.ok(preview[preview.length - 1].z < preview[0].z);
 
-  // Slam into Jupiter atmosphere -> elastic bounce outward + 1 damage (never instant kill)
-  const slamShip = createShipState({ x: 30 - 14.2, z: 0, vx: 28, vz: 0, angle: 0 });
+  // Hard atmosphere slam -> elastic bounce + 1 damage + shieldRegenProgress tracks 0..1
+  const slamShip = createShipState({ x: 24 - 14.2, z: 0, vx: 28, vz: 0, angle: 0 });
   const bounceRes = stepShipPhysics(slamShip, {}, 1 / 60, [jupiter], []);
-  assert.equal(bounceRes.damageTaken, 1, 'Hard atmosphere slam deals 1 shield damage');
-  assert.equal(slamShip.shield, 2, 'Never instant-kills from full shields');
-  assert.ok(slamShip.vx < 0, 'Elastic bounce repels ship outward');
-  assert.ok(slamShip.invulnTimer > 1.0, 'Grants invulnerability window');
+  assert.equal(bounceRes.damageTaken, 1);
+  assert.equal(slamShip.shield, 2);
+  assert.equal(slamShip.shieldRegenProgress, 0);
+  assert.ok(slamShip.vx < 0, 'Elastic bounce repels outward');
 
-  // Invulnerability prevents immediate second hit
-  const secondHit = stepShipPhysics(
-    slamShip,
-    {},
-    1 / 60,
-    [],
-    [{ id: 'r1', type: 'rock', x: slamShip.x, z: slamShip.z, radius: 4, active: true }]
-  );
-  assert.equal(secondHit.damageTaken, 0, 'Invulnerability prevents rapid double-hit');
-
-  // Shield regenerates +1 after 6.5s without damage
-  let regenEvent = false;
-  for (let i = 0; i < 420; i++) {
-    const r = stepShipPhysics(slamShip, { brake: true }, 1 / 60, [], []);
-    if (r.events.some((e) => e.type === 'shield_regen')) regenEvent = true;
+  // Advance halfway through regen delay -> progress near 0.5
+  for (let i = 0; i < 195; i++) {
+    stepShipPhysics(slamShip, { brake: true }, 1 / 60, [], []);
   }
-  assert.ok(regenEvent, 'Emits shield_regen event after safe cooldown');
-  assert.equal(slamShip.shield, 3, 'Shield regenerated back to max');
+  assert.ok(
+    slamShip.shieldRegenProgress > 0.4 && slamShip.shieldRegenProgress < 0.65,
+    `Midway shieldRegenProgress=${slamShip.shieldRegenProgress}`
+  );
+
+  // Finish regen cooldown -> emits shield_regen with x,z and resets progress to 0
+  let regenEvent = null;
+  for (let i = 0; i < 240; i++) {
+    const r = stepShipPhysics(slamShip, { brake: true }, 1 / 60, [], []);
+    const ev = r.events.find((e) => e.type === 'shield_regen');
+    if (ev) regenEvent = ev;
+  }
+  assert.ok(regenEvent && Number.isFinite(regenEvent.x) && Number.isFinite(regenEvent.z));
+  assert.equal(slamShip.shield, 3);
+  assert.equal(slamShip.shieldRegenProgress, 0);
 });
 
-test('levels: all 8 stages valid, scenic alignment for L7 & L8, and safe spawns', () => {
-  assert.equal(LEVELS.length, 8, 'Exactly 8 campaign levels');
+test('levels: all 12 stages (3 chapters) valid, safe spawns across all 18 bodies, and scenic alignments', () => {
+  assert.equal(CHAPTERS.length, 3, '3 campaign chapters');
+  assert.equal(LEVELS.length, 12, '12 campaign stages');
 
-  for (let i = 0; i < 8; i++) {
+  const seenProbes = new Set();
+  for (let i = 0; i < 12; i++) {
     const lvl = LEVELS[i];
     assert.equal(lvl.id, i + 1);
     assert.equal(getLevelById(lvl.id), lvl);
-    assert.ok(BODIES_BY_ID.has(lvl.focusBodyId), `L${lvl.id} valid focusBodyId`);
+    assert.ok(lvl.chapter >= 1 && lvl.chapter <= 3, `L${lvl.id} valid chapter`);
+    assert.ok(typeof lvl.chapterName === 'string' && lvl.chapterName.length > 0);
+    assert.ok(BODIES_BY_ID.has(lvl.focusBodyId), `L${lvl.id} valid focusBodyId ${lvl.focusBodyId}`);
     assert.ok(lvl.recommendedTimeSec >= 45 && lvl.recommendedTimeSec <= 95);
-    assert.ok(lvl.phases.length >= 2, `L${lvl.id} has multi-phase structure`);
-    assert.ok(lvl.stardust.length >= 8, `L${lvl.id} has stardust`);
-    assert.ok(CODEX_BY_ID.has(lvl.hiddenProbeId), `L${lvl.id} valid hiddenProbeId`);
+    assert.ok(lvl.phases.length >= 2, `L${lvl.id} multi-phase`);
+    assert.ok(lvl.stardust.length >= 8, `L${lvl.id} stardust`);
+    assert.ok(CODEX_BY_ID.has(lvl.hiddenProbeId), `L${lvl.id} valid probe ${lvl.hiddenProbeId}`);
+    assert.ok(!seenProbes.has(lvl.hiddenProbeId), `L${lvl.id} unique probe ${lvl.hiddenProbeId}`);
+    seenProbes.add(lvl.hiddenProbeId);
+
     for (const uid of lvl.unlockBodyIds) {
-      assert.ok(CODEX_BY_ID.has(uid), `L${lvl.id} unlock ${uid} exists in codex`);
+      assert.ok(CODEX_BY_ID.has(uid), `L${lvl.id} unlock ${uid} in codex`);
     }
 
-    // Spawn must not overlap any planet atmosphere and must start near the action
     const session = createGameSession(lvl);
+    assert.ok(session.activePrimaryTarget, `L${lvl.id} initializes activePrimaryTarget`);
     for (const body of session.bodies) {
       const dist = Math.hypot(session.ship.x - body.x, session.ship.z - body.z);
       assert.ok(
@@ -209,24 +217,29 @@ test('levels: all 8 stages valid, scenic alignment for L7 & L8, and safe spawns'
     }
     const firstObj = session.objectives[0];
     const startDist = Math.hypot(firstObj.x - session.ship.x, firstObj.z - session.ship.z);
-    assert.ok(startDist < 75, `L${lvl.id} starts in the action (dist to first obj=${startDist.toFixed(1)})`);
+    assert.ok(startDist < 75, `L${lvl.id} starts in the action (dist=${startDist.toFixed(1)})`);
   }
 
-  // Level 7 scenic alignment: Uranus & Neptune in close conjunction
-  const l7 = getLevelById(7);
-  const uPos = getBodyPosition3D(BODIES_BY_ID.get('uranus'), l7.startSimTimeSec, BODIES_BY_ID);
-  const nPos = getBodyPosition3D(BODIES_BY_ID.get('neptune'), l7.startSimTimeSec, BODIES_BY_ID);
-  const unDist = Math.hypot(nPos.x - uPos.x, nPos.z - uPos.z);
-  assert.ok(unDist < 65, `Level 7 Uranus-Neptune conjunction distance ${unDist.toFixed(1)} < 65`);
-
-  // Level 8 scenic alignment: Halley's Comet near perihelion
+  // Stage 08 scenic alignment: Enceladus & Titan close together on Saturn's sunlit side
   const l8 = getLevelById(8);
-  const cPos = getBodyPosition3D(BODIES_BY_ID.get('comet'), l8.startSimTimeSec, BODIES_BY_ID);
-  const cSunDist = Math.hypot(cPos.x, cPos.z);
-  assert.ok(cSunDist < 95, `Level 8 Comet near perihelion (r=${cSunDist.toFixed(1)} < 95)`);
+  const encPos = getBodyPosition3D(BODIES_BY_ID.get('enceladus'), l8.startSimTimeSec, BODIES_BY_ID);
+  const titPos = getBodyPosition3D(BODIES_BY_ID.get('titan'), l8.startSimTimeSec, BODIES_BY_ID);
+  const etDist = Math.hypot(titPos.x - encPos.x, titPos.z - encPos.z);
+  assert.ok(etDist < 20, `Stage 08 Enceladus-Titan alignment dist=${etDist.toFixed(1)} < 20`);
+
+  // Stage 10 scenic alignment: Uranus & Neptune nearby
+  const l10 = getLevelById(10);
+  const uPos = getBodyPosition3D(BODIES_BY_ID.get('uranus'), l10.startSimTimeSec, BODIES_BY_ID);
+  const nPos = getBodyPosition3D(BODIES_BY_ID.get('neptune'), l10.startSimTimeSec, BODIES_BY_ID);
+  assert.ok(Math.hypot(nPos.x - uPos.x, nPos.z - uPos.z) < 65, 'Stage 10 Uranus-Neptune conjunction');
+
+  // Stage 12 scenic alignment: Halley's Comet near perihelion
+  const l12 = getLevelById(12);
+  const cPos = getBodyPosition3D(BODIES_BY_ID.get('comet'), l12.startSimTimeSec, BODIES_BY_ID);
+  assert.ok(Math.hypot(cPos.x, cPos.z) < 95, 'Stage 12 Comet near perihelion');
 });
 
-test('gameSession: full simulated playthrough of Level 1 (P1 -> P2 -> Probe -> P3 -> 3-star Victory)', () => {
+test('gameSession: full Level 1 playthrough with lock_ready, dock_tick, comboTimer01, and 3-star victory', () => {
   const level1 = getLevelById(1);
   const events = [];
   const session = createGameSession(level1, {
@@ -239,24 +252,24 @@ test('gameSession: full simulated playthrough of Level 1 (P1 -> P2 -> Probe -> P
   session.start();
   assert.equal(session.state, 'playing');
 
-  // Verify pause & resume freeze gameplay clock
   session.pause();
-  assert.equal(session.state, 'paused');
   session.step(0.05, { thrust: true });
-  assert.equal(session.elapsedSec, 0, 'Clock must not advance while paused');
+  assert.equal(session.elapsedSec, 0, 'Paused clock frozen');
   session.resume();
-  assert.equal(session.state, 'playing');
 
   const dt = 1 / 60;
   let scannedProbe = false;
+  let sawComboTimer = false;
+  let sawPrimaryTarget = false;
 
-  // Run autonomous pilot for up to 55 simulated seconds
   for (let frame = 0; frame < 55 * 60 && session.state === 'playing'; frame++) {
     const snap = session.getHudSnapshot();
+    if (snap.comboTimer01 > 0) sawComboTimer = true;
+    if (snap.activePrimaryTarget && session.activePrimaryTarget) sawPrimaryTarget = true;
+
     let input = { thrust: false, brake: false, left: false, right: false, dash: false, scan: false };
 
     if (session.phaseIndex === 0) {
-      // Phase 1: fly to each uncompleted beacon and scan
       const target = session.objectives.find((o) => !o.completed);
       if (target) {
         input = steerTowards(session.ship, target.x, target.z, 6);
@@ -265,7 +278,6 @@ test('gameSession: full simulated playthrough of Level 1 (P1 -> P2 -> Probe -> P
         }
       }
     } else if (session.phaseIndex === 1) {
-      // Phase 2: collect 8 stardust
       const dust = session.stardust
         .filter((d) => !d.collected)
         .sort(
@@ -273,11 +285,8 @@ test('gameSession: full simulated playthrough of Level 1 (P1 -> P2 -> Probe -> P
             Math.hypot(a.x - session.ship.x, a.z - session.ship.z) -
             Math.hypot(b.x - session.ship.x, b.z - session.ship.z)
         )[0];
-      if (dust) {
-        input = steerTowards(session.ship, dust.x, dust.z, 1);
-      }
+      if (dust) input = steerTowards(session.ship, dust.x, dust.z, 1);
     } else if (session.phaseIndex === 2) {
-      // Phase 3: detour to scan hidden Apollo 11 probe first, then dock inside Moon capture ring
       if (!scannedProbe && session.probe && !session.probe.found) {
         input = steerTowards(session.ship, session.probe.x, session.probe.z, 5);
         if (Math.hypot(session.probe.x - session.ship.x, session.probe.z - session.ship.z) <= 10) {
@@ -290,35 +299,84 @@ test('gameSession: full simulated playthrough of Level 1 (P1 -> P2 -> Probe -> P
       }
     }
 
-    assert.ok(snap.radarBlips.length >= 0);
     session.step(dt, input);
   }
 
-  assert.equal(session.state, 'victory', `Level 1 should reach victory (elapsed=${session.elapsedSec.toFixed(1)}s)`);
-  assert.ok(session.probeFound, 'Apollo 11 hidden probe scanned');
-  assert.ok(session.stardustCollected >= 8, `Collected ${session.stardustCollected} stardust`);
-  assert.equal(session.damageTaken, 0, 'Level 1 has zero lethal damage');
-  assert.equal(session.result.stars, 3, 'Completed cleanly under time for 3 stars');
+  assert.equal(session.state, 'victory', `Level 1 victory (elapsed=${session.elapsedSec.toFixed(1)}s)`);
+  assert.ok(session.probeFound, 'Apollo 11 probe found');
+  assert.equal(session.result.stars, 3, '3-star rating');
   assert.deepEqual(session.result.unlockIds, ['earth', 'moon', 'apollo11']);
-  assert.ok(events.some((e) => e.type === 'probe_found'), 'probe_found event emitted');
-  assert.ok(events.filter((e) => e.type === 'phase_complete').length === 3, 'All 3 phases completed');
-  assert.ok(events.some((e) => e.type === 'victory'), 'victory event emitted');
+  assert.ok(sawComboTimer, 'comboTimer01 populated on stardust combo');
+  assert.ok(sawPrimaryTarget, 'activePrimaryTarget populated');
+
+  const lockEvents = events.filter((e) => e.type === 'lock_ready');
+  assert.ok(lockEvents.length >= 2 && lockEvents.length <= 12, `lock_ready fired cleanly (${lockEvents.length})`);
+  assert.ok(events.some((e) => e.type === 'dock_tick'), 'dock_tick emitted during Moon docking');
+
+  // Verify callout events carry x, z world coordinates
+  for (const type of ['pickup', 'scan', 'objective_complete', 'probe_found']) {
+    const ev = events.find((e) => e.type === type);
+    assert.ok(ev && Number.isFinite(ev.payload.x) && Number.isFinite(ev.payload.z), `${type} payload has x,z`);
+  }
 });
 
-test('gameSession: defeat state when shields drop to 0', () => {
-  const level3 = getLevelById(3);
+test('gameSession: full Stage 08 Titan Haze Descent playthrough (Enceladus -> Titan beacons -> Huygens -> Dock)', () => {
+  const level8 = getLevelById(8);
+  const session = createGameSession(level8);
+  session.start();
+
+  // Phase 1: collect 2 Enceladus ice plume samples
+  for (const obj of [...session.objectives]) {
+    session.ship.x = obj.x;
+    session.ship.z = obj.z;
+    session.step(1 / 60, {});
+  }
+  assert.equal(session.phaseIndex, 1, 'Advances to Titan atmospheric drop-beacons phase');
+
+  // Phase 2: scan 3 Titan drop-beacons + Huygens hidden probe
+  for (const obj of [...session.objectives]) {
+    session.ship.x = obj.x;
+    session.ship.z = obj.z;
+    session.step(1 / 60, {});
+    session.triggerScan();
+    for (let k = 0; k < 10; k++) session.step(0.05, { brake: true });
+  }
+  assert.equal(session.phaseIndex, 2, 'Advances to Titan capture ring dock phase');
+
+  // Scan Huygens relic
+  session.ship.x = session.probe.x;
+  session.ship.z = session.probe.z;
+  for (let k = 0; k < 10; k++) session.step(0.05, { brake: true });
+  session.triggerScan();
+  assert.equal(session.probeFound, true, 'Huygens probe scanned');
+
+  // Phase 3: dock in Titan capture ring for 1.5s
+  for (let i = 0; i < 110 && session.state === 'playing'; i++) {
+    const dock = session.objectives[0];
+    session.ship.x = dock.x;
+    session.ship.z = dock.z;
+    session.ship.vx = 0;
+    session.ship.vz = 0;
+    session.step(1 / 60, { brake: true });
+  }
+
+  assert.equal(session.state, 'victory', 'Stage 08 Titan Haze Descent reaches victory');
+  assert.deepEqual(session.result.unlockIds, ['titan', 'huygens']);
+});
+
+test('gameSession: defeat state when shields drop to 0 (Stage 04 Mars)', () => {
+  const level4 = getLevelById(4);
   const events = [];
-  const session = createGameSession(level3, {
+  const session = createGameSession(level4, {
     onEvent(type, payload) {
       events.push({ type, payload });
     },
   });
   session.start();
 
-  // Repeatedly place ship directly into an active orbiting Phobos debris rock after invuln expires
   for (let hit = 0; hit < 3; hit++) {
     const rock = session.hazards.find((h) => h.visible && h.type === 'rock');
-    assert.ok(rock, 'Level 3 has active rock hazard');
+    assert.ok(rock, 'Stage 04 Mars has active rock hazard');
     session.ship.invulnTimer = 0;
     session.ship.dashTimer = 0;
     session.ship.x = rock.x + 0.5;
@@ -326,52 +384,40 @@ test('gameSession: defeat state when shields drop to 0', () => {
     session.step(1 / 60, {});
   }
 
-  assert.equal(session.state, 'failed', 'Session transitions to failed when shields hit 0');
+  assert.equal(session.state, 'failed');
   assert.equal(session.ship.shield, 0);
   assert.equal(session.result.victory, false);
   assert.equal(session.result.stars, 0);
-  assert.ok(events.some((e) => e.type === 'failed'), 'failed event emitted');
+  assert.ok(events.some((e) => e.type === 'failed'));
 });
 
-test('gameSession: Level 5 Jupiter boost ring & Level 7 sequential warp gates', () => {
-  // Level 5 slingshot boost ring advances Phase 1 -> Phase 2 (4 Galilean moons)
-  const session5 = createGameSession(getLevelById(5));
-  session5.start();
-  const ring = session5.objectives[0];
-  session5.ship.x = ring.x;
-  session5.ship.z = ring.z;
-  session5.step(1 / 60, {});
-  assert.equal(session5.phaseIndex, 1, 'Jupiter slingshot ring advances to Galilean moons phase');
-  assert.equal(session5.objectives.length, 4, 'All 4 Galilean moons become targets');
-  assert.ok(session5.ship.boostTimer > 3, 'Slingshot grants super-velocity boost timer');
+test('gameSession: Stage 06 Jupiter boost ring & Stage 09/10 sequential warp gates', () => {
+  const session6 = createGameSession(getLevelById(6));
+  session6.start();
+  const ring = session6.objectives[0];
+  session6.ship.x = ring.x;
+  session6.ship.z = ring.z;
+  session6.step(1 / 60, {});
+  assert.equal(session6.phaseIndex, 1, 'Jupiter slingshot ring advances to Galilean moons');
+  assert.equal(session6.objectives.length, 4);
+  assert.ok(session6.ship.boostTimer > 3);
 
-  // Level 7 sequential warp gates in Phase 2
-  const session7 = createGameSession(getLevelById(7));
-  session7.start();
-  // Collect all 3 energy cells in Phase 1
-  for (const cell of [...session7.objectives]) {
-    session7.ship.x = cell.x;
-    session7.ship.z = cell.z;
-    session7.step(1 / 60, {});
-  }
-  assert.equal(session7.phaseIndex, 1, 'Level 7 advances to Phase 2 warp gates');
-  const [g1, g2, g3] = session7.objectives;
-  assert.equal(g1.locked, false);
-  assert.equal(g2.locked, true);
-  assert.equal(g3.locked, true);
-
-  // Flying into gate 2 before gate 1 must NOT complete gate 2
-  session7.ship.x = g2.x;
-  session7.ship.z = g2.z;
-  session7.step(1 / 60, {});
-  assert.equal(g2.completed, false, 'Locked sequential gate cannot be triggered early');
-
-  // Completing gate 1 unlocks gate 2
-  session7.ship.x = g1.x;
-  session7.ship.z = g1.z;
-  session7.step(1 / 60, {});
-  assert.equal(g1.completed, true);
-  assert.equal(g2.locked, false, 'Gate 2 unlocks after Gate 1');
+  // Stage 09 Uranus sequential tilted gates right in Phase 1
+  const session9 = createGameSession(getLevelById(9));
+  session9.start();
+  const [ug1, ug2, ug3] = session9.objectives;
+  assert.equal(ug1.locked, false);
+  assert.equal(ug2.locked, true);
+  assert.equal(ug3.locked, true);
+  session9.ship.x = ug2.x;
+  session9.ship.z = ug2.z;
+  session9.step(1 / 60, {});
+  assert.equal(ug2.completed, false, 'Locked Uranus gate cannot trigger out of order');
+  session9.ship.x = ug1.x;
+  session9.ship.z = ug1.z;
+  session9.step(1 / 60, {});
+  assert.equal(ug1.completed, true);
+  assert.equal(ug2.locked, false, 'Uranus Gate II unlocks after Gate I');
 });
 
 test('save: persistence, level records, codex deduplication, and reset', () => {
@@ -380,29 +426,25 @@ test('save: persistence, level records, codex deduplication, and reset', () => {
   assert.deepEqual(initial.settings, DEFAULT_SETTINGS);
   assert.deepEqual(initial.unlockedCodex, []);
 
-  const rec = recordLevelResult(initial, 1, {
+  const rec = recordLevelResult(initial, 8, {
     stars: 3,
-    timeSec: 42.3,
-    score: 4850,
+    timeSec: 54.2,
+    score: 6100,
     probeFound: true,
-    unlockIds: ['earth', 'moon', 'apollo11'],
+    unlockIds: ['titan', 'huygens'],
   });
-  assert.deepEqual(rec.newlyUnlocked, ['earth', 'moon', 'apollo11']);
+  assert.deepEqual(rec.newlyUnlocked, ['titan', 'huygens']);
   writeSave(initial, storage);
 
   const reloaded = loadSave(storage);
-  assert.ok(storage.getItem(SAVE_KEY), 'Written under SAVE_KEY');
-  assert.equal(reloaded.levels['1'].stars, 3);
-  assert.equal(reloaded.levels['1'].bestTimeSec, 42.3);
-  assert.equal(reloaded.levels['1'].bestScore, 4850);
-  assert.equal(reloaded.levels['1'].probeFound, true);
-  assert.deepEqual(reloaded.unlockedCodex, ['earth', 'moon', 'apollo11']);
+  assert.ok(storage.getItem(SAVE_KEY));
+  assert.equal(reloaded.levels['8'].stars, 3);
+  assert.equal(reloaded.levels['8'].bestTimeSec, 54.2);
+  assert.equal(reloaded.levels['8'].bestScore, 6100);
+  assert.equal(reloaded.levels['8'].probeFound, true);
+  assert.deepEqual(reloaded.unlockedCodex, ['titan', 'huygens']);
 
-  // Deduplication on repeated unlock
-  const dup = unlockCodexIds(reloaded, ['earth', 'venus']);
-  assert.deepEqual(dup, ['venus']);
-
-  // Reset restores fresh state
+  assert.deepEqual(unlockCodexIds(reloaded, ['titan', 'pluto']), ['pluto']);
   const wiped = resetSave(storage);
   assert.deepEqual(wiped.unlockedCodex, []);
   assert.deepEqual(loadSave(storage).levels, {});

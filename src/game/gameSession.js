@@ -8,6 +8,7 @@ const SCAN_DEFAULT_RADIUS = 14.5;
 const STARDUST_MAGNET_RADIUS = 11.5;
 const STARDUST_COLLECT_RADIUS = 3.9;
 const COMBO_TIMEOUT_SEC = 4.2;
+const DOCK_TICK_INTERVAL_SEC = 0.35;
 const RADAR_MAX_RANGE = 110;
 
 function computeWorldBodies(simTimeSec) {
@@ -130,6 +131,9 @@ export function createGameSession(level, { onEvent } = {}) {
   let result = null;
   let trajectory = [];
   let scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: SCAN_DEFAULT_RADIUS, timer: 0 };
+  let activePrimaryTarget = null;
+  let dockTickTimer = 0;
+  const inRangeLockIds = new Set();
 
   let bodies = [];
   let bodyPositions = new Map();
@@ -400,6 +404,9 @@ export function createGameSession(level, { onEvent } = {}) {
     probeFound = false;
     result = null;
     trajectory = [];
+    activePrimaryTarget = null;
+    dockTickTimer = 0;
+    inRangeLockIds.clear();
     scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: SCAN_DEFAULT_RADIUS, timer: 0 };
 
     const world = computeWorldBodies(simTimeSec);
@@ -421,6 +428,7 @@ export function createGameSession(level, { onEvent } = {}) {
     }
     ship = createShipState({ x: spawnPos.x, y: 0, z: spawnPos.z, angle: spawnAngle });
     updateDynamicPositions(0);
+    getHudSnapshot();
   }
 
   function evaluateStars() {
@@ -512,6 +520,8 @@ export function createGameSession(level, { onEvent } = {}) {
 
     if (phaseIndex + 1 < level.phases.length) {
       phaseIndex += 1;
+      inRangeLockIds.clear();
+      dockTickTimer = 0;
       objectives = buildPhaseObjectives(phaseIndex);
       updateDynamicPositions(0);
       const nextPhase = level.phases[phaseIndex];
@@ -672,6 +682,39 @@ export function createGameSession(level, { onEvent } = {}) {
 
     updateDynamicPositions(safeDt);
 
+    // Emit 'lock_ready' once each time ship enters scan range of an unscanned objective or probe
+    for (const obj of objectives) {
+      const canLock = obj.kind === 'scan' && !obj.completed && !obj.locked && obj.inRange;
+      if (canLock && !inRangeLockIds.has(obj.id)) {
+        inRangeLockIds.add(obj.id);
+        emit('lock_ready', {
+          id: obj.id,
+          label: obj.label,
+          isProbe: false,
+          x: obj.x,
+          z: obj.z,
+        });
+      } else if (!canLock && inRangeLockIds.has(obj.id)) {
+        inRangeLockIds.delete(obj.id);
+      }
+    }
+    if (probe) {
+      const probeLockKey = `probe:${probe.id}`;
+      const canLockProbe = !probe.found && probe.inRange;
+      if (canLockProbe && !inRangeLockIds.has(probeLockKey)) {
+        inRangeLockIds.add(probeLockKey);
+        emit('lock_ready', {
+          id: probe.id,
+          label: probe.name,
+          isProbe: true,
+          x: probe.x,
+          z: probe.z,
+        });
+      } else if (!canLockProbe && inRangeLockIds.has(probeLockKey)) {
+        inRangeLockIds.delete(probeLockKey);
+      }
+    }
+
     // Trigger scan on rising edge of input.scan
     const scanPressed = Boolean(input.scan);
     if (scanPressed && !prevScanInput) {
@@ -756,7 +799,18 @@ export function createGameSession(level, { onEvent } = {}) {
         if (dist <= (obj.radius || 8)) {
           obj.inRange = true;
           obj.progress = clamp(obj.progress + safeDt / holdDur, 0, 1);
+          dockTickTimer += safeDt;
+          if (dockTickTimer >= DOCK_TICK_INTERVAL_SEC && obj.progress < 1) {
+            dockTickTimer -= DOCK_TICK_INTERVAL_SEC;
+            emit('dock_tick', {
+              id: obj.id,
+              progress: obj.progress,
+              x: obj.x,
+              z: obj.z,
+            });
+          }
           if (obj.progress >= 1) {
+            dockTickTimer = 0;
             obj.completed = true;
             score += 450;
             emit('objective_complete', {
@@ -769,6 +823,7 @@ export function createGameSession(level, { onEvent } = {}) {
           }
         } else {
           obj.inRange = false;
+          dockTickTimer = 0;
           obj.progress = Math.max(0, obj.progress - (safeDt * 0.45) / holdDur);
         }
       } else if (obj.kind === 'gate') {
@@ -993,9 +1048,32 @@ export function createGameSession(level, { onEvent } = {}) {
       }
     }
 
+    // Compute primary active target (nearest incomplete unlocked objective) for 3D ship compass chevron
+    let primary = null;
+    let bestPrimaryDist = Infinity;
+    for (const t of activeTargets) {
+      if (t.completed || t.locked) continue;
+      const d = Number.isFinite(t.dist) ? t.dist : Math.hypot(t.x - ship.x, t.z - ship.z);
+      if (d < bestPrimaryDist) {
+        bestPrimaryDist = d;
+        primary = {
+          id: t.id,
+          x: t.x,
+          y: t.y || 0,
+          z: t.z,
+          label: t.label,
+          kind: t.kind,
+          dist: d,
+        };
+      }
+    }
+    activePrimaryTarget = primary;
+
     const scanHintVisible =
       activeTargets.some((t) => t.kind === 'scan' && t.inRange && !t.locked) ||
       Boolean(probe && !probe.found && probe.inRange);
+
+    const comboTimer01 = combo > 0 ? clamp(comboTimer / COMBO_TIMEOUT_SEC, 0, 1) : 0;
 
     return {
       level,
@@ -1010,6 +1088,10 @@ export function createGameSession(level, { onEvent } = {}) {
       recommendedTimeSec: level.recommendedTimeSec,
       score,
       combo,
+      comboTimer01,
+      shieldRegenProgress: ship.shieldRegenProgress || 0,
+      slingshotActive: Boolean(ship.slingshotActive),
+      activePrimaryTarget,
       ship: { ...ship },
       stardustCollected,
       stardustTotal,
@@ -1075,6 +1157,9 @@ export function createGameSession(level, { onEvent } = {}) {
     },
     get nearestGravityBody() {
       return ship ? ship.nearestGravityBody : null;
+    },
+    get activePrimaryTarget() {
+      return activePrimaryTarget;
     },
     get trajectory() {
       return trajectory;

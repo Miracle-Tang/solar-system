@@ -53,6 +53,7 @@ function initApp() {
   let pausedByDialog = false;
   let titleSimTime = 0;
   let newlyUnlockedInRun = new Set();
+  let lastResultVictory = false;
 
   const keysDown = new Set();
 
@@ -147,6 +148,19 @@ function initApp() {
     onSelectLevel(levelId) {
       openLevelBriefing(levelId);
     },
+    onPreviewLevel(levelId) {
+      if (appState !== 'map') return;
+      const lv = getLevelById(levelId);
+      if (!lv) return;
+      if (Number.isFinite(lv.startSimTimeSec)) {
+        titleSimTime = lv.startSimTimeSec;
+        scene.syncSolarSystem(titleSimTime);
+      }
+      scene.setCameraMode('preview', lv.focusBodyId);
+    },
+    onHoverSfx() {
+      sound.playHover();
+    },
     onLaunchMission() {
       launchCurrentMission();
     },
@@ -157,12 +171,7 @@ function initApp() {
       restartMission();
     },
     onNextLevel() {
-      const idx = LEVELS.findIndex((l) => l.id === currentLevel?.id);
-      if (idx >= 0 && idx + 1 < LEVELS.length) {
-        openLevelBriefing(LEVELS[idx + 1].id);
-      } else {
-        enterMap();
-      }
+      goToNextLevel();
     },
     onReturnTitle() {
       enterTitle();
@@ -202,6 +211,14 @@ function initApp() {
     });
   }
 
+  function spawnWorldCallout(x, z, text, tone = 'cyan') {
+    if (typeof hud.spawnCallout !== 'function' || !text) return;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+    const proj = scene.projectToScreen(x, 1.8, z);
+    if (!proj || proj.inFront === false) return;
+    hud.spawnCallout(proj.x, proj.y, text, tone);
+  }
+
   function clearSession() {
     sound.setThrust(0);
     keysDown.clear();
@@ -230,7 +247,16 @@ function initApp() {
     scene.setCameraMode('title');
   }
 
-  function handleSessionEvent(type, payload) {
+  function goToNextLevel() {
+    const idx = LEVELS.findIndex((l) => l.id === currentLevel?.id);
+    if (idx >= 0 && idx + 1 < LEVELS.length) {
+      openLevelBriefing(LEVELS[idx + 1].id);
+    } else {
+      enterMap();
+    }
+  }
+
+  function handleSessionEvent(type, payload = {}) {
     if (!session) return;
 
     if (type === 'phase_start') {
@@ -239,33 +265,61 @@ function initApp() {
     } else if (type === 'phase_complete') {
       sound.playPhaseComplete();
       scene.emitVfx('phase_complete', payload);
+      spawnWorldCallout(payload.x, payload.z, `阶段完成 +${payload.bonus || 500}`, 'emerald');
       hud.showToast(`阶段达成 · +${payload.bonus || 500} 分`);
+    } else if (type === 'lock_ready') {
+      sound.playLockTick();
+      if (payload.isProbe) {
+        spawnWorldCallout(payload.x, payload.z, '◆ 信号锁定', 'violet');
+      }
+    } else if (type === 'dock_tick') {
+      sound.playDockTick(payload.progress || 0);
     } else if (type === 'scan') {
       sound.playScan(Boolean(payload.foundEgg));
       scene.emitVfx('scan', payload);
     } else if (type === 'pickup') {
       sound.playPickup(payload.combo || 1);
       scene.emitVfx('pickup', payload);
+      const pts = payload.kind === 'stardust' ? 100 + Math.min(payload.combo || 1, 12) * 25 : 300;
+      const tag =
+        payload.kind === 'cell'
+          ? '⚡ 能量充能'
+          : payload.combo > 1
+            ? `+${pts} ×${payload.combo}`
+            : `+${pts}`;
+      spawnWorldCallout(payload.x, payload.z, tag, payload.kind === 'cell' ? 'emerald' : 'gold');
     } else if (type === 'dash') {
       sound.playDash();
       scene.emitVfx('dash', payload);
     } else if (type === 'boost') {
       sound.playDash();
       scene.emitVfx('boost', payload);
+      spawnWorldCallout(payload.x, payload.z, '⚡ 超级加速!', 'gold');
       hud.showToast('✦ 引力弹弓超级加速！');
+    } else if (type === 'slingshot') {
+      sound.playDash();
+      scene.emitVfx('slingshot', payload);
+      spawnWorldCallout(payload.x, payload.z, '⚡ 引力弹弓!', 'gold');
+      hud.showToast(`⚡ 借助${payload.bodyName || '行星'}引力弹弓加速！`);
     } else if (type === 'damage') {
       sound.playDamage();
       scene.emitVfx('damage', payload);
       hud.flashDamage();
+      spawnWorldCallout(payload.x, payload.z, '护盾受损!', 'coral');
     } else if (type === 'shield_regen') {
+      sound.playShieldRegen();
+      scene.emitVfx('shield_regen', payload);
+      spawnWorldCallout(payload.x, payload.z, '✦ 护盾回充', 'cyan');
       hud.showToast('离子护盾已充能恢复');
     } else if (type === 'objective_complete') {
       scene.emitVfx('pickup', payload);
       if (payload.label) {
+        spawnWorldCallout(payload.x, payload.z, `✓ ${payload.label}`, 'cyan');
         hud.showToast(`✓ ${payload.label}`);
       }
     } else if (type === 'probe_found') {
       scene.emitVfx('probe_found', payload);
+      spawnWorldCallout(payload.x, payload.z, `◆ ${payload.name || '历史探测器'} +800`, 'violet');
       if (payload.probeId) {
         const added = unlockCodexIds(save, [payload.probeId]);
         for (const id of added) newlyUnlockedInRun.add(id);
@@ -279,6 +333,7 @@ function initApp() {
       sound.playVictory();
       scene.emitVfx('victory', { x: session.ship.x, z: session.ship.z });
       keysDown.clear();
+      lastResultVictory = true;
 
       const res = recordLevelResult(save, currentLevel.id, {
         stars: payload.stars,
@@ -303,6 +358,7 @@ function initApp() {
       sound.setThrust(0);
       sound.playFail();
       keysDown.clear();
+      lastResultVictory = false;
 
       const unlockedItems = Array.from(newlyUnlockedInRun)
         .map((id) => CODEX_BY_ID.get(id))
@@ -432,7 +488,6 @@ function initApp() {
   window.addEventListener('keydown', (e) => {
     const code = e.code;
 
-    // Allow native inputs (range sliders, checkboxes) to behave normally
     if (isEditableTarget(e.target)) return;
 
     // When native <dialog> is open, let native Escape close it; allow C to toggle Codex
@@ -452,6 +507,30 @@ function initApp() {
         e.preventDefault();
         sound.playClick();
         launchCurrentMission();
+      } else if (code === 'Escape' && !e.repeat) {
+        e.preventDefault();
+        sound.playClick();
+        enterMap();
+      }
+      return;
+    }
+
+    if (appState === 'result') {
+      if (code === 'KeyR' && !e.repeat) {
+        e.preventDefault();
+        sound.playClick();
+        restartMission();
+      } else if ((code === 'Space' || code === 'Enter') && !e.repeat) {
+        // Don't hijack Space/Enter if user specifically focused an unlock chip or another button
+        const active = document.activeElement;
+        if (active && active.classList?.contains('unlock-chip')) return;
+        e.preventDefault();
+        sound.playClick();
+        if (lastResultVictory) {
+          goToNextLevel();
+        } else {
+          restartMission();
+        }
       } else if (code === 'Escape' && !e.repeat) {
         e.preventDefault();
         sound.playClick();
