@@ -572,6 +572,7 @@ function initApp() {
   function toggleCameraView() {
     cameraViewMode = cameraViewMode === 'chase' ? 'tactical' : 'chase';
     scene.setCameraMode(cameraViewMode, currentLevel?.focusBodyId);
+    hud.setCameraMode(cameraViewMode);
     hud.showToast(cameraViewMode === 'tactical' ? '视角：高空战术俯瞰' : '视角：近距追踪');
   }
 

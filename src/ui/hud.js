@@ -793,6 +793,12 @@ export function createHud(callbacks = {}) {
     }
   }
 
+  function setCameraMode(cameraMode) {
+    if (!cameraMode || cameraMode === lastCameraMode) return;
+    lastCameraMode = cameraMode;
+    if (viewLabelEl) viewLabelEl.textContent = cameraMode === 'tactical' ? '战术' : '追踪';
+  }
+
   function update(snapshot, projectToScreen, audioEnabled, cameraMode) {
     if (!visible || !snapshot) return;
 
@@ -949,12 +955,7 @@ export function createHud(callbacks = {}) {
       if (soundIconEl) soundIconEl.textContent = audioEnabled ? '♪' : '✕';
     }
 
-    if (cameraMode && cameraMode !== lastCameraMode) {
-      lastCameraMode = cameraMode;
-      if (viewLabelEl) {
-        viewLabelEl.textContent = cameraMode === 'tactical' ? '战术' : '追踪';
-      }
-    }
+    setCameraMode(cameraMode);
 
     // Ship instruments
     const ship = snapshot.ship || {};
@@ -1142,6 +1143,7 @@ export function createHud(callbacks = {}) {
 
   return {
     setVisible,
+    setCameraMode,
     clearTouchControls,
     update,
     spawnCallout,

@@ -568,12 +568,10 @@ async function run() {
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'hudViewBtn', 'Tab reaches flight toolbar');
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(900);
-    assert.equal((await page.textContent('#hudViewLabel'))?.trim(), '战术', 'Focused view button switches to 战术');
+    await page.waitForFunction(() => document.querySelector('#hudViewLabel')?.textContent.trim() === '战术');
     await saveShot(page, '04_earth_moon_tactical.png');
     await page.keyboard.press('KeyV');
-    await page.waitForTimeout(500);
-    assert.equal((await page.textContent('#hudViewLabel'))?.trim(), '追踪', 'V switches camera view');
+    await page.waitForFunction(() => document.querySelector('#hudViewLabel')?.textContent.trim() === '追踪');
     console.log(`✓ Stage 01 controls verified (thrust=${speedWhileThrusting}, brake=${speedAfterBrake}, energy=${energyAfterDash}%)`);
 
     // 1d. Pause -> Settings (Unlock All 12) -> Codex (0/30 locked, 18 bodies + 12 probes)
