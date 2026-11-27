@@ -59,7 +59,6 @@ export function createSoundEngine() {
   let padNodes = null;
   let thrustNodes = null;
   let noiseBuffer = null;
-  let visibilityBound = false;
 
   function isHidden() {
     return typeof document !== 'undefined' && Boolean(document.hidden);
@@ -111,27 +110,12 @@ export function createSoundEngine() {
       }
       startPad();
       ensureThrustChain();
-      bindVisibility();
       return ctx;
     } catch {
       ctx = null;
       master = null;
       return null;
     }
-  }
-
-  function bindVisibility() {
-    if (visibilityBound || typeof document === 'undefined') return;
-    visibilityBound = true;
-    document.addEventListener('visibilitychange', () => {
-      if (!ctx) return;
-      if (document.hidden) {
-        setThrust(0);
-        ctx.suspend().catch(() => {});
-      } else if (enabled) {
-        ctx.resume().catch(() => {});
-      }
-    });
   }
 
   function startPad() {

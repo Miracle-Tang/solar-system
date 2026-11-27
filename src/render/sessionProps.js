@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { TAU, clamp, damp, mulberry32 } from '../core/math.js';
 import { getHazardSurfaceTexture } from './textures.js';
-import { createHologramBeamMaterial } from './shaders.js';
+import {
+  createHologramBeamMaterial,
+  createTitanHazeMaterial,
+  createShadowCorridorMaterial,
+} from './shaders.js';
 
 const MAX_STARDUST_INSTANCES = 64;
 const MAX_GHOST_POINTS = 180;
@@ -79,20 +83,59 @@ function makeCompactMarker(entry, color) {
   return { full, compact, diamond, tetherGeometry, tetherPositions };
 }
 
-function placeMissionMarker(entry, origin, radius, blockers, view, candidate, color) {
-  const style = view ? findClearMarker(origin, radius, blockers, view, candidate) : 'full';
+function placeMissionMarker(entry, origin, radius, blockers, view, candidate, color, dt = 0.016) {
+  const rawStyle = view ? findClearMarker(origin, radius, blockers, view, candidate) : 'full';
+  const ms = (entry.markerState ??= {
+    style: rawStyle,
+    compactTimer: 0,
+    dx: 0,
+    dy: 0,
+    dz: 0,
+    hasCompactPos: false,
+  });
+
+  if (rawStyle === 'compact') {
+    if (ms.style === 'full' && dt > 0) {
+      ms.compactTimer += dt;
+      if (ms.compactTimer >= 0.12) {
+        ms.style = 'compact';
+        ms.hasCompactPos = false;
+      }
+    } else {
+      ms.style = 'compact';
+    }
+  } else {
+    ms.compactTimer = 0;
+    ms.style = rawStyle;
+    if (rawStyle === 'full') ms.hasCompactPos = false;
+  }
+
+  const style = ms.style;
   entry.group.visible = style !== 'hidden';
   entry.group.position.copy(origin);
   if (style === 'hidden') return;
   if (style === 'compact') {
     entry.presentation ??= makeCompactMarker(entry, color);
     const { diamond, tetherGeometry, tetherPositions } = entry.presentation;
-    diamond.position.copy(candidate).sub(origin);
-    tetherPositions[3] = diamond.position.x;
-    tetherPositions[4] = diamond.position.y;
-    tetherPositions[5] = diamond.position.z;
+    const tx = candidate.x - origin.x;
+    const ty = candidate.y - origin.y;
+    const tz = candidate.z - origin.z;
+    if (!ms.hasCompactPos || dt <= 0) {
+      ms.dx = tx;
+      ms.dy = ty;
+      ms.dz = tz;
+      ms.hasCompactPos = true;
+    } else {
+      ms.dx = damp(ms.dx, tx, 14, dt);
+      ms.dy = damp(ms.dy, ty, 14, dt);
+      ms.dz = damp(ms.dz, tz, 14, dt);
+    }
+    diamond.position.set(ms.dx, ms.dy, ms.dz);
+    tetherPositions[3] = ms.dx;
+    tetherPositions[4] = ms.dy;
+    tetherPositions[5] = ms.dz;
     tetherGeometry.getAttribute('position').needsUpdate = true;
-    blockers.push({ x: candidate.x, y: candidate.y, z: candidate.z, radius: COMPACT_MARKER_RADIUS });
+    blockers.push({ x: origin.x + ms.dx, y: origin.y + ms.dy, z: origin.z + ms.dz, radius: COMPACT_MARKER_RADIUS });
   } else {
     blockers.push({ x: origin.x, y: origin.y, z: origin.z, radius });
   }
@@ -673,8 +716,8 @@ function buildHazardMesh(h) {
     const r = h.radius || 2.6;
     const seed = (h.id || '').split('').reduce((acc, c) => acc + c.charCodeAt(0) * 17, 131);
     const rockGeo = isIce
-      ? createIrregularRockGeometry(r * 0.74, 1, seed + 19, 0.38)
-      : createIrregularRockGeometry(r * 0.9, 1, seed, 0.3);
+      ? createIrregularRockGeometry(r * 0.74, 2, seed + 19, 0.36)
+      : createIrregularRockGeometry(r * 0.9, 2, seed, 0.28);
     const rockMat = new THREE.MeshStandardMaterial({
       map: getHazardSurfaceTexture(isIce ? 'ice' : 'rock'),
       color: isIce ? 0xdcf4ff : 0xb39a8c,
@@ -733,6 +776,7 @@ export function createSessionPropsManager(scene) {
   const dustInstanced = new THREE.InstancedMesh(dustGeo, dustMat, MAX_STARDUST_INSTANCES);
   dustInstanced.count = 0;
   dustInstanced.frustumCulled = false;
+  const lastDustColors = new Int32Array(MAX_STARDUST_INSTANCES).fill(-1);
   root.add(dustInstanced);
 
   // Best-Run Ghost Trajectory Line
@@ -755,32 +799,19 @@ export function createSessionPropsManager(scene) {
   root.add(ghostLine);
   let cachedGhostPoints = null;
 
-  // Mercury Shadow Cooling Corridor Overlay
-  const shadowGeo = new THREE.PlaneGeometry(14, 34);
+  // Mercury Shadow Cooling Corridor Overlay (Feathered Volumetric Shader)
+  const shadowGeo = new THREE.PlaneGeometry(18, 38);
   shadowGeo.rotateX(-Math.PI / 2);
-  shadowGeo.translate(0, 0.05, 19);
-  const shadowMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
-    transparent: true,
-    opacity: 0.14,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
+  shadowGeo.translate(0, 0.05, 20);
+  const shadowMat = createShadowCorridorMaterial();
   const thermalShadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
   thermalShadowMesh.visible = false;
   root.add(thermalShadowMesh);
 
-  // Titan Atmospheric Amber Haze Overlay Ring
-  const hazeGeo = new THREE.RingGeometry(4.5, 22, 48);
+  // Titan Atmospheric Amber Haze Overlay Ring (Feathered Volumetric Shader)
+  const hazeGeo = new THREE.RingGeometry(4.0, 25, 64);
   hazeGeo.rotateX(-Math.PI / 2);
-  const hazeMat = new THREE.MeshBasicMaterial({
-    color: 0xe6953e,
-    transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
+  const hazeMat = createTitanHazeMaterial();
   const titanHazeMesh = new THREE.Mesh(hazeGeo, hazeMat);
   titanHazeMesh.visible = false;
   root.add(titanHazeMesh);
@@ -843,7 +874,7 @@ export function createSessionPropsManager(scene) {
       markerOrigin.set(obj.x, obj.y ?? planeY, obj.z);
       const color = obj.kind === 'boost' ? 0xffd27a :
         (obj.kind === 'dock' || obj.kind === 'pickup_cell') ? 0x86efac : 0x6ce5ff;
-      placeMissionMarker(entry, markerOrigin, getMarkerRadius(obj), markerBlockers, camera && markerView, markerCandidate, color);
+      placeMissionMarker(entry, markerOrigin, getMarkerRadius(obj), markerBlockers, camera && markerView, markerCandidate, color, dt);
 
       const pulse = 0.85 + 0.15 * Math.sin(elapsed * 4.5);
       if (entry.kind === 'dock') {
@@ -923,6 +954,7 @@ export function createSessionPropsManager(scene) {
     const dustList = session.stardust || [];
     const ship = session.ship;
     let visibleDust = 0;
+    let dustColorDirty = false;
     for (let i = 0; i < dustList.length && visibleDust < MAX_STARDUST_INSTANCES; i++) {
       const d = dustList[i];
       if (d.collected) continue;
@@ -933,8 +965,13 @@ export function createSessionPropsManager(scene) {
       dummy.scale.set(scale * 0.82, scale * 1.25, scale * 0.82);
       dummy.updateMatrix();
       dustInstanced.setMatrixAt(visibleDust, dummy.matrix);
-      tmpColor.setHex(i % 2 === 0 ? 0xffd678 : 0x72ebff);
-      dustInstanced.setColorAt(visibleDust, tmpColor);
+      const colorHex = i % 2 === 0 ? 0xffd678 : 0x72ebff;
+      if (lastDustColors[visibleDust] !== colorHex) {
+        lastDustColors[visibleDust] = colorHex;
+        tmpColor.setHex(colorHex);
+        dustInstanced.setColorAt(visibleDust, tmpColor);
+        dustColorDirty = true;
+      }
       visibleDust++;
 
       if (d.magnetized && vfx && ship && Math.random() < 0.35) {
@@ -944,7 +981,7 @@ export function createSessionPropsManager(scene) {
     dustInstanced.count = visibleDust;
     if (visibleDust > 0) {
       dustInstanced.instanceMatrix.needsUpdate = true;
-      if (dustInstanced.instanceColor) dustInstanced.instanceColor.needsUpdate = true;
+      if (dustColorDirty && dustInstanced.instanceColor) dustInstanced.instanceColor.needsUpdate = true;
     }
 
     // 3. Sync Hidden Historical Probe Relic
@@ -955,7 +992,7 @@ export function createSessionPropsManager(scene) {
         root.add(probeMesh.group);
       }
       markerOrigin.set(probe.x, probe.y ?? planeY, probe.z);
-      placeMissionMarker(probeMesh, markerOrigin, 3.3, markerBlockers, camera && markerView, markerCandidate, 0xc49bff);
+      placeMissionMarker(probeMesh, markerOrigin, 3.3, markerBlockers, camera && markerView, markerCandidate, 0xc49bff, dt);
       probeMesh.craft.rotation.y = elapsed * 0.55;
       probeMesh.craft.rotation.z = Math.sin(elapsed * 1.4) * 0.12;
       probeMesh.craft.position.y = 1.35 + Math.sin(elapsed * 2.4) * 0.25;
@@ -1105,7 +1142,8 @@ export function createSessionPropsManager(scene) {
       thermalShadowMesh.position.set(focusBody.x, planeY + 0.04, focusBody.z);
       const sunToBodyAngle = Math.atan2(focusBody.z, focusBody.x);
       thermalShadowMesh.rotation.y = -sunToBodyAngle + Math.PI / 2;
-      shadowMat.opacity = ship?.inShadow ? 0.24 : 0.11;
+      shadowMat.uniforms.uTime.value = elapsed;
+      shadowMat.uniforms.uActive.value = damp(shadowMat.uniforms.uActive.value, ship?.inShadow ? 1 : 0, 8, dt);
     } else {
       thermalShadowMesh.visible = false;
     }
@@ -1115,8 +1153,19 @@ export function createSessionPropsManager(scene) {
     if (titanPos) {
       titanHazeMesh.visible = true;
       titanHazeMesh.position.set(titanPos.x, planeY + 0.4, titanPos.z);
-      const clearBoost = session.sonarRevealTimer > 0 ? 0.08 : 0.22;
-      hazeMat.opacity = damp(hazeMat.opacity, clearBoost, 6, dt);
+      hazeMat.uniforms.uTime.value = elapsed;
+      hazeMat.uniforms.uReveal.value = damp(
+        hazeMat.uniforms.uReveal.value,
+        session.sonarRevealTimer > 0 ? 1 : 0,
+        5,
+        dt
+      );
+      hazeMat.uniforms.uOpacity.value = damp(
+        hazeMat.uniforms.uOpacity.value,
+        session.sonarRevealTimer > 0 ? 0.22 : 0.36,
+        6,
+        dt
+      );
     } else {
       titanHazeMesh.visible = false;
     }

@@ -63,14 +63,15 @@ float sunFbm(vec3 p) {
 /**
  * Infinite-resolution GPU Procedural Milky Way & Deep-Space Nebula Skybox Shader.
  */
-export function createNebulaSkyMaterial() {
+export function createNebulaSkyMaterial({ linearOutput = false } = {}) {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uPerformanceMode: { value: true },
+      uPerformanceMode: { value: false },
     },
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
+    toneMapped: !linearOutput,
     vertexShader: /* glsl */ `
       varying vec3 vDir;
 
@@ -88,57 +89,97 @@ export function createNebulaSkyMaterial() {
         if (uPerformanceMode) {
           float band = d.y * 0.76 + d.x * 0.46 - d.z * 0.45;
           float clouds = 0.55 + 0.45 * snoise(d * 4.2);
-          float glow = exp(-6.5 * band * band) * clouds;
+          float glow = exp(-7.5 * band * band) * clouds;
           float warmth = smoothstep(-0.7, 0.8, d.x * 0.6 + d.z * 0.8);
-          return vec3(0.011, 0.017, 0.042) +
-            mix(vec3(0.038, 0.05, 0.12), vec3(0.075, 0.045, 0.085), warmth) * glow;
+          return vec3(0.006, 0.010, 0.026) +
+            mix(vec3(0.028, 0.042, 0.105), vec3(0.068, 0.042, 0.072), warmth) * glow;
         }
 
         // Tilted galactic plane & subtle warp
         float galCoord = d.y * 0.76 + d.x * 0.46 - d.z * 0.45;
-        float galWarp = snoise(d * 2.1) * 0.11;
-        float band = exp(-pow((galCoord + galWarp) * 2.75, 2.0));
-        float wideBand = exp(-pow((galCoord + galWarp * 0.5) * 1.35, 2.0));
+        float galWarp = snoise(d * 2.1) * 0.09;
+        float band = exp(-pow((galCoord + galWarp) * 3.35, 2.0));
+        float wideBand = exp(-pow((galCoord + galWarp * 0.5) * 1.55, 2.0));
 
         // Multi-scale nebula structure & dark interstellar dust rift
         float n1 = sunFbm(d * 2.6 + vec3(1.2, -0.7, 2.4));
-        float n2 = sunFbm(d * 5.8 + vec3(n1 * 0.8, -n1 * 0.5, 0.9));
+        float n2 = sunFbm(d * 5.8 + vec3(n1 * 0.7, -n1 * 0.45, 0.9));
         float fine = sunFbm(d * 13.5 - vec3(n2 * 0.6));
-        float dustRift = smoothstep(0.46, 0.76, sunFbm(d * 6.4 + vec3(4.1, 1.3, -2.8)));
-        float coreMask = smoothstep(-0.2, 0.85, d.x * 0.6 + d.z * 0.8) * band;
+        float dustRift = smoothstep(0.42, 0.72, sunFbm(d * 6.8 + vec3(4.1, 1.3, -2.8)));
+        float coreMask = smoothstep(-0.15, 0.85, d.x * 0.6 + d.z * 0.8) * band;
 
         // Deep observatory obsidian-navy void base
-        vec3 col = vec3(0.011, 0.017, 0.042);
+        vec3 col = vec3(0.006, 0.010, 0.026);
 
         // Indigo-sapphire galactic band
-        float mw = band * smoothstep(0.26, 0.84, n1) * (1.0 - dustRift * 0.65);
-        col += vec3(0.085, 0.115, 0.275) * mw * 0.85;
+        float mw = band * smoothstep(0.28, 0.86, n1) * (1.0 - dustRift * 0.72);
+        col += vec3(0.058, 0.088, 0.225) * mw * 0.78;
 
-        // Violet & magenta emission clouds along outer arms
-        float violetWisp = wideBand * smoothstep(0.48, 0.86, n2) * (1.0 - dustRift * 0.52);
-        col += vec3(0.145, 0.082, 0.255) * violetWisp * 0.52;
+        // Subtle violet emission wisps along outer arms (restrained so foreground planets pop)
+        float violetWisp = wideBand * smoothstep(0.54, 0.90, n2) * (1.0 - dustRift * 0.62);
+        col += vec3(0.095, 0.055, 0.175) * violetWisp * 0.36;
 
         // Warm champagne-amber galactic core glow
-        float goldCloud = coreMask * smoothstep(0.38, 0.82, n2 * 0.7 + fine * 0.3) * (1.0 - dustRift * 0.55);
-        col += vec3(0.28, 0.165, 0.085) * goldCloud * 0.78;
+        float goldCloud = coreMask * smoothstep(0.40, 0.84, n2 * 0.7 + fine * 0.3) * (1.0 - dustRift * 0.60);
+        col += vec3(0.26, 0.155, 0.075) * goldCloud * 0.68;
 
         // Delicate cyan-teal ionized deep-space pockets
-        float teal = smoothstep(0.58, 0.88, n1 * n2 * 1.85) * (0.35 + 0.65 * wideBand);
-        col += vec3(0.035, 0.155, 0.215) * teal * 0.62;
+        float teal = smoothstep(0.62, 0.90, n1 * n2 * 1.85) * (0.3 + 0.7 * wideBand);
+        col += vec3(0.028, 0.125, 0.180) * teal * 0.46;
 
         // Fine unresolved starlight shimmer inside the Milky Way band
-        float starDust = pow(smoothstep(0.55, 0.94, fine), 2.0) * band * (1.0 - dustRift * 0.75);
-        col += vec3(0.18, 0.21, 0.28) * starDust * 0.45;
+        float starDust = pow(smoothstep(0.58, 0.94, fine), 2.2) * band * (1.0 - dustRift * 0.78);
+        col += vec3(0.15, 0.18, 0.25) * starDust * 0.36;
         return col;
       }
 
       void main() {
         gl_FragColor = vec4(nebulaColor(normalize(vDir)), 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
+        ${linearOutput ? '' : '#include <tonemapping_fragment>\n        #include <colorspace_fragment>'}
       }
     `,
   });
+}
+
+/**
+ * One-time GPU bake of the procedural Milky Way cubemap + PMREM IBL environment map.
+ * Eliminates per-frame 17-octave fullscreen 3D simplex noise while giving metallic ships & icy worlds real reflections.
+ */
+export function bakeNebulaEnvironment(renderer) {
+  const isWebGL2 = Boolean(renderer?.capabilities?.isWebGL2);
+  const cubeRT = new THREE.WebGLCubeRenderTarget(512, {
+    type: isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
+    generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter,
+  });
+  cubeRT.texture.name = 'SolarisBakedNebulaCube';
+
+  const bakeScene = new THREE.Scene();
+  const bakeGeo = new THREE.SphereGeometry(100, 32, 24);
+  const bakeMat = createNebulaSkyMaterial({ linearOutput: true });
+  bakeMat.uniforms.uPerformanceMode.value = false;
+  bakeScene.add(new THREE.Mesh(bakeGeo, bakeMat));
+
+  const cubeCamera = new THREE.CubeCamera(1, 200, cubeRT);
+  cubeCamera.update(renderer, bakeScene);
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileCubemapShader();
+  const envRT = pmrem.fromCubemap(cubeRT.texture);
+  envRT.texture.name = 'SolarisBakedPMREM';
+
+  pmrem.dispose();
+  bakeGeo.dispose();
+  bakeMat.dispose();
+
+  return {
+    backgroundTexture: cubeRT.texture,
+    envTexture: envRT.texture,
+    dispose() {
+      cubeRT.dispose();
+      envRT.dispose();
+    },
+  };
 }
 
 /**
@@ -353,6 +394,62 @@ export function createEarthMaterial({ map, nightMap, roughnessMap, bumpMap }) {
 }
 
 /**
+ * Sun-aware Earth Cloud Deck Shader:
+ * Bright sunlit cloud swirls, subtle warm twilight tint along terminator,
+ * and heavily attenuated night-side clouds so golden city lights stay crisp.
+ */
+export function createEarthCloudMaterial(cloudsMap) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uCloudsMap: { value: cloudsMap },
+      uSunPosition: { value: new THREE.Vector3(0, 0, 0) },
+    },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      void main() {
+        vUv = uv;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uCloudsMap;
+      uniform vec3 uSunPosition;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      void main() {
+        vec4 tex = texture2D(uCloudsMap, vUv);
+        if (tex.a <= 0.01) discard;
+
+        vec3 N = normalize(vWorldNormal);
+        vec3 sunDir = normalize(uSunPosition - vWorldPos);
+        float ndotl = dot(N, sunDir);
+
+        float dayMask = smoothstep(-0.14, 0.28, ndotl);
+        float twilight = exp(-pow((ndotl - 0.02) / 0.13, 2.0)) * 0.35;
+        vec3 dayCol = vec3(0.96, 0.98, 1.0) * (0.25 + 0.95 * max(ndotl, 0.0));
+        vec3 nightCol = vec3(0.08, 0.12, 0.22);
+        vec3 col = mix(nightCol, dayCol, dayMask) + vec3(0.98, 0.56, 0.26) * twilight;
+
+        float alpha = tex.a * mix(0.09, 0.86, dayMask);
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
  * Unified Cinema-Grade Planet & Moon Shader:
  * - Seamless surface-integrated Fresnel atmospheric scatter (eliminates FrontSide dark seam!)
  * - Optional tangent-space bump relief & icy specular highlight
@@ -394,6 +491,7 @@ export function createPlanetMaterial({
       uRimIntensity: { value: rimIntensity },
       uTerminatorTint: { value: new THREE.Color(terminatorTint) },
       uTerminatorStrength: { value: terminatorStrength },
+      uTexelSize: { value: new THREE.Vector2(1 / 1024, 1 / 512) },
       uSunPosition: { value: new THREE.Vector3(0, 0, 0) },
       uHasRingShadow: { value: hasRingShadow ? 1.0 : 0.0 },
       uRingMap: { value: ringMap },
@@ -431,6 +529,7 @@ export function createPlanetMaterial({
       uniform float uRimIntensity;
       uniform vec3 uTerminatorTint;
       uniform float uTerminatorStrength;
+      uniform vec2 uTexelSize;
       uniform vec3 uSunPosition;
 
       uniform float uHasRingShadow;
@@ -452,7 +551,7 @@ export function createPlanetMaterial({
 
         vec3 surfN = N;
         if (uHasBump > 0.5) {
-          vec2 texel = vec2(1.0 / 1024.0, 1.0 / 512.0);
+          vec2 texel = uTexelSize;
           float hL = texture2D(uBumpMap, vUv - vec2(texel.x, 0.0)).r;
           float hR = texture2D(uBumpMap, vUv + vec2(texel.x, 0.0)).r;
           float hD = texture2D(uBumpMap, vUv - vec2(0.0, texel.y)).r;
@@ -499,7 +598,7 @@ export function createPlanetMaterial({
         vec3 termGlow = uTerminatorTint * termBand;
 
         // Subtle cool cosmic starlight fill on night hemisphere
-        vec3 nightFill = albedo * vec3(0.045, 0.065, 0.125);
+        vec3 nightFill = albedo * vec3(0.036, 0.055, 0.108);
         vec3 litSurface = albedo * (wrapDiff * 1.18 * ringShadow + 0.03) + vec3(0.98, 0.99, 1.0) * spec;
         vec3 color = mix(nightFill, litSurface, dayMask) + termGlow;
 
@@ -610,8 +709,110 @@ export function createPlanetaryRingMaterial(
   });
 }
 
-export function createSaturnRingMaterial(ringMap, planetRadius) {
-  return createPlanetaryRingMaterial(ringMap, planetRadius);
+/**
+ * Feathered Volumetric Atmospheric Amber Haze Veil Shader for Titan (Stage 08):
+ * Eliminates hard geometric ring seams with radial edge feathering, drifting methane bands,
+ * and a sonar-sweep clearing ripple when Space scan is fired.
+ */
+export function createTitanHazeMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0.34 },
+      uReveal: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vLocalPos;
+
+      void main() {
+        vLocalPos = position.xz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform float uReveal;
+      varying vec2 vLocalPos;
+
+      void main() {
+        if (uOpacity <= 0.004) discard;
+        float dist = length(vLocalPos);
+        float rNorm = clamp((dist - 4.0) / 21.0, 0.0, 1.0);
+
+        float innerFade = smoothstep(0.0, 0.24, rNorm);
+        float outerFade = smoothstep(1.0, 0.56, rNorm);
+        float radialMask = innerFade * outerFade;
+        if (radialMask <= 0.004) discard;
+
+        float angle = atan(vLocalPos.y, vLocalPos.x);
+        float swirlA = sin(angle * 3.0 + rNorm * 6.5 - uTime * 0.45) * 0.5 + 0.5;
+        float swirlB = cos(angle * 5.0 - rNorm * 9.0 + uTime * 0.32) * 0.5 + 0.5;
+        float bands = 0.62 + 0.38 * (swirlA * 0.6 + swirlB * 0.4);
+
+        // Sonar scan clears an inner-to-outer mist window
+        float clearMask = mix(1.0, smoothstep(0.18, 0.72, rNorm) * 0.62 + 0.14, clamp(uReveal, 0.0, 1.0));
+        float alpha = radialMask * bands * clearMask * uOpacity;
+        if (alpha <= 0.003) discard;
+
+        vec3 amberCore = vec3(0.92, 0.58, 0.22);
+        vec3 goldEdge = vec3(1.0, 0.78, 0.42);
+        vec3 col = mix(amberCore, goldEdge, swirlA * 0.55);
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.65));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Feathered Anti-Sunward Thermal Shadow Cooling Corridor Shader for Mercury (Stage 02):
+ * Replaces hard rectangular plane edges with soft umbra feathering and subtle coolant flow ripples.
+ */
+export function createShadowCorridorMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uActive: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uActive;
+      varying vec2 vUv;
+
+      void main() {
+        // vUv.x: 0..1 across width; vUv.y: 0 near planet -> 1 far tail
+        float sideDist = abs(vUv.x - 0.5) * 2.0;
+        float edgeFade = smoothstep(1.0, 0.22, sideDist);
+        float lenFade = smoothstep(0.0, 0.14, vUv.y) * pow(smoothstep(1.0, 0.12, vUv.y), 1.45);
+        float rail = exp(-pow((sideDist - 0.64) / 0.12, 2.0)) * 0.48;
+        float flow = 0.78 + 0.22 * sin(vUv.y * 22.0 - uTime * 3.4);
+
+        float intensity = (edgeFade * 0.62 + rail) * lenFade * flow;
+        float alpha = intensity * mix(0.24, 0.44, clamp(uActive, 0.0, 1.0));
+        if (alpha <= 0.003) discard;
+
+        vec3 col = mix(vec3(0.22, 0.74, 0.98), vec3(0.68, 0.96, 1.0), rail + uActive * 0.35);
+        gl_FragColor = vec4(col * alpha * 1.25, alpha);
+      }
+    `,
+  });
 }
 
 /**
@@ -979,26 +1180,27 @@ export function createShieldMaterial() {
       varying vec3 vLocalPos;
 
       float hexPattern(vec2 p) {
-        p *= 7.5;
+        p *= 5.0;
         vec2 r = vec2(1.0, 1.73205);
         vec2 h = r * 0.5;
         vec2 a = mod(p, r) - h;
         vec2 b = mod(p - h, r) - h;
         vec2 gv = dot(a, a) < dot(b, b) ? a : b;
         float d = max(abs(gv.x), dot(abs(gv), normalize(r)));
-        return smoothstep(0.41, 0.48, d);
+        return smoothstep(0.43, 0.485, d);
       }
 
       void main() {
         if (uOpacity <= 0.005) discard;
-        float fresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewDir))), 2.2);
+        float fresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewDir))), 3.2);
         vec2 uv = vec2(atan(vLocalPos.z, vLocalPos.x) * 0.65, vLocalPos.y * 0.9);
         float hex = hexPattern(uv + vec2(0.0, uTime * 0.12));
         float scan = 0.7 + 0.3 * sin(vLocalPos.y * 6.0 - uTime * 5.0);
 
         vec3 baseCol = mix(uColor, uHitColor, clamp(uFlash, 0.0, 1.0));
-        float alpha = uOpacity * (fresnel * 0.85 + hex * 0.42 * scan + uFlash * 0.35);
-        gl_FragColor = vec4(baseCol * (1.2 + uFlash * 0.8), clamp(alpha, 0.0, 0.92));
+        float centerMask = 0.18 + fresnel * 0.82;
+        float alpha = uOpacity * (fresnel * 0.88 + hex * 0.28 * scan * centerMask + uFlash * 0.22 * centerMask);
+        gl_FragColor = vec4(baseCol * (1.18 + uFlash * 0.75), clamp(alpha, 0.0, 0.86));
       }
     `,
   });

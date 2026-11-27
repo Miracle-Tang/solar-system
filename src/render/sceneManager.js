@@ -4,13 +4,13 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { clamp, damp } from '../core/math.js';
+import { clamp, damp, lerp } from '../core/math.js';
 import { createSolarSystem } from './solarObjects.js';
 import { createSessionPropsManager } from './sessionProps.js';
 import { disposeAllCachedTextures } from './textures.js';
 import { createShipMesh } from './shipMesh.js';
 import { createVfxSystem } from './vfx.js';
-import { CinematicFinishShader } from './shaders.js';
+import { CinematicFinishShader, bakeNebulaEnvironment } from './shaders.js';
 
 const PERFORMANCE_PIXEL_BUDGET = 1280 * 720;
 const PERFORMANCE_SCALES = [1, 0.85, 0.7, 0.6, 0.5];
@@ -126,7 +126,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   try {
     renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: false,
+      antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
     });
@@ -147,7 +147,10 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   renderer.toneMappingExposure = 1.12;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x03050d);
+  const bakedEnv = bakeNebulaEnvironment(renderer);
+  scene.background = bakedEnv.backgroundTexture;
+  scene.environment = bakedEnv.envTexture;
+  scene.environmentIntensity = 0.65;
 
   const camera = new THREE.PerspectiveCamera(52, width / height, 0.5, 3600);
   camera.position.set(110, 56, 132);
@@ -166,8 +169,9 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   const ambientLight = new THREE.AmbientLight(0x14203d, 0.12);
   scene.add(ambientLight);
 
-  // ---------------- Post-Processing (High Quality Bloom + Cinema Finish) ----------------
+  // ---------------- Post-Processing (High Quality Half-Res Bloom + Cinema Finish) ----------------
   let composer = null;
+  let bloomPass = null;
   let finishPass = null;
 
   function disposeComposer() {
@@ -177,6 +181,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     }
     composer.dispose();
     composer = null;
+    bloomPass = null;
     finishPass = null;
   }
 
@@ -191,8 +196,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     renderTarget.texture.name = 'SolarisComposer.rt1';
 
     const renderPass = new RenderPass(scene, camera);
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.round(rtWidth * 0.5)), Math.max(1, Math.round(rtHeight * 0.5))),
       0.42,
       0.52,
       0.82
@@ -203,6 +208,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     composer = new EffectComposer(renderer, renderTarget);
     composer.setPixelRatio(dpr);
     composer.setSize(width, height);
+    bloomPass.setSize(Math.max(1, Math.round(width * dpr * 0.5)), Math.max(1, Math.round(height * dpr * 0.5)));
     composer.addPass(renderPass);
     composer.addPass(bloomPass);
     composer.addPass(finishPass);
@@ -233,6 +239,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   let lastGravityInfo = null;
   let currentFov = 52;
   let warpAmount = 0;
+  let transitionWarp = 0;
+  let camTransition = null;
 
   // Interactive Photo / Wallpaper Mode orbit parameters
   const photoState = {
@@ -370,18 +378,26 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   }
 
   function getPlaybackDpr() {
-    if (currentQuality === 'high') return getPhotoDpr();
+    if (currentQuality === 'high') {
+      return getPhotoDpr() * Math.max(0.7, frameBudget.scale);
+    }
     const cappedDpr = Math.min(window.devicePixelRatio || 1, 1, Math.sqrt(PERFORMANCE_PIXEL_BUDGET / (width * height)));
     return cappedDpr * frameBudget.scale;
   }
 
-  function updateDrawBuffer() {
-    dpr = getPlaybackDpr();
+  function updateDrawBuffer(overrideDpr = null) {
+    dpr = overrideDpr ?? getPlaybackDpr();
     renderer.setDrawingBufferSize(width, height, dpr);
 
     if (composer) {
       composer.setPixelRatio(dpr);
       composer.setSize(width, height);
+      if (bloomPass) {
+        bloomPass.setSize(
+          Math.max(1, Math.round(width * dpr * 0.5)),
+          Math.max(1, Math.round(height * dpr * 0.5))
+        );
+      }
     }
     solarSystem.setPixelRatio(dpr);
     vfx.setPixelRatio(dpr);
@@ -397,13 +413,14 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   }
 
   function adaptResolution(elapsedSec) {
-    if (currentQuality === 'standard' && frameBudget.sample(elapsedSec)) updateDrawBuffer();
+    if (frameBudget.sample(elapsedSec)) updateDrawBuffer();
   }
 
   function setQuality(q) {
     const next = q === 'standard' ? 'standard' : 'high';
     if (next === currentQuality) return;
     currentQuality = next;
+    solarSystem.setPerformanceMode(currentQuality === 'standard');
     disposeComposer();
     resize();
     if (currentQuality === 'high') buildComposer();
@@ -411,75 +428,184 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
 
   function setReducedMotion(flag) {
     isReducedMotion = Boolean(flag);
+    if (isReducedMotion) {
+      camTransition = null;
+      transitionWarp = 0;
+    }
   }
 
   function ensureFocusClusterTextures(bodyId) {
     if (!bodyId) return;
-    solarSystem.ensureBodyTextures(bodyId);
     if (bodyId === 'titan' || bodyId === 'enceladus') {
-      solarSystem.ensureBodyTextures(['saturn', 'titan', 'enceladus']);
+      solarSystem.ensureBodyTextures([bodyId, 'saturn', 'titan', 'enceladus'], { immediateFirstOnly: true });
     } else if (bodyId === 'earth' || bodyId === 'moon') {
-      solarSystem.ensureBodyTextures(['earth', 'moon']);
+      solarSystem.ensureBodyTextures([bodyId, 'earth', 'moon'], { immediateFirstOnly: true });
     } else if (bodyId === 'jupiter') {
-      solarSystem.ensureBodyTextures(['jupiter', 'io', 'europa', 'ganymede', 'callisto']);
+      solarSystem.ensureBodyTextures(['jupiter', 'io', 'europa', 'ganymede', 'callisto'], { immediateFirstOnly: true });
     } else if (bodyId === 'uranus' || bodyId === 'neptune') {
-      solarSystem.ensureBodyTextures(['uranus', 'neptune']);
+      solarSystem.ensureBodyTextures([bodyId, 'uranus', 'neptune'], { immediateFirstOnly: true });
+    } else {
+      solarSystem.ensureBodyTextures(bodyId);
     }
   }
 
+  function computeTargetPose(mode, bodyId, timeVal, ship, outPos, outTarget) {
+    let targetFov = 52;
+    let lerpRate = 4.5;
+
+    if (mode === 'title') {
+      const orbitAngle = isReducedMotion ? 0.55 : 0.55 + timeVal * 0.062;
+      const r = 158;
+      const h = 54 + (isReducedMotion ? 0 : Math.sin(timeVal * 0.14) * 10);
+      outPos.set(Math.cos(orbitAngle) * r, h, Math.sin(orbitAngle) * r);
+      outTarget.set(Math.cos(orbitAngle + 1.1) * 26, -2, Math.sin(orbitAngle + 1.1) * 26);
+      lerpRate = 2.4;
+      targetFov = 50;
+    } else if (mode === 'briefing') {
+      computeBriefingCamera(bodyId, timeVal, outPos, outTarget, false);
+      lerpRate = 3.8;
+      targetFov = 48;
+    } else if (mode === 'photo') {
+      const anchor = ship && shipMesh.group.visible
+        ? { x: ship.x, y: ship.y || 0, z: ship.z }
+        : solarSystem.getBodyPosition(bodyId);
+      const ax = anchor.x || 0;
+      const ay = anchor.y || 0;
+      const az = anchor.z || 0;
+      const cosP = Math.cos(photoState.pitch);
+      outTarget.set(ax, ay, az);
+      outPos.set(
+        ax + Math.cos(photoState.yaw) * cosP * photoState.dist,
+        ay + Math.sin(photoState.pitch) * photoState.dist,
+        az + Math.sin(photoState.yaw) * cosP * photoState.dist
+      );
+      lerpRate = 9.5;
+      targetFov = photoState.fov;
+    } else if (mode === 'preview' || mode === 'observatory') {
+      computeBriefingCamera(bodyId, timeVal, outPos, outTarget, true);
+      lerpRate = 3.4;
+      targetFov = 50;
+    } else if (mode === 'tactical' && ship) {
+      const vx = ship.vx || 0;
+      const vz = ship.vz || 0;
+      const sy = ship.y || 0;
+      outTarget.set(ship.x + vx * 0.25, sy, ship.z + vz * 0.25);
+      outPos.set(ship.x + vx * 0.12, sy + 86, ship.z + 44 + vz * 0.12);
+      lerpRate = 5.2;
+      targetFov = 50;
+    } else if (ship) {
+      const fx = ship.forwardX ?? Math.cos(ship.angle || 0);
+      const fz = ship.forwardZ ?? Math.sin(ship.angle || 0);
+      const vx = ship.vx || 0;
+      const vz = ship.vz || 0;
+      const sy = ship.y || 0;
+      const speed = ship.speed ?? Math.hypot(vx, vz);
+      const isDash = (ship.dashTimer || 0) > 0;
+      const isBoost = (ship.boostTimer || 0) > 0;
+
+      const narrow = camera.aspect < 0.85;
+      const backDist = 23 + clamp(speed * 0.14, 0, 7) + (narrow ? 6 : 0);
+      const heightOff = 24 + clamp(speed * 0.08, 0, 5) + (narrow ? 13 : 0);
+      const headingLead = narrow ? 2.5 : 5.5;
+      const velocityLead = narrow ? 0.09 : 0.19;
+      const headingFollow = isReducedMotion ? 0.35 : 0.53;
+      outPos.set(
+        ship.x - fx * backDist * headingFollow,
+        sy + heightOff,
+        ship.z - fz * backDist * headingFollow + 16.5
+      );
+      outTarget.set(
+        ship.x + fx * headingLead + vx * velocityLead,
+        sy,
+        ship.z + fz * headingLead + vz * velocityLead
+      );
+      lerpRate = 6.2;
+
+      if (!isReducedMotion) {
+        targetFov = isDash ? 64 : isBoost ? 60 : 52 + clamp(speed / 34, 0, 1) * 4.5;
+      }
+    } else {
+      outPos.set(110, 56, 132);
+      outTarget.set(0, 0, 0);
+    }
+
+    return { targetFov, lerpRate };
+  }
+
+  function startWarpTransition() {
+    camTransition = {
+      type: 'warp',
+      elapsed: 0,
+      duration: 0.48,
+      startPos: camPos.clone(),
+      startTarget: camTarget.clone(),
+      startFov: currentFov,
+      swapped: false,
+      arrivePos: null,
+      arriveTarget: null,
+    };
+  }
+
   function setCameraMode(mode, nextFocusBodyId = null) {
-    const startingFlight = cameraMode === 'briefing' || cameraMode === 'preview' || cameraMode === 'title' || cameraMode === 'observatory';
     const prevMode = cameraMode;
     const prevBodyId = focusBodyId;
+    const startingFlight = prevMode === 'briefing' || prevMode === 'preview' || prevMode === 'title' || prevMode === 'observatory';
     cameraMode = mode || 'title';
     if (nextFocusBodyId) {
       focusBodyId = nextFocusBodyId;
     }
+
     if (cameraMode === 'photo' && prevMode !== 'photo') {
+      camTransition = null;
+      transitionWarp = 0;
       ensureFocusClusterTextures(focusBodyId);
       resetPhotoView();
       updateCamera(0, true);
       return;
     }
-    if (cameraMode === 'briefing') {
+
+    if (cameraMode === 'briefing' || cameraMode === 'preview' || cameraMode === 'observatory') {
       ensureFocusClusterTextures(focusBodyId);
-      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, false);
-      if (camPos.distanceTo(desiredPos) > 75) {
+    }
+
+    computeTargetPose(cameraMode, focusBodyId, cameraTime, lastShip, desiredPos, desiredTarget);
+    const jumpDist = camPos.distanceTo(desiredPos);
+
+    if ((cameraMode === 'chase' || cameraMode === 'tactical') && lastShip) {
+      if (isReducedMotion) {
+        camTransition = null;
+        transitionWarp = 0;
+        if (startingFlight || jumpDist > 140) updateCamera(0, true);
+        return;
+      }
+      if (startingFlight && jumpDist <= 140) {
+        camTransition = {
+          type: 'dive',
+          elapsed: 0,
+          duration: 0.72,
+          startPos: camPos.clone(),
+          startTarget: camTarget.clone(),
+          startFov: currentFov,
+        };
+        return;
+      }
+      if (jumpDist > 140) {
+        startWarpTransition();
+        return;
+      }
+      return;
+    }
+
+    if (jumpDist > 68) {
+      if (isReducedMotion) {
+        camTransition = null;
+        transitionWarp = 0;
         camPos.copy(desiredPos);
         camTarget.copy(desiredTarget);
         camera.position.copy(camPos);
         camera.lookAt(camTarget);
-      }
-      return;
-    }
-    if (cameraMode === 'preview' || cameraMode === 'observatory') {
-      ensureFocusClusterTextures(focusBodyId);
-      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, true);
-      if (cameraMode === 'observatory' && (prevMode !== 'observatory' || prevBodyId !== focusBodyId || camPos.distanceTo(desiredPos) > 45)) {
-        updateCamera(0, true);
-      } else if (camPos.distanceTo(desiredPos) > 220) {
-        camPos.lerp(desiredPos, 0.55);
-        camTarget.lerp(desiredTarget, 0.55);
-      }
-      return;
-    }
-    // Snap cleanly closer when entering chase/tactical from a distant star region
-    if ((cameraMode === 'chase' || cameraMode === 'tactical') && lastShip) {
-      if (startingFlight) {
-        updateCamera(0, true);
-        return;
-      }
-      const dist = Math.hypot(camPos.x - lastShip.x, camPos.z - lastShip.z);
-      if (dist > 140) {
-        const fx = lastShip.forwardX ?? Math.cos(lastShip.angle || 0);
-        const fz = lastShip.forwardZ ?? Math.sin(lastShip.angle || 0);
-        const sy = lastShip.y || 0;
-        camTarget.set(lastShip.x, sy, lastShip.z);
-        camPos.set(
-          lastShip.x - fx * 26,
-          sy + (cameraMode === 'tactical' ? 76 : 24),
-          lastShip.z - fz * 26 + (cameraMode === 'tactical' ? 32 : 8)
-        );
+      } else if (!(camTransition?.type === 'warp' && !camTransition.swapped && prevMode === cameraMode && prevBodyId === focusBodyId)) {
+        startWarpTransition();
       }
     }
   }
@@ -499,7 +625,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     );
   }
 
-  function syncSession(session, dt = 0.016, primaryTarget = null, ghostPoints = null) {
+  function syncSession(session, dt = 0.016, primaryTarget = null, ghostPoints = null, alpha = 1, photoTimeOffset = 0) {
     syncedThisFrame = true;
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.05);
     if (!session) {
@@ -514,36 +640,33 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     if (session.level) {
       ensureFocusClusterTextures(session.level.focusBodyId);
       if (Array.isArray(session.level.unlockBodyIds)) {
-        solarSystem.ensureBodyTextures(session.level.unlockBodyIds);
+        solarSystem.ensureBodyTextures(session.level.unlockBodyIds, { immediateFirstOnly: true });
       }
     }
 
     const inBriefing = session.state === 'briefing';
-    const ship = inBriefing ? null : session.ship;
+    const rState = session.getRenderState ? session.getRenderState(alpha) : {
+      ship: session.ship,
+      simTimeSec: session.simTimeSec,
+      planeY: session.planeY,
+    };
+    const ship = inBriefing ? null : rState.ship;
     lastShip = ship;
     lastGravityInfo = ship?.nearestGravityBody || null;
 
-    // Sync solar system bodies using session's live positions
+    const liveBodiesSnapshot = photoTimeOffset !== 0 ? null : (session.bodyPositions || session.bodies || null);
+
+    // Sync solar system bodies using session's live positions (or free orbit offset in Photo Mode)
     solarSystem.update(
-      session.simTimeSec || 0,
+      (rState.simTimeSec || 0) + photoTimeOffset,
       safeDt,
-      session.bodyPositions || session.bodies || null,
+      liveBodiesSnapshot,
       lastGravityInfo,
       isReducedMotion,
       currentQuality === 'standard',
       camera.position,
       session.freeRoamOrbitOnly ? null : ship
     );
-
-    if (cameraMode === 'briefing') {
-      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget);
-      if (camPos.distanceTo(desiredPos) > 75) {
-        camPos.copy(desiredPos);
-        camTarget.copy(desiredTarget);
-        camera.position.copy(camPos);
-        camera.lookAt(camTarget);
-      }
-    }
 
     // Sync spacecraft mesh, world-space compass chevron, ribbon trails & trajectory preview
     if (ship) {
@@ -590,105 +713,76 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
 
   function updateCamera(dt, snap = false) {
     cameraTime += dt;
-    let targetFov = 52;
-    let lerpRate = 4.5;
+    const { targetFov, lerpRate } = computeTargetPose(
+      cameraMode,
+      focusBodyId,
+      cameraTime,
+      lastShip,
+      desiredPos,
+      desiredTarget
+    );
 
-    if (cameraMode === 'title') {
-      // Majestic slow sweeping showcase across the boiling Sun & inner/outer planets
-      const orbitAngle = (isReducedMotion ? 0.55 : 0.55 + cameraTime * 0.062);
-      const r = 158;
-      const h = 54 + (isReducedMotion ? 0 : Math.sin(cameraTime * 0.14) * 10);
-      desiredPos.set(Math.cos(orbitAngle) * r, h, Math.sin(orbitAngle) * r);
-      desiredTarget.set(Math.cos(orbitAngle + 1.1) * 26, -2, Math.sin(orbitAngle + 1.1) * 26);
-      lerpRate = 2.4;
-      targetFov = 50;
-    } else if (cameraMode === 'briefing') {
-      // Hero close-up sweeping smoothly around the level's featured planet (framed clear of left briefing card)
-      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, false);
-      lerpRate = 3.8;
-      targetFov = 48;
-    } else if (cameraMode === 'photo') {
-      const anchor = lastShip && shipMesh.group.visible
-        ? { x: lastShip.x, y: lastShip.y || 0, z: lastShip.z }
-        : solarSystem.getBodyPosition(focusBodyId);
-      const ax = anchor.x || 0;
-      const ay = anchor.y || 0;
-      const az = anchor.z || 0;
-      const cosP = Math.cos(photoState.pitch);
-      desiredTarget.set(ax, ay, az);
-      desiredPos.set(
-        ax + Math.cos(photoState.yaw) * cosP * photoState.dist,
-        ay + Math.sin(photoState.pitch) * photoState.dist,
-        az + Math.sin(photoState.yaw) * cosP * photoState.dist
-      );
-      lerpRate = 9.5;
-      targetFov = photoState.fov;
-    } else if (cameraMode === 'preview' || cameraMode === 'observatory') {
-      // Smooth Star Map / Observatory live 3D planet preview
-      computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, true);
-      lerpRate = 3.4;
-      targetFov = 50;
-    } else if (cameraMode === 'tactical' && lastShip) {
-      // Elevated strategic overview centered smoothly on ship & surrounding theater
-      const vx = lastShip.vx || 0;
-      const vz = lastShip.vz || 0;
-      const sy = lastShip.y || 0;
-      desiredTarget.set(lastShip.x + vx * 0.25, sy, lastShip.z + vz * 0.25);
-      desiredPos.set(lastShip.x + vx * 0.12, sy + 86, lastShip.z + 44 + vz * 0.12);
-      lerpRate = 5.2;
-      targetFov = 50;
-    } else if (lastShip) {
-      // Dynamic angled third-person 'chase' camera with velocity look-ahead & warp FOV punch
-      const fx = lastShip.forwardX ?? Math.cos(lastShip.angle || 0);
-      const fz = lastShip.forwardZ ?? Math.sin(lastShip.angle || 0);
-      const vx = lastShip.vx || 0;
-      const vz = lastShip.vz || 0;
-      const sy = lastShip.y || 0;
-      const speed = lastShip.speed ?? Math.hypot(vx, vz);
-      const isDash = (lastShip.dashTimer || 0) > 0;
-      const isBoost = (lastShip.boostTimer || 0) > 0;
-
-      // Blend oblique south-trailing offset with behind-ship framing for effortless XZ plane piloting
-      const narrow = camera.aspect < 0.85;
-      const backDist = 23 + clamp(speed * 0.14, 0, 7) + (narrow ? 6 : 0);
-      const heightOff = 24 + clamp(speed * 0.08, 0, 5) + (narrow ? 13 : 0);
-      const headingLead = narrow ? 2.5 : 5.5;
-      const velocityLead = narrow ? 0.09 : 0.19;
-      const headingFollow = isReducedMotion ? 0.35 : 0.53;
-      desiredPos.set(
-        lastShip.x - fx * backDist * headingFollow,
-        sy + heightOff,
-        lastShip.z - fz * backDist * headingFollow + 16.5
-      );
-      desiredTarget.set(
-        lastShip.x + fx * headingLead + vx * velocityLead,
-        sy,
-        lastShip.z + fz * headingLead + vz * velocityLead
-      );
-      lerpRate = 6.2;
-
-      if (!isReducedMotion) {
-        targetFov = isDash ? 64 : isBoost ? 60 : 52 + clamp(speed / 34, 0, 1) * 4.5;
-      }
-    } else {
-      desiredPos.set(110, 56, 132);
-      desiredTarget.set(0, 0, 0);
-    }
-
-    camPos.x = damp(camPos.x, desiredPos.x, lerpRate, dt);
-    camPos.y = damp(camPos.y, desiredPos.y, lerpRate, dt);
-    camPos.z = damp(camPos.z, desiredPos.z, lerpRate, dt);
-
-    camTarget.x = damp(camTarget.x, desiredTarget.x, lerpRate * 1.15, dt);
-    camTarget.y = damp(camTarget.y, desiredTarget.y, lerpRate * 1.15, dt);
-    camTarget.z = damp(camTarget.z, desiredTarget.z, lerpRate * 1.15, dt);
-
-    currentFov = damp(currentFov, targetFov, 7.5, dt);
     if (snap) {
+      camTransition = null;
+      transitionWarp = 0;
       camPos.copy(desiredPos);
       camTarget.copy(desiredTarget);
       currentFov = targetFov;
+    } else if (camTransition) {
+      camTransition.elapsed += dt;
+      const u = clamp(camTransition.elapsed / camTransition.duration, 0, 1);
+
+      if (camTransition.type === 'dive') {
+        const ease = 1 - Math.pow(1 - u, 3);
+        const arcLift = Math.sin(u * Math.PI) * 4.5;
+        camPos.lerpVectors(camTransition.startPos, desiredPos, ease);
+        camPos.y += arcLift;
+        camTarget.lerpVectors(camTransition.startTarget, desiredTarget, ease);
+        currentFov = lerp(camTransition.startFov, targetFov, ease);
+        transitionWarp = 0;
+        if (u >= 1) camTransition = null;
+      } else if (camTransition.type === 'warp') {
+        const split = 0.42;
+        if (u < split) {
+          const p = u / split;
+          const easeIn = p * p;
+          tmpForward.subVectors(camTransition.startTarget, camTransition.startPos).normalize();
+          camPos.copy(camTransition.startPos).addScaledVector(tmpForward, easeIn * 14);
+          camTarget.copy(camTransition.startTarget);
+          currentFov = camTransition.startFov + easeIn * 15;
+          transitionWarp = easeIn * 0.92;
+        } else {
+          if (!camTransition.swapped) {
+            camTransition.swapped = true;
+            tmpForward.subVectors(desiredTarget, desiredPos).normalize();
+            camTransition.arrivePos = desiredPos.clone().addScaledVector(tmpForward, -16);
+            camTransition.arriveTarget = desiredTarget.clone();
+          }
+          const p = (u - split) / (1 - split);
+          const easeOut = 1 - Math.pow(1 - p, 3);
+          camPos.lerpVectors(camTransition.arrivePos, desiredPos, easeOut);
+          camTarget.lerpVectors(camTransition.arriveTarget, desiredTarget, easeOut);
+          currentFov = lerp(camTransition.startFov + 15, targetFov, easeOut);
+          transitionWarp = (1 - easeOut) * 0.92;
+        }
+        if (u >= 1) {
+          camTransition = null;
+          transitionWarp = 0;
+        }
+      }
+    } else {
+      transitionWarp = 0;
+      camPos.x = damp(camPos.x, desiredPos.x, lerpRate, dt);
+      camPos.y = damp(camPos.y, desiredPos.y, lerpRate, dt);
+      camPos.z = damp(camPos.z, desiredPos.z, lerpRate, dt);
+
+      camTarget.x = damp(camTarget.x, desiredTarget.x, lerpRate * 1.15, dt);
+      camTarget.y = damp(camTarget.y, desiredTarget.y, lerpRate * 1.15, dt);
+      camTarget.z = damp(camTarget.z, desiredTarget.z, lerpRate * 1.15, dt);
+
+      currentFov = damp(currentFov, targetFov, 7.5, dt);
     }
+
     if (Math.abs(camera.fov - currentFov) > 0.02) {
       camera.fov = currentFov;
       camera.updateProjectionMatrix();
@@ -736,10 +830,11 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
 
     updateCamera(clamp(cameraDt, 0, 0.05));
 
-    const targetWarp = !isReducedMotion && lastShip && ((lastShip.dashTimer || 0) > 0 || (lastShip.boostTimer || 0) > 0 || lastShip.slingshotActive)
+    const shipWarpTarget = !isReducedMotion && lastShip && ((lastShip.dashTimer || 0) > 0 || (lastShip.boostTimer || 0) > 0 || lastShip.slingshotActive)
       ? ((lastShip.dashTimer || 0) > 0 ? 1.0 : 0.55)
       : 0;
-    warpAmount = damp(warpAmount, targetWarp, 10, safeDt);
+    const targetWarp = isReducedMotion ? 0 : Math.max(shipWarpTarget, transitionWarp);
+    warpAmount = damp(warpAmount, targetWarp, 12, safeDt);
     if (finishPass?.uniforms?.uWarpAmount) {
       finishPass.uniforms.uWarpAmount.value = warpAmount;
     }
@@ -757,11 +852,9 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
 
   function captureWallpaperDataUrl(cinema = false) {
     const exportDpr = getPhotoDpr();
-    const resizeForExport = exportDpr !== dpr;
+    const resizeForExport = Math.abs(exportDpr - dpr) > 0.001;
     if (resizeForExport) {
-      renderer.setDrawingBufferSize(width, height, exportDpr);
-      solarSystem.setPixelRatio(exportDpr);
-      vfx.setPixelRatio(exportDpr);
+      updateDrawBuffer(exportDpr);
     }
     try {
       drawFrame();
@@ -796,6 +889,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     shipMesh.dispose();
     vfx.dispose();
     solarSystem.dispose();
+    bakedEnv.dispose();
     disposeAllCachedTextures();
     disposeComposer();
     renderer.dispose();

@@ -4,10 +4,10 @@ import { BODIES, BODIES_BY_ID } from '../core/codexData.js';
 import { getBodyPosition3D, getOrbitPoints3D } from '../game/orbits.js';
 import { getBodyTextures, getRadialGlowTexture } from './textures.js';
 import {
-  createNebulaSkyMaterial,
   createSunMaterial,
   createProminenceMaterial,
   createEarthMaterial,
+  createEarthCloudMaterial,
   createPlanetMaterial,
   createPlanetaryRingMaterial,
   createAtmosphereMaterial,
@@ -21,6 +21,65 @@ const ASTEROID_BELT_COUNT = 760;
 const KUIPER_BELT_COUNT = 420;
 const SATURN_PEBBLE_COUNT = 540;
 const EAGER_TEXTURE_BODIES = new Set(['earth', 'moon', 'saturn']);
+
+function createGpuDebrisMaterial(materialParams) {
+  const mat = new THREE.MeshStandardMaterial(materialParams);
+  const uniforms = {
+    uOrbitTime: { value: 0 },
+    uAnimTime: { value: 0 },
+  };
+  mat.userData.debrisUniforms = uniforms;
+  mat.customProgramCacheKey = () => 'solaris-gpu-debris-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uOrbitTime = uniforms.uOrbitTime;
+    shader.uniforms.uAnimTime = uniforms.uAnimTime;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute vec4 aOrbit;
+attribute vec4 aSpin;
+attribute vec3 aScale;
+uniform float uOrbitTime;
+uniform float uAnimTime;
+vec3 applyDebrisRot(vec3 v, float cx, float sx, float cy, float sy) {
+  vec3 r1 = vec3(v.x, v.y * cx - v.z * sx, v.y * sx + v.z * cx);
+  return vec3(r1.x * cy + r1.z * sy, r1.y, -r1.x * sy + r1.z * cy);
+}`
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+float dOrbAng = aOrbit.y + uOrbitTime * aOrbit.w;
+float dRx = aSpin.x + uAnimTime * aSpin.z;
+float dRy = aSpin.y + uAnimTime * aSpin.w;
+float dCx = cos(dRx);
+float dSx = sin(dRx);
+float dCy = cos(dRy);
+float dSy = sin(dRy);
+objectNormal = normalize(applyDebrisRot(objectNormal / max(aScale, vec3(0.001)), dCx, dSx, dCy, dSy));`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+transformed = applyDebrisRot(transformed * aScale, dCx, dSx, dCy, dSy) + vec3(cos(dOrbAng) * aOrbit.x, aOrbit.z, sin(dOrbAng) * aOrbit.x);`
+      );
+  };
+  return mat;
+}
+
+function attachDebrisGpuAttributes(geo, count, orbitArray, spinArray, scaleArray) {
+  geo.setAttribute('aOrbit', new THREE.InstancedBufferAttribute(orbitArray, 4));
+  geo.setAttribute('aSpin', new THREE.InstancedBufferAttribute(spinArray, 4));
+  geo.setAttribute('aScale', new THREE.InstancedBufferAttribute(scaleArray, 3));
+  const identity = new THREE.Matrix4();
+  return (mesh) => {
+    for (let i = 0; i < count; i++) {
+      mesh.setMatrixAt(i, identity);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  };
+}
 
 // Fill each ring in three passes so the performance-mode prefix still spans the full belt.
 export function createDebrisOrbits(count, radii, heights, rng) {
@@ -208,25 +267,21 @@ export function createSolarSystem(scene) {
   root.name = 'SolarSystemRoot';
   scene.add(root);
 
-  // 1. Infinite-resolution GPU procedural Milky Way & Nebula sky sphere
-  const skyGeo = new THREE.SphereGeometry(1650, 32, 24);
-  const skyMat = createNebulaSkyMaterial();
-  const skyMesh = new THREE.Mesh(skyGeo, skyMat);
-  root.add(skyMesh);
-
-  // 2. Twinkling spectral starfield
+  // 1. Twinkling spectral starfield (Nebula skybox is baked once onto scene.background + PMREM IBL)
   const starfield = createStarfield(root);
 
-  // 3. Build every celestial body
+  // 2. Build every celestial body
   const bodyEntries = new Map();
   const orbitLines = [];
   const pendingTextureIds = [];
+  const priorityTextureIds = [];
   let sunMat = null;
   let sunCoronaSprites = [];
   let sunProminences = null;
   let saturnRingMat = null;
   let uranusRingMat = null;
   let saturnPebbles = null;
+  let earthCloudMat = null;
 
   for (const body of BODIES) {
     const bodyRoot = new THREE.Group();
@@ -329,16 +384,10 @@ export function createSolarSystem(scene) {
       tiltGroup.add(mesh);
       entry.spinMesh = mesh;
 
-      // Separate rotating semi-transparent cloud sphere
+      // Separate rotating semi-transparent cloud sphere (sun-aware so night side city lights stay clear)
       const cloudGeo = new THREE.SphereGeometry(body.size * 1.022, 48, 36);
-      const cloudMat = new THREE.MeshStandardMaterial({
-        map: tex.cloudsMap,
-        transparent: true,
-        opacity: 0.84,
-        roughness: 0.9,
-        metalness: 0.0,
-        depthWrite: false,
-      });
+      const cloudMat = createEarthCloudMaterial(tex.cloudsMap);
+      earthCloudMat = cloudMat;
       const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
       tiltGroup.add(cloudMesh);
       entry.cloudMesh = cloudMesh;
@@ -424,6 +473,10 @@ export function createSolarSystem(scene) {
         const ringNormal = new THREE.Vector3(0, 1, 0).applyEuler(tiltGroup.rotation).normalize();
         mat.uniforms.uRingNormal.value.copy(ringNormal);
       }
+      const texImg = tex?.bumpMap?.image || tex?.map?.image;
+      if (mat.uniforms?.uTexelSize && texImg?.width && texImg?.height) {
+        mat.uniforms.uTexelSize.value.set(1 / texImg.width, 1 / texImg.height);
+      }
       const mesh = new THREE.Mesh(geo, mat);
       tiltGroup.add(mesh);
       entry.spinMesh = mesh;
@@ -477,7 +530,7 @@ export function createSolarSystem(scene) {
         tiltGroup.add(geyser);
       }
 
-      // Saturn Rings (real planet-shadow shader + 540 InstancedMesh ring ice pebbles!)
+      // Saturn Rings (real planet-shadow shader + 540 GPU-animated InstancedMesh ring ice pebbles!)
       if (body.id === 'saturn' && tex?.ringMap) {
         const innerR = body.size * (body.ring?.inner || 1.32);
         const outerR = body.size * (body.ring?.outer || 2.38);
@@ -490,25 +543,41 @@ export function createSolarSystem(scene) {
         tiltGroup.add(ringMesh);
 
         const pebbleGeo = new THREE.DodecahedronGeometry(0.11, 0);
-        const pebbleMat = new THREE.MeshStandardMaterial({
+        const pebbleMat = createGpuDebrisMaterial({
           color: 0xf2ead9,
           roughness: 0.45,
           metalness: 0.14,
         });
-        const pebbleMesh = new THREE.InstancedMesh(pebbleGeo, pebbleMat, SATURN_PEBBLE_COUNT);
-        pebbleMesh.frustumCulled = false;
         const rng = mulberry32(6606);
         const pebbleRadii = [0.05, 0.14, 0.23, 0.32, 0.41, 0.49, 0.69, 0.77, 0.86, 0.95]
           .map((fraction) => innerR + fraction * (outerR - innerR));
-        const pebbleData = createDebrisOrbits(SATURN_PEBBLE_COUNT, pebbleRadii, [-0.25, 0.25], rng)
-          .map(({ r, y, angle }) => ({
-            r, y, angle,
-            speed: 0.08 + ((outerR - r) / (outerR - innerR)) * 0.12,
-            scale: 0.55 + rng() * 1.15,
-            rot: rng() * TAU,
-          }));
+        const pebbleOrbit = new Float32Array(SATURN_PEBBLE_COUNT * 4);
+        const pebbleSpin = new Float32Array(SATURN_PEBBLE_COUNT * 4);
+        const pebbleScale = new Float32Array(SATURN_PEBBLE_COUNT * 3);
+        const orbits = createDebrisOrbits(SATURN_PEBBLE_COUNT, pebbleRadii, [-0.25, 0.25], rng);
+        for (let i = 0; i < orbits.length; i++) {
+          const { r, y, angle } = orbits[i];
+          const speed = 0.08 + ((outerR - r) / (outerR - innerR)) * 0.12;
+          const scale = 0.55 + rng() * 1.15;
+          const rot = rng() * TAU;
+          pebbleOrbit[i * 4] = r;
+          pebbleOrbit[i * 4 + 1] = angle;
+          pebbleOrbit[i * 4 + 2] = y;
+          pebbleOrbit[i * 4 + 3] = speed;
+          pebbleSpin[i * 4] = rot;
+          pebbleSpin[i * 4 + 1] = angle;
+          pebbleSpin[i * 4 + 2] = 0.4;
+          pebbleSpin[i * 4 + 3] = speed;
+          pebbleScale[i * 3] = scale;
+          pebbleScale[i * 3 + 1] = scale;
+          pebbleScale[i * 3 + 2] = scale;
+        }
+        const initMatrices = attachDebrisGpuAttributes(pebbleGeo, SATURN_PEBBLE_COUNT, pebbleOrbit, pebbleSpin, pebbleScale);
+        const pebbleMesh = new THREE.InstancedMesh(pebbleGeo, pebbleMat, SATURN_PEBBLE_COUNT);
+        pebbleMesh.frustumCulled = false;
+        initMatrices(pebbleMesh);
         tiltGroup.add(pebbleMesh);
-        saturnPebbles = { mesh: pebbleMesh, data: pebbleData };
+        saturnPebbles = { mesh: pebbleMesh, mat: pebbleMat, totalCount: SATURN_PEBBLE_COUNT };
       }
     }
 
@@ -553,19 +622,20 @@ export function createSolarSystem(scene) {
     }
   }
 
-  // 4. Main asteroid belt
+  // 4. Main asteroid belt (GPU-animated InstancedMesh)
   const beltRockGeo = createIrregularRockGeometry(0.68, 0, 4401, 0.35);
-  const beltRockMat = new THREE.MeshStandardMaterial({
+  const beltRockMat = createGpuDebrisMaterial({
     color: 0xffffff,
     roughness: 0.95,
     metalness: 0.08,
   });
-  const beltMesh = new THREE.InstancedMesh(beltRockGeo, beltRockMat, ASTEROID_BELT_COUNT);
-  beltMesh.frustumCulled = false;
   const beltRng = mulberry32(4409);
   const beltOrbits = createDebrisOrbits(ASTEROID_BELT_COUNT, [167, 174, 181, 188, 195], [-6, 0, 6], beltRng);
-  const beltData = [];
+  const beltOrbitArr = new Float32Array(ASTEROID_BELT_COUNT * 4);
+  const beltSpinArr = new Float32Array(ASTEROID_BELT_COUNT * 4);
+  const beltScaleArr = new Float32Array(ASTEROID_BELT_COUNT * 3);
   const tmpColor = new THREE.Color();
+  const beltColors = [];
   for (const [i, { r, y, angle }] of beltOrbits.entries()) {
     const sx = 0.42 + Math.pow(beltRng(), 2.2) * 1.6;
     const sy = sx * (0.65 + beltRng() * 0.5);
@@ -575,31 +645,49 @@ export function createSolarSystem(scene) {
     const rotY = beltRng() * TAU;
     const tumbleX = (beltRng() - 0.5) * 1.1;
     const tumbleY = (beltRng() - 0.5) * 1.1;
-    beltData.push({ r, angle, y, sx, sy, sz, orbitSpeed, rotX, rotY, tumbleX, tumbleY });
+    beltOrbitArr[i * 4] = r;
+    beltOrbitArr[i * 4 + 1] = angle;
+    beltOrbitArr[i * 4 + 2] = y;
+    beltOrbitArr[i * 4 + 3] = orbitSpeed * 0.28;
+    beltSpinArr[i * 4] = rotX;
+    beltSpinArr[i * 4 + 1] = rotY;
+    beltSpinArr[i * 4 + 2] = tumbleX;
+    beltSpinArr[i * 4 + 3] = tumbleY;
+    beltScaleArr[i * 3] = sx;
+    beltScaleArr[i * 3 + 1] = sy;
+    beltScaleArr[i * 3 + 2] = sz;
 
     // Subtle dark carbonaceous/silicate asteroid tones (never distracting white popcorn)
-    const tone = 0.28 + beltRng() * 0.26;
-    const warmth = (beltRng() - 0.5) * 0.1;
-    tmpColor.setRGB(tone + warmth, tone, tone - warmth * 0.8);
+    const tone = 0.22 + beltRng() * 0.22;
+    const warmth = (beltRng() - 0.5) * 0.08;
+    beltColors.push([tone + warmth, tone, tone - warmth * 0.8]);
+  }
+  const initBeltMatrices = attachDebrisGpuAttributes(beltRockGeo, ASTEROID_BELT_COUNT, beltOrbitArr, beltSpinArr, beltScaleArr);
+  const beltMesh = new THREE.InstancedMesh(beltRockGeo, beltRockMat, ASTEROID_BELT_COUNT);
+  beltMesh.frustumCulled = false;
+  initBeltMatrices(beltMesh);
+  for (let i = 0; i < beltColors.length; i++) {
+    tmpColor.setRGB(beltColors[i][0], beltColors[i][1], beltColors[i][2]);
     beltMesh.setColorAt(i, tmpColor);
   }
   if (beltMesh.instanceColor) beltMesh.instanceColor.needsUpdate = true;
   root.add(beltMesh);
 
-  // 5. Outer Icy Kuiper Belt (420 pale ice-blue rocks at r = 435..488 around Pluto's frontier)
+  // 5. Outer Icy Kuiper Belt (420 GPU-animated pale ice-blue rocks at r = 435..488 around Pluto's frontier)
   const kuiperGeo = createIrregularRockGeometry(0.84, 0, 11027, 0.34);
-  const kuiperMat = new THREE.MeshStandardMaterial({
+  const kuiperMat = createGpuDebrisMaterial({
     color: 0xffffff,
     roughness: 0.52,
     metalness: 0.14,
     emissive: 0x102840,
-    emissiveIntensity: 0.25,
+    emissiveIntensity: 0.22,
   });
-  const kuiperMesh = new THREE.InstancedMesh(kuiperGeo, kuiperMat, KUIPER_BELT_COUNT);
-  kuiperMesh.frustumCulled = false;
   const kuiperRng = mulberry32(11083);
   const kuiperOrbits = createDebrisOrbits(KUIPER_BELT_COUNT, [436, 446, 456, 466, 476, 486], [-9, 0, 9], kuiperRng);
-  const kuiperData = [];
+  const kuiperOrbitArr = new Float32Array(KUIPER_BELT_COUNT * 4);
+  const kuiperSpinArr = new Float32Array(KUIPER_BELT_COUNT * 4);
+  const kuiperScaleArr = new Float32Array(KUIPER_BELT_COUNT * 3);
+  const kuiperColors = [];
   for (const [i, { r, y, angle }] of kuiperOrbits.entries()) {
     const sx = 0.55 + Math.pow(kuiperRng(), 1.9) * 2.1;
     const sy = sx * (0.62 + kuiperRng() * 0.52);
@@ -609,11 +697,28 @@ export function createSolarSystem(scene) {
     const rotY = kuiperRng() * TAU;
     const tumbleX = (kuiperRng() - 0.5) * 0.7;
     const tumbleY = (kuiperRng() - 0.5) * 0.7;
-    kuiperData.push({ r, angle, y, sx, sy, sz, orbitSpeed, rotX, rotY, tumbleX, tumbleY });
+    kuiperOrbitArr[i * 4] = r;
+    kuiperOrbitArr[i * 4 + 1] = angle;
+    kuiperOrbitArr[i * 4 + 2] = y;
+    kuiperOrbitArr[i * 4 + 3] = orbitSpeed * 0.25;
+    kuiperSpinArr[i * 4] = rotX;
+    kuiperSpinArr[i * 4 + 1] = rotY;
+    kuiperSpinArr[i * 4 + 2] = tumbleX;
+    kuiperSpinArr[i * 4 + 3] = tumbleY;
+    kuiperScaleArr[i * 3] = sx;
+    kuiperScaleArr[i * 3 + 1] = sy;
+    kuiperScaleArr[i * 3 + 2] = sz;
 
     // Frosted icy pale cyan-blue / silver-lavender Kuiper tones
-    const iceBright = 0.58 + kuiperRng() * 0.36;
-    tmpColor.setRGB(iceBright * 0.78, iceBright * 0.9, Math.min(1, iceBright * 1.04));
+    const iceBright = 0.54 + kuiperRng() * 0.34;
+    kuiperColors.push([iceBright * 0.78, iceBright * 0.9, Math.min(1, iceBright * 1.04)]);
+  }
+  const initKuiperMatrices = attachDebrisGpuAttributes(kuiperGeo, KUIPER_BELT_COUNT, kuiperOrbitArr, kuiperSpinArr, kuiperScaleArr);
+  const kuiperMesh = new THREE.InstancedMesh(kuiperGeo, kuiperMat, KUIPER_BELT_COUNT);
+  kuiperMesh.frustumCulled = false;
+  initKuiperMatrices(kuiperMesh);
+  for (let i = 0; i < kuiperColors.length; i++) {
+    tmpColor.setRGB(kuiperColors[i][0], kuiperColors[i][1], kuiperColors[i][2]);
     kuiperMesh.setColorAt(i, tmpColor);
   }
   if (kuiperMesh.instanceColor) kuiperMesh.instanceColor.needsUpdate = true;
@@ -626,6 +731,8 @@ export function createSolarSystem(scene) {
 
     const pendingIdx = pendingTextureIds.indexOf(id);
     if (pendingIdx >= 0) pendingTextureIds.splice(pendingIdx, 1);
+    const prioIdx = priorityTextureIds.indexOf(id);
+    if (prioIdx >= 0) priorityTextureIds.splice(prioIdx, 1);
 
     const tex = getBodyTextures(id);
     if (entry.spinMesh && entry.spinMesh.material) {
@@ -638,6 +745,10 @@ export function createSolarSystem(scene) {
         if (mat.uniforms.uBumpMap) {
           mat.uniforms.uBumpMap.value = tex.bumpMap || null;
           mat.uniforms.uHasBump.value = tex.bumpMap ? 1.0 : 0.0;
+        }
+        const texImg = tex.bumpMap?.image || tex.map?.image;
+        if (mat.uniforms.uTexelSize && texImg?.width && texImg?.height) {
+          mat.uniforms.uTexelSize.value.set(1 / texImg.width, 1 / texImg.height);
         }
       } else {
         mat.color.setHex(0xffffff);
@@ -662,25 +773,43 @@ export function createSolarSystem(scene) {
     }
   }
 
-  function ensureBodyTextures(idsOrId) {
+  function ensureBodyTextures(idsOrId, { immediateFirstOnly = false } = {}) {
     if (!idsOrId) return;
     if (Array.isArray(idsOrId)) {
-      for (const id of idsOrId) hydrateBody(id);
+      if (immediateFirstOnly && idsOrId.length > 0) {
+        hydrateBody(idsOrId[0]);
+        for (let i = 1; i < idsOrId.length; i++) {
+          const id = idsOrId[i];
+          const entry = bodyEntries.get(id);
+          if (entry && !entry.hydrated && !priorityTextureIds.includes(id)) {
+            priorityTextureIds.push(id);
+          }
+        }
+      } else {
+        for (const id of idsOrId) hydrateBody(id);
+      }
     } else {
       hydrateBody(idsOrId);
     }
   }
 
-  const dummy = new THREE.Object3D();
   let animTime = 0;
   let lastSimTime = null;
-  let initializedInstances = false;
   let previousStandardQuality = null;
-  let lastSaturnPebbleUpdate = -Infinity;
-  let lastBeltUpdate = -Infinity;
-  let lastKuiperUpdate = -Infinity;
   let lastTextureUpdate = -Infinity;
   let lastOrbitOpacity = 1;
+  const reusableSnapMap = new Map();
+
+  function setPerformanceMode(standardQuality) {
+    const std = Boolean(standardQuality);
+    if (previousStandardQuality === std) return;
+    previousStandardQuality = std;
+    if (saturnPebbles) {
+      saturnPebbles.mesh.count = std ? Math.ceil(saturnPebbles.totalCount / 3) : saturnPebbles.totalCount;
+    }
+    beltMesh.count = std ? Math.ceil(ASTEROID_BELT_COUNT / 3) : ASTEROID_BELT_COUNT;
+    kuiperMesh.count = std ? Math.ceil(KUIPER_BELT_COUNT / 3) : KUIPER_BELT_COUNT;
+  }
 
   function syncRingShipClearance(material, body, position, ship) {
     if (!material) return;
@@ -705,11 +834,18 @@ export function createSolarSystem(scene) {
     const jumped = lastSimTime === null || Math.abs(simTimeSec - lastSimTime) > 8;
     lastSimTime = simTimeSec;
 
-    // Performance mode loads textures when the corresponding body is selected.
-    if (!standardQuality && !bodiesSnapshot && pendingTextureIds.length && !jumped && animTime - lastTextureUpdate >= 0.18) {
-      lastTextureUpdate = animTime;
-      hydrateBody(pendingTextureIds.shift());
+    // Staggered texture hydration: prioritize active cluster moons first, then background bodies in High mode.
+    if (!bodiesSnapshot && animTime - lastTextureUpdate >= 0.12) {
+      if (priorityTextureIds.length) {
+        lastTextureUpdate = animTime;
+        hydrateBody(priorityTextureIds.shift());
+      } else if (!standardQuality && pendingTextureIds.length && !jumped) {
+        lastTextureUpdate = animTime;
+        hydrateBody(pendingTextureIds.shift());
+      }
     }
+
+    setPerformanceMode(standardQuality);
 
     const orbitOpacity = bodiesSnapshot ? 0.44 : 1;
     if (orbitOpacity !== lastOrbitOpacity) {
@@ -733,12 +869,16 @@ export function createSolarSystem(scene) {
       sunProminences.group.rotation.y = animTime * 0.06;
     }
 
-    // Build quick lookup from snapshot if provided
+    // Build quick lookup from snapshot if provided (zero allocation)
     let snapMap = null;
-    if (Array.isArray(bodiesSnapshot)) {
-      snapMap = new Map(bodiesSnapshot.map((b) => [b.id, b]));
-    } else if (bodiesSnapshot instanceof Map) {
+    if (bodiesSnapshot instanceof Map) {
       snapMap = bodiesSnapshot;
+    } else if (Array.isArray(bodiesSnapshot)) {
+      reusableSnapMap.clear();
+      for (let i = 0; i < bodiesSnapshot.length; i++) {
+        reusableSnapMap.set(bodiesSnapshot[i].id, bodiesSnapshot[i]);
+      }
+      snapMap = reusableSnapMap;
     }
 
     // Update every planet, moon, and comet
@@ -803,74 +943,19 @@ export function createSolarSystem(scene) {
       }
     }
 
-    const qualityChanged = previousStandardQuality !== standardQuality;
-    const forceInstances = !initializedInstances || jumped || qualityChanged;
-    initializedInstances = true;
-    if (qualityChanged) {
-      previousStandardQuality = standardQuality;
-      skyMat.uniforms.uPerformanceMode.value = standardQuality;
-      if (saturnPebbles) {
-        saturnPebbles.mesh.count = standardQuality ? Math.ceil(saturnPebbles.data.length / 3) : saturnPebbles.data.length;
-      }
-      beltMesh.count = standardQuality ? Math.ceil(beltData.length / 3) : beltData.length;
-      kuiperMesh.count = standardQuality ? Math.ceil(kuiperData.length / 3) : kuiperData.length;
-    }
-    const camR = cameraPos ? Math.hypot(cameraPos.x, cameraPos.z) : 0;
-
-    // Update InstancedMesh Saturn ring ice pebbles (only when near Saturn or jumped)
+    // Update GPU-driven InstancedMesh uniforms (0 CPU matrix work!)
     if (saturnPebbles) {
-      const satPos = bodyEntries.get('saturn')?.pos;
-      const satDist = cameraPos && satPos
-        ? Math.hypot(cameraPos.x - satPos.x, (cameraPos.y || 0) - (satPos.y || 0), cameraPos.z - satPos.z)
-        : 0;
-      const pebbleInterval = standardQuality ? 1 / 15 : 0;
-      if (forceInstances || ((!cameraPos || satDist < 220) && animTime - lastSaturnPebbleUpdate >= pebbleInterval - 0.001)) {
-        lastSaturnPebbleUpdate = animTime;
-        const { mesh, data } = saturnPebbles;
-        for (let i = 0; i < mesh.count; i++) {
-          const p = data[i];
-          const a = p.angle + animTime * p.speed;
-          dummy.position.set(Math.cos(a) * p.r, p.y, Math.sin(a) * p.r);
-          dummy.rotation.set(p.rot + animTime * 0.4, a, p.rot * 0.7);
-          dummy.scale.setScalar(p.scale);
-          dummy.updateMatrix();
-          mesh.setMatrixAt(i, dummy.matrix);
-        }
-        mesh.instanceMatrix.needsUpdate = true;
-      }
+      const u = saturnPebbles.mat.userData.debrisUniforms;
+      u.uOrbitTime.value = animTime;
+      u.uAnimTime.value = animTime;
     }
+    const beltU = beltRockMat.userData.debrisUniforms;
+    beltU.uOrbitTime.value = simTimeSec;
+    beltU.uAnimTime.value = animTime;
 
-    // Update InstancedMesh Main Asteroid Belt (30 Hz near belt, 10 Hz when far)
-    const beltInterval = cameraPos && (camR < 95 || camR > 290) ? 1 / 10 : 1 / (standardQuality ? 15 : 30);
-    if (forceInstances || animTime - lastBeltUpdate >= beltInterval - 0.001) {
-      lastBeltUpdate = animTime;
-      for (let i = 0; i < beltMesh.count; i++) {
-        const a = beltData[i];
-        const ang = a.angle + simTimeSec * a.orbitSpeed * 0.28;
-        dummy.position.set(Math.cos(ang) * a.r, a.y, Math.sin(ang) * a.r);
-        dummy.rotation.set(a.rotX + animTime * a.tumbleX, a.rotY + animTime * a.tumbleY, 0);
-        dummy.scale.set(a.sx, a.sy, a.sz);
-        dummy.updateMatrix();
-        beltMesh.setMatrixAt(i, dummy.matrix);
-      }
-      beltMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    // Update InstancedMesh Outer Icy Kuiper Belt (only when outer frontier is in range or jumped)
-    const kuiperInterval = standardQuality ? 1 / 10 : 1 / 20;
-    if (forceInstances || ((!cameraPos || camR > 250) && animTime - lastKuiperUpdate >= kuiperInterval - 0.001)) {
-      lastKuiperUpdate = animTime;
-      for (let i = 0; i < kuiperMesh.count; i++) {
-        const k = kuiperData[i];
-        const ang = k.angle + simTimeSec * k.orbitSpeed * 0.25;
-        dummy.position.set(Math.cos(ang) * k.r, k.y, Math.sin(ang) * k.r);
-        dummy.rotation.set(k.rotX + animTime * k.tumbleX, k.rotY + animTime * k.tumbleY, 0);
-        dummy.scale.set(k.sx, k.sy, k.sz);
-        dummy.updateMatrix();
-        kuiperMesh.setMatrixAt(i, dummy.matrix);
-      }
-      kuiperMesh.instanceMatrix.needsUpdate = true;
-    }
+    const kuiperU = kuiperMat.userData.debrisUniforms;
+    kuiperU.uOrbitTime.value = simTimeSec;
+    kuiperU.uAnimTime.value = animTime;
   }
 
   function getBodyPosition(id) {
@@ -901,6 +986,7 @@ export function createSolarSystem(scene) {
   return {
     root,
     update,
+    setPerformanceMode,
     ensureBodyTextures,
     getBodyPosition,
     getBodySize,

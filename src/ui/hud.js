@@ -1,4 +1,5 @@
 import { formatHudTimer, formatShortTime } from '../core/format.js';
+import { RADAR_MAX_RANGE } from '../game/gameSession.js';
 
 function parseProgressFraction(text, fallback) {
   if (typeof text === 'string') {
@@ -301,11 +302,14 @@ export function createHud(callbacks = {}) {
   let lastCameraMode = null;
   let hasFlown = false;
   let bannerTimer = null;
+  let bannerAnim = null;
   let toastTimer = null;
   let deniedTimer = null;
   let radarDpr = 1;
   let radarBgCanvas = null;
   let radarBgDpr = 0;
+  let radarConeGrad = null;
+  let radarConeDpr = 0;
   let lastRadarDrawMs = 0;
 
   let lastPhaseTitle = '';
@@ -495,7 +499,7 @@ export function createHud(callbacks = {}) {
     const cx = size / 2;
     const cy = size / 2;
     const radius = 50;
-    const radarRange = 135;
+    const radarRange = RADAR_MAX_RANGE;
 
     radarCtx.save();
     radarCtx.setTransform(radarDpr, 0, 0, radarDpr, 0, 0);
@@ -514,13 +518,16 @@ export function createHud(callbacks = {}) {
         : 0;
 
     // Heading FOV cone (world XZ: +X right, +Z down on top-down map)
+    if (!radarConeGrad || radarConeDpr !== radarDpr) {
+      radarConeGrad = radarCtx.createRadialGradient(0, 0, 2, 0, 0, radius * 0.85);
+      radarConeGrad.addColorStop(0, 'rgba(103, 232, 249, 0.24)');
+      radarConeGrad.addColorStop(1, 'rgba(103, 232, 249, 0)');
+      radarConeDpr = radarDpr;
+    }
     radarCtx.save();
     radarCtx.translate(cx, cy);
     radarCtx.rotate(heading);
-    const coneGrad = radarCtx.createRadialGradient(0, 0, 2, 0, 0, radius * 0.85);
-    coneGrad.addColorStop(0, 'rgba(103, 232, 249, 0.24)');
-    coneGrad.addColorStop(1, 'rgba(103, 232, 249, 0)');
-    radarCtx.fillStyle = coneGrad;
+    radarCtx.fillStyle = radarConeGrad;
     radarCtx.beginPath();
     radarCtx.moveTo(0, 0);
     radarCtx.arc(0, 0, radius * 0.85, -0.45, 0.45);
@@ -845,7 +852,7 @@ export function createHud(callbacks = {}) {
       const nextBarPct = Math.round(frac * 100);
       if (nextBarPct !== lastPhaseBarPct) {
         lastPhaseBarPct = nextBarPct;
-        phaseBarEl.style.width = `${nextBarPct}%`;
+        phaseBarEl.style.transform = `scaleX(${(nextBarPct / 100).toFixed(3)})`;
       }
     }
 
@@ -883,7 +890,7 @@ export function createHud(callbacks = {}) {
           scanPromptEl.classList.remove('is-relic');
           scanPromptEl.classList.add('is-dock');
           if (dockBarEl) dockBarEl.hidden = false;
-          if (dockFillEl) dockFillEl.style.width = `${pct}%`;
+          if (dockFillEl) dockFillEl.style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
           if (scanPromptTextEl) {
             const brakeCue = isCoarse ? '按住下箭头减速' : '按住 S 减速';
             scanPromptTextEl.textContent = dockInfo.speedQualified
@@ -943,7 +950,7 @@ export function createHud(callbacks = {}) {
         const pct = Math.max(0, Math.min(100, Math.round(snapshot.comboTimer01 * 100)));
         if (pct !== lastComboPct) {
           lastComboPct = pct;
-          comboBarEl.style.width = `${pct}%`;
+          comboBarEl.style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
         }
       }
     }
@@ -973,7 +980,7 @@ export function createHud(callbacks = {}) {
     if (energyPct !== lastEnergyPct) {
       lastEnergyPct = energyPct;
       if (energyValEl) energyValEl.textContent = `${energyPct}%`;
-      if (energyBarEl) energyBarEl.style.width = `${energyPct}%`;
+      if (energyBarEl) energyBarEl.style.transform = `scaleX(${(energyPct / 100).toFixed(3)})`;
     }
     if (energyBarEl) {
       if (isLowEnergy !== lastEnergyLow) {
@@ -1018,7 +1025,7 @@ export function createHud(callbacks = {}) {
             thermalValEl.textContent = ship.inShadow ? `影廊冷却 ${heatPct}%` : `${heatPct}%`;
           }
           if (thermalBarEl) {
-            thermalBarEl.style.width = `${heatPct}%`;
+            thermalBarEl.style.transform = `scaleX(${(heatPct / 100).toFixed(3)})`;
             thermalBarEl.classList.toggle('is-cool', mode === 'cool');
             thermalBarEl.classList.toggle('is-crit', mode === 'crit');
           }
@@ -1098,13 +1105,17 @@ export function createHud(callbacks = {}) {
   function showPhaseBanner(title, subtitle = 'MISSION PHASE') {
     if (!phaseBannerEl || !phaseBannerTitleEl) return;
     if (bannerTimer) clearTimeout(bannerTimer);
+    if (bannerAnim) {
+      bannerAnim.cancel();
+      bannerAnim = null;
+    }
     phaseBannerTitleEl.textContent = title || '';
     if (phaseBannerSubtitleEl) phaseBannerSubtitleEl.textContent = subtitle || 'MISSION PHASE';
     phaseBannerEl.hidden = false;
     const inner = phaseBannerEl.querySelector('.phase-banner-inner');
+    const reduced = isReducedMotionActive();
     if (inner && typeof inner.animate === 'function') {
-      const reduced = isReducedMotionActive();
-      inner.animate(
+      bannerAnim = inner.animate(
         reduced
           ? [{ opacity: 0 }, { opacity: 1 }]
           : [
@@ -1115,9 +1126,24 @@ export function createHud(callbacks = {}) {
       );
     }
     bannerTimer = setTimeout(() => {
-      phaseBannerEl.hidden = true;
-      bannerTimer = null;
-    }, 2600);
+      if (inner && typeof inner.animate === 'function' && !reduced) {
+        bannerAnim = inner.animate(
+          [
+            { opacity: 1, transform: 'translateY(0) scale(1)' },
+            { opacity: 0, transform: 'translateY(-6px) scale(0.97)' },
+          ],
+          { duration: 220, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }
+        );
+        bannerTimer = setTimeout(() => {
+          phaseBannerEl.hidden = true;
+          bannerTimer = null;
+          bannerAnim = null;
+        }, 220);
+      } else {
+        phaseBannerEl.hidden = true;
+        bannerTimer = null;
+      }
+    }, 2400);
   }
 
   function showToast(msg) {

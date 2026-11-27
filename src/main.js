@@ -79,12 +79,15 @@ function initApp() {
   let newlyUnlockedInRun = new Set();
   let lastResultVictory = false;
   let resultEffectsRemaining = 0;
+  let lastFlightSnapshot = null;
+  let codexFocusedFromTitle = false;
 
   // Photo / Wallpaper mode state
   let photoMode = false;
   let photoPrevState = 'title';
   let photoPrevFocus = 'earth';
   let photoTimeScale = 0;
+  let photoSimOffset = 0;
   let photoCinema = false;
   let photoUiHidden = false;
   let photoDragging = false;
@@ -215,6 +218,7 @@ function initApp() {
     },
     onFocusBody3D(bodyId) {
       if (!session && bodyId) {
+        if (appState === 'title') codexFocusedFromTitle = true;
         obsReturnFocus = bodyId;
         scene.setCameraMode('preview', bodyId);
         requestFrame();
@@ -342,10 +346,17 @@ function initApp() {
   scene.setCameraMode('title');
   syncAtmosphereForState();
 
-  // Auto-resume gameplay if a native dialog paused it
+  // Auto-resume gameplay if a native dialog paused it, and restore title camera if Codex previewed a body
   for (const id of ['codexDialog', 'settingsDialog', 'helpDialog', 'hangarDialog']) {
     const dlg = document.getElementById(id);
     dlg?.addEventListener('close', () => {
+      if (id === 'codexDialog' && codexFocusedFromTitle) {
+        codexFocusedFromTitle = false;
+        if (appState === 'title' && !photoMode && !session) {
+          scene.setCameraMode('title');
+          requestFrame();
+        }
+      }
       if (pausedByDialog && !modals.isOpen() && !menus.isOverlayOpen()) {
         pausedByDialog = false;
         if (session && session.state === 'paused') {
@@ -366,9 +377,41 @@ function initApp() {
     hud.spawnCallout(proj.x, proj.y, text, tone);
   }
 
+  const overlayHideTimers = new WeakMap();
+  function setOverlayVisible(el, show) {
+    if (!el) return;
+    const prevTimer = overlayHideTimers.get(el);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      overlayHideTimers.delete(el);
+    }
+    if (show) {
+      el.classList.remove('is-leaving');
+      el.removeAttribute('aria-hidden');
+      el.hidden = false;
+      return;
+    }
+    if (el.hidden) return;
+    if (reducedMotionEnabled()) {
+      el.classList.remove('is-leaving');
+      el.hidden = true;
+      return;
+    }
+    el.classList.add('is-leaving');
+    el.setAttribute('aria-hidden', 'true');
+    const timer = setTimeout(() => {
+      overlayHideTimers.delete(el);
+      el.classList.remove('is-leaving');
+      el.removeAttribute('aria-hidden');
+      el.hidden = true;
+    }, 150);
+    overlayHideTimers.set(el, timer);
+  }
+
   function clearSession() {
     playtest.finish('left-mission', session?.elapsedSec ?? 0);
     resultEffectsRemaining = 0;
+    lastFlightSnapshot = null;
     sound.setThrust(0);
     clearFlightInput();
     hud.clearToast();
@@ -381,8 +424,9 @@ function initApp() {
 
   function enterTitle() {
     if (photoMode) exitPhotoMode(true);
-    if (observatoryScreenEl) observatoryScreenEl.hidden = true;
+    setOverlayVisible(observatoryScreenEl, false);
     obsFreePilot = false;
+    codexFocusedFromTitle = false;
     pausedByDialog = false;
     clearSession();
     appState = 'title';
@@ -395,14 +439,22 @@ function initApp() {
 
   function enterMap() {
     if (photoMode) exitPhotoMode(true);
-    if (observatoryScreenEl) observatoryScreenEl.hidden = true;
+    setOverlayVisible(observatoryScreenEl, false);
     obsFreePilot = false;
+    codexFocusedFromTitle = false;
     pausedByDialog = false;
     clearSession();
     appState = 'map';
     menus.updateSave(save);
     menus.showScreen('map');
-    scene.setCameraMode('title');
+    const defaultLevel = getNextUnfinishedLevel(save);
+    obsReturnFocus = defaultLevel.focusBodyId;
+    if (Number.isFinite(defaultLevel.startSimTimeSec)) {
+      titleSimTime = defaultLevel.startSimTimeSec;
+      scene.syncSolarSystem(titleSimTime, 0);
+    }
+    menus.syncShowcase(defaultLevel);
+    scene.setCameraMode('preview', defaultLevel.focusBodyId);
     syncAtmosphereForState();
     startLoop();
   }
@@ -595,13 +647,15 @@ function initApp() {
 
   function openLevelBriefing(levelId) {
     if (photoMode) exitPhotoMode(true);
-    if (observatoryScreenEl) observatoryScreenEl.hidden = true;
+    setOverlayVisible(observatoryScreenEl, false);
     obsFreePilot = false;
+    codexFocusedFromTitle = false;
     playtest.finish('left-mission', session?.elapsedSec ?? 0);
     const level = getLevelById(levelId) || LEVELS[0];
     currentLevel = level;
     pausedByDialog = false;
     resultEffectsRemaining = 0;
+    lastFlightSnapshot = null;
     newlyUnlockedInRun = new Set();
     clearFlightInput();
     hud.clearToast();
@@ -634,6 +688,7 @@ function initApp() {
     hud.setVisible(true);
     session.start();
     const snap = session.getHudSnapshot();
+    lastFlightSnapshot = snap;
     scene.syncSession(session, 0.016, snap.activePrimaryTarget, getGhostPointsForLevel(currentLevel));
     scene.setCameraMode(cameraViewMode, currentLevel?.focusBodyId);
     hud.update(snap, scene.projectToScreen, save.settings.sound, cameraViewMode);
@@ -686,6 +741,7 @@ function initApp() {
     hud.setVisible(true);
     session.start();
     const snap = session.getHudSnapshot();
+    lastFlightSnapshot = snap;
     scene.syncSession(session, 0.016, snap.activePrimaryTarget, getGhostPointsForLevel(currentLevel));
     scene.setCameraMode(cameraViewMode, currentLevel.focusBodyId);
     hud.update(snap, scene.projectToScreen, save.settings.sound, cameraViewMode);
@@ -789,14 +845,15 @@ function initApp() {
     photoMode = true;
     photoUiHidden = false;
     photoTimeScale = 0;
+    photoSimOffset = 0;
     if (photoFovInput) photoFovInput.value = '45';
     scene.resetPhotoView();
     scene.setCameraMode('photo', photoPrevFocus);
 
     menus.showScreen('none');
     hud.setVisible(false);
-    if (observatoryScreenEl) observatoryScreenEl.hidden = true;
-    if (photoScreenEl) photoScreenEl.hidden = false;
+    setOverlayVisible(observatoryScreenEl, false);
+    setOverlayVisible(photoScreenEl, true);
     syncPhotoUi();
     startLoop();
   }
@@ -805,11 +862,12 @@ function initApp() {
     if (!photoMode) return;
     photoMode = false;
     photoDragging = false;
-    if (photoScreenEl) photoScreenEl.hidden = true;
+    photoSimOffset = 0;
+    setOverlayVisible(photoScreenEl, false);
     if (silent) return;
 
     if (photoPrevState === 'observatory') {
-      if (observatoryScreenEl) observatoryScreenEl.hidden = false;
+      setOverlayVisible(observatoryScreenEl, true);
       scene.setCameraMode(obsFreePilot && session ? 'chase' : 'observatory', obsBodyId);
     } else if (photoPrevState === 'playing' && session) {
       session.resume();
@@ -970,7 +1028,7 @@ function initApp() {
     syncAtmosphereForState();
     menus.showScreen('none');
     hud.setVisible(false);
-    if (observatoryScreenEl) observatoryScreenEl.hidden = false;
+    setOverlayVisible(observatoryScreenEl, true);
     scene.syncSolarSystem(titleSimTime, 0);
     scene.setCameraMode('observatory', obsBodyId);
     updateObservatoryInfo();
@@ -1273,11 +1331,12 @@ function initApp() {
     }
     lastFrameTime = now;
 
-    let flightSnapshot = null;
+    let hudTickSnapshot = null;
     if (photoMode) {
       const pDt = dt * photoTimeScale;
       if (session) {
-        scene.syncSession(session, pDt, null, getGhostPointsForLevel(currentLevel));
+        if (photoTimeScale > 0) photoSimOffset += pDt * 0.65;
+        scene.syncSession(session, pDt, null, getGhostPointsForLevel(currentLevel), 1, photoSimOffset);
       } else {
         titleSimTime += pDt * 0.65;
         scene.syncSolarSystem(titleSimTime, pDt);
@@ -1287,11 +1346,13 @@ function initApp() {
         flightTimePending = Math.min(MAX_CATCHUP_SEC, flightTimePending + elapsed);
         while (flightTimePending + 1e-9 >= FLIGHT_STEP_SEC) {
           flightTimePending -= FLIGHT_STEP_SEC;
-          session.step(FLIGHT_STEP_SEC, readFlightInput(), obsTimeScale);
+          session.step(FLIGHT_STEP_SEC, readFlightInput(), obsTimeScale, { skipSnapshot: true });
         }
         sound.setThrust(session.ship.thrustLevel);
-        titleSimTime = session.simTimeSec;
-        scene.syncSession(session, dt);
+        const alpha = reducedMotionEnabled() ? 1 : Math.min(1, Math.max(0, flightTimePending / FLIGHT_STEP_SEC));
+        const rState = session.getRenderState ? session.getRenderState(alpha) : session;
+        titleSimTime = rState.simTimeSec;
+        scene.syncSession(session, dt, null, null, alpha);
       } else {
         titleSimTime += dt * obsTimeScale;
         scene.syncSolarSystem(titleSimTime, dt);
@@ -1299,13 +1360,29 @@ function initApp() {
     } else if (session) {
       if (appState === 'playing' && !pausedByDialog) {
         flightTimePending = Math.min(MAX_CATCHUP_SEC, flightTimePending + elapsed);
+        let stepped = 0;
         while (flightTimePending + 1e-9 >= FLIGHT_STEP_SEC && appState === 'playing') {
           flightTimePending -= FLIGHT_STEP_SEC;
-          flightSnapshot = session.step(FLIGHT_STEP_SEC, readFlightInput());
+          session.step(FLIGHT_STEP_SEC, readFlightInput(), 1, { skipSnapshot: true });
+          stepped += 1;
         }
-        sound.setThrust(appState === 'playing' ? session.ship.thrustLevel : 0);
-        if (flightSnapshot) {
-          scene.syncSession(session, dt, flightSnapshot.activePrimaryTarget, getGhostPointsForLevel(currentLevel));
+        if (appState === 'playing') {
+          if (stepped > 0 || !lastFlightSnapshot) {
+            session.updateTrajectory?.();
+            lastFlightSnapshot = session.getHudSnapshot();
+          }
+          hudTickSnapshot = lastFlightSnapshot;
+          sound.setThrust(session.ship.thrustLevel);
+          const alpha = reducedMotionEnabled() ? 1 : Math.min(1, Math.max(0, flightTimePending / FLIGHT_STEP_SEC));
+          scene.syncSession(
+            session,
+            dt,
+            lastFlightSnapshot?.activePrimaryTarget ?? null,
+            getGhostPointsForLevel(currentLevel),
+            alpha
+          );
+        } else {
+          sound.setThrust(0);
         }
       } else if (appState === 'briefing') {
         scene.syncSession(session, dt, null, getGhostPointsForLevel(currentLevel));
@@ -1318,8 +1395,8 @@ function initApp() {
     const frozen = isSceneFrozen();
     const viewDt = frozen ? 0 : dt;
     scene.render(photoMode ? viewDt * photoTimeScale : viewDt, viewDt);
-    if (flightSnapshot && appState === 'playing' && !photoMode) {
-      hud.update(flightSnapshot, scene.projectToScreen, save.settings.sound, cameraViewMode);
+    if (hudTickSnapshot && appState === 'playing' && !photoMode) {
+      hud.update(hudTickSnapshot, scene.projectToScreen, save.settings.sound, cameraViewMode);
     }
     if (playtest.enabled || firstRenderPending) {
       playtest.sampleFrame(now, performance.now(), appState === 'playing' && !pausedByDialog, save.settings.quality);

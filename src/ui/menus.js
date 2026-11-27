@@ -144,6 +144,7 @@ export function createMenus(callbacks = {}) {
   let previewedLevelId = null;
   let previewTimer = null;
   let lastHoverSfxLevelId = null;
+  const leaveTimers = new Map();
   let currentSave = {
     levels: {},
     unlockedCodex: [],
@@ -213,6 +214,22 @@ export function createMenus(callbacks = {}) {
     });
   });
 
+  function syncShowcase(level) {
+    if (!level) return;
+    if (mapPreviewNote) {
+      const numStr = getStageNumStr(level, Math.max(0, LEVELS.indexOf(level)));
+      mapPreviewNote.textContent = `3D 预览 · ${numStr} ${level.title || level.name || ''}`;
+    }
+    const focusBody = BODY_MAP.get(getFocusBodyId(level));
+    if (focusBody) {
+      if (mapShowcaseEyebrow) mapShowcaseEyebrow.textContent = `${focusBody.en || 'ORBIT'} · LIVE 3D`;
+      if (mapShowcaseName) mapShowcaseName.textContent = focusBody.name;
+      if (mapShowcaseDesc) {
+        mapShowcaseDesc.textContent = [focusBody.dist, focusBody.dia ? `直径 ${focusBody.dia}` : ''].filter(Boolean).join(' · ');
+      }
+    }
+  }
+
   // Debounced / deduped live 3D planet preview when hovering or focusing stage cards
   function triggerPreview(level, cardEl, playSfx = true) {
     if (!level) return;
@@ -228,19 +245,7 @@ export function createMenus(callbacks = {}) {
       cardEl.classList.add('is-previewing');
     }
 
-    if (mapPreviewNote) {
-      const numStr = getStageNumStr(level, Math.max(0, LEVELS.indexOf(level)));
-      mapPreviewNote.textContent = `3D 预览 · ${numStr} ${level.title || level.name || ''}`;
-    }
-
-    const focusBody = BODY_MAP.get(getFocusBodyId(level));
-    if (focusBody) {
-      if (mapShowcaseEyebrow) mapShowcaseEyebrow.textContent = `${focusBody.en || 'ORBIT'} · LIVE 3D`;
-      if (mapShowcaseName) mapShowcaseName.textContent = focusBody.name;
-      if (mapShowcaseDesc) {
-        mapShowcaseDesc.textContent = [focusBody.dist, focusBody.dia ? `直径 ${focusBody.dia}` : ''].filter(Boolean).join(' · ');
-      }
-    }
+    syncShowcase(level);
 
     if (previewedLevelId === level.id) return;
     if (previewTimer) clearTimeout(previewTimer);
@@ -294,10 +299,39 @@ export function createMenus(callbacks = {}) {
           : name;
 
     currentScreen = normalized;
+    const reduced =
+      document.body.classList.contains('reduced-motion') ||
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
     for (const [key, el] of Object.entries(screens)) {
       if (!el) continue;
       const shouldShow = key === normalized;
-      el.hidden = !shouldShow;
+      const pendingLeave = leaveTimers.get(el);
+      if (pendingLeave) {
+        clearTimeout(pendingLeave);
+        leaveTimers.delete(el);
+      }
+
+      if (shouldShow) {
+        el.classList.remove('is-leaving');
+        el.removeAttribute('aria-hidden');
+        el.hidden = false;
+      } else if (!el.hidden) {
+        if (reduced) {
+          el.classList.remove('is-leaving');
+          el.hidden = true;
+        } else {
+          el.classList.add('is-leaving');
+          el.setAttribute('aria-hidden', 'true');
+          const timer = setTimeout(() => {
+            leaveTimers.delete(el);
+            el.classList.remove('is-leaving');
+            el.removeAttribute('aria-hidden');
+            el.hidden = true;
+          }, 150);
+          leaveTimers.set(el, timer);
+        }
+      }
     }
 
     if (normalized !== 'map') {
@@ -307,7 +341,7 @@ export function createMenus(callbacks = {}) {
       }
       previewedLevelId = null;
       lastHoverSfxLevelId = null;
-    } else if (mapPreviewNote) {
+    } else if (mapPreviewNote && !mapPreviewNote.textContent?.startsWith('3D 预览')) {
       mapPreviewNote.textContent = '悬停或方向键切换 · 实时 3D 星球预览';
     }
 
@@ -814,6 +848,7 @@ export function createMenus(callbacks = {}) {
   return {
     showScreen,
     updateSave,
+    syncShowcase,
     showBriefing,
     showResult,
     isOverlayOpen,

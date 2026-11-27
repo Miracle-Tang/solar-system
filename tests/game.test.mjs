@@ -27,7 +27,7 @@ import {
   computeTrajectoryPreview,
 } from '../src/game/physics.js';
 import { CHAPTERS, LEVELS, EX_LEVEL, getLevelById } from '../src/game/levels.js';
-import { createGameSession } from '../src/game/gameSession.js';
+import { createGameSession, RADAR_MAX_RANGE } from '../src/game/gameSession.js';
 
 function createMemoryStorage() {
   const map = new Map();
@@ -988,4 +988,64 @@ test('signature mechanics: Mercury thermal shadow, Saturn slipstream, Titan sona
   assert.equal(store.levels['heliopause-ex'].stars, 3);
   assert.equal(store.ghosts['heliopause-ex'].points.length, 3);
   assert.equal(store.hangar.skin, 'cassini');
+});
+
+test('gameSession: render state interpolation, skipSnapshot equivalence, and unified radar range', () => {
+  assert.equal(RADAR_MAX_RANGE, 135, 'Radar data collection range matches 135-unit display radius');
+
+  // Compare standard step() vs step({ skipSnapshot: true }) + updateTrajectory() + getHudSnapshot()
+  const sA = createGameSession(getLevelById(1));
+  const sB = createGameSession(getLevelById(1));
+  sA.start();
+  sB.start();
+
+  // After start(), getRenderState(0) should match current state with zero jump
+  const startRender = sB.getRenderState(0);
+  assert.equal(startRender.ship.x, sB.ship.x);
+  assert.equal(startRender.ship.z, sB.ship.z);
+  assert.equal(startRender.ship.angle, sB.ship.angle);
+
+  let snapA;
+  for (let i = 0; i < 6; i++) {
+    snapA = sA.step(0.016, { thrust: true, right: true });
+    const skipped = sB.step(0.016, { thrust: true, right: true }, 1, { skipSnapshot: true });
+    assert.equal(skipped, null);
+  }
+  sB.updateTrajectory();
+  const snapB = sB.getHudSnapshot();
+  assert.deepEqual(snapB.ship, snapA.ship);
+  assert.deepEqual(sB.trajectory, sA.trajectory);
+
+  // Interpolation midpoint between prev and current step
+  const r0 = sB.getRenderState(0);
+  const x0 = r0.ship.x;
+  const z0 = r0.ship.z;
+  const a0 = r0.ship.angle;
+  const r1 = sB.getRenderState(1);
+  const x1 = r1.ship.x;
+  const z1 = r1.ship.z;
+  const a1 = r1.ship.angle;
+  const rMid = sB.getRenderState(0.5);
+  assert.ok(Math.abs(rMid.ship.x - (x0 + x1) * 0.5) < 1e-9);
+  assert.ok(Math.abs(rMid.ship.z - (z0 + z1) * 0.5) < 1e-9);
+  assert.ok(Math.abs(rMid.ship.angle - (a0 + angleDiff(a0, a1) * 0.5)) < 1e-9);
+
+  // snapToBody resets prev state cleanly (no jump on alpha=0)
+  const roam = createGameSession(EX_LEVEL, { freeRoam: true });
+  roam.start();
+  roam.snapToBody('saturn');
+  assert.equal(roam.getRenderState(0).ship.x, roam.ship.x);
+  assert.equal(roam.getRenderState(0).ship.z, roam.ship.z);
+
+  // Radar blips include targets between 110 and 135 units
+  const probe = sB.probe;
+  if (probe) {
+    probe.phaseMin = 0;
+    probe.offset = { dx: 122, dz: 0 };
+    sB.step(0.016, {});
+    const dist = Math.hypot(sB.probe.x - sB.ship.x, sB.probe.z - sB.ship.z);
+    if (dist > 110 && dist <= 135) {
+      assert.ok(sB.getHudSnapshot().radarBlips.some((b) => b.kind === 'probe'));
+    }
+  }
 });

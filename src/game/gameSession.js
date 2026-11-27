@@ -1,4 +1,4 @@
-import { clamp, lerp } from '../core/math.js';
+import { angleDiff, clamp, lerp } from '../core/math.js';
 import { computeStardustPoints } from '../core/format.js';
 import { BODIES, BODIES_BY_ID } from '../core/codexData.js';
 import { getBodyPosition3D } from './orbits.js';
@@ -11,7 +11,7 @@ const STARDUST_COLLECT_RADIUS = 3.9;
 const COMBO_TIMEOUT_SEC = 4.2;
 const DOCK_TICK_INTERVAL_SEC = 0.35;
 const DOCK_MAX_RELATIVE_SPEED = 7;
-const RADAR_MAX_RANGE = 110;
+export const RADAR_MAX_RANGE = 135;
 const GHOST_SAMPLE_INTERVAL_SEC = 0.45;
 const MAX_GHOST_POINTS = 180;
 
@@ -36,6 +36,18 @@ function computeWorldBodies(simTimeSec) {
     bodies.push(entry);
   }
   return { bodies, bodyPositions };
+}
+
+function updateWorldBodiesInPlace(bodies, simTimeSec) {
+  for (let i = 0; i < bodies.length; i++) {
+    const entry = bodies[i];
+    const body = BODIES_BY_ID.get(entry.id);
+    if (!body) continue;
+    const pos = getBodyPosition3D(body, simTimeSec, BODIES_BY_ID);
+    entry.x = pos.x;
+    entry.y = pos.y || 0;
+    entry.z = pos.z;
+  }
 }
 
 function getRadialTangentBasis(pos) {
@@ -172,6 +184,23 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
   let objectives = [];
   let hazards = [];
   let probe = null;
+  const prevShip = { x: 0, y: 0, z: 0, angle: 0, roll: 0 };
+  let prevSimTimeSec = simTimeSec;
+  let prevPlaneY = 0;
+  const renderShip = {};
+  const renderState = { ship: renderShip, simTimeSec: 0, planeY: 0 };
+
+  function syncPrevState() {
+    if (ship) {
+      prevShip.x = ship.x || 0;
+      prevShip.y = ship.y || 0;
+      prevShip.z = ship.z || 0;
+      prevShip.angle = ship.angle || 0;
+      prevShip.roll = ship.roll || 0;
+    }
+    prevSimTimeSec = simTimeSec;
+    prevPlaneY = planeY;
+  }
 
   function buildPhaseObjectives(pIdx) {
     const phaseDef = level.phases[pIdx];
@@ -255,9 +284,13 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
   }
 
   function updateDynamicPositions(dt) {
-    const world = computeWorldBodies(simTimeSec);
-    bodies = world.bodies;
-    bodyPositions = world.bodyPositions;
+    if (bodies.length > 0) {
+      updateWorldBodiesInPlace(bodies, simTimeSec);
+    } else {
+      const world = computeWorldBodies(simTimeSec);
+      bodies = world.bodies;
+      bodyPositions = world.bodyPositions;
+    }
 
     const focusPos = bodyPositions.get(planeFocusBodyId);
     const targetPlaneY = focusPos?.y || 0;
@@ -498,6 +531,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     }
     ship = createShipState({ x: spawnPos.x, y: spawnPos.y || planeY, z: spawnPos.z, angle: spawnAngle });
     updateDynamicPositions(0);
+    syncPrevState();
     if (!freeRoam) ghostPoints.push(getGhostPoint());
     getHudSnapshot();
   }
@@ -726,6 +760,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
   function start() {
     if (state !== 'briefing') return;
     state = 'playing';
+    syncPrevState();
     const firstPhase = level.phases[0];
     emit('phase_start', {
       phaseIndex: 0,
@@ -748,13 +783,29 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     if (autoStart) start();
   }
 
-  function step(dt = 0.016, input = {}, orbitRate = 1) {
+  function updateTrajectory() {
+    if (!ship) {
+      trajectory = [];
+      return trajectory;
+    }
+    if (ship.gravityStrength > 0.1 || ship.braking || ship.boostTimer > 0) {
+      trajectory = computeTrajectoryPreview(ship, bodies, 28, 0.065);
+      for (const pt of trajectory) pt.y = planeY;
+    } else {
+      trajectory = [];
+    }
+    return trajectory;
+  }
+
+  function step(dt = 0.016, input = {}, orbitRate = 1, options = {}) {
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.05);
+    const skipSnapshot = Boolean(options?.skipSnapshot);
 
     if (state !== 'playing') {
-      return getHudSnapshot();
+      return skipSnapshot ? null : getHudSnapshot();
     }
 
+    syncPrevState();
     simTimeSec += safeDt * (freeRoam ? orbitRate : 1);
     elapsedSec += safeDt;
     if (scanCooldown > 0) scanCooldown = Math.max(0, scanCooldown - safeDt);
@@ -1062,15 +1113,12 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     }
 
     // Update gravity / braking trajectory preview
-    if (ship.gravityStrength > 0.1 || ship.braking || ship.boostTimer > 0) {
-      trajectory = computeTrajectoryPreview(ship, bodies, 28, 0.065);
-      for (const pt of trajectory) pt.y = planeY;
-    } else {
-      trajectory = [];
+    if (!skipSnapshot) {
+      updateTrajectory();
     }
 
     if (!freeRoam) checkPhaseAdvance();
-    return getHudSnapshot();
+    return skipSnapshot ? null : getHudSnapshot();
   }
 
   function getHudSnapshot() {
@@ -1314,6 +1362,31 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     ship.vx = 0;
     ship.vz = 0;
     ship.speed = 0;
+    syncPrevState();
+  }
+
+  function getRenderState(alpha = 1) {
+    if (!ship || state !== 'playing' || alpha >= 0.999) {
+      renderState.ship = ship;
+      renderState.simTimeSec = simTimeSec;
+      renderState.planeY = planeY;
+      return renderState;
+    }
+    const t = clamp(alpha, 0, 1);
+    Object.assign(renderShip, ship);
+    renderShip.x = lerp(prevShip.x, ship.x, t);
+    renderShip.y = lerp(prevShip.y, ship.y, t);
+    renderShip.z = lerp(prevShip.z, ship.z, t);
+    renderShip.roll = lerp(prevShip.roll, ship.roll, t);
+    const angle = prevShip.angle + angleDiff(prevShip.angle, ship.angle) * t;
+    renderShip.angle = angle;
+    renderShip.heading = angle;
+    renderShip.forwardX = Math.cos(angle);
+    renderShip.forwardZ = Math.sin(angle);
+    renderState.ship = renderShip;
+    renderState.simTimeSec = lerp(prevSimTimeSec, simTimeSec, t);
+    renderState.planeY = lerp(prevPlaneY, planeY, t);
+    return renderState;
   }
 
   resetInternal();
@@ -1398,6 +1471,8 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     step,
     triggerScan,
     snapToBody,
+    updateTrajectory,
+    getRenderState,
     getHudSnapshot,
   };
 }

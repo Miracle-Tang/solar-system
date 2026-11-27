@@ -2,8 +2,6 @@ import * as THREE from 'three';
 import { TAU, clamp, lerp, mulberry32 } from '../core/math.js';
 
 const textureCache = new Map();
-let cachedSoftParticle = null;
-let cachedNebulaSky = null;
 let cachedShipHull = null;
 let cachedAsteroidTex = null;
 let cachedIceTex = null;
@@ -1544,79 +1542,6 @@ export function getRadialGlowTexture(key = 'sun', stops = [
   return tex;
 }
 
-export function getSoftParticleTexture() {
-  if (cachedSoftParticle) return cachedSoftParticle;
-  cachedSoftParticle = getRadialGlowTexture('soft_particle', [
-    [0.0, 'rgba(255, 255, 255, 1.0)'],
-    [0.32, 'rgba(255, 255, 255, 0.72)'],
-    [0.68, 'rgba(255, 255, 255, 0.18)'],
-    [1.0, 'rgba(255, 255, 255, 0.0)'],
-  ]);
-  return cachedSoftParticle;
-}
-
-export function getNebulaSkyTexture() {
-  if (cachedNebulaSky) return cachedNebulaSky;
-  const w = 512;
-  const h = 256;
-  const canvas = createCanvas(w, h);
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(w, h);
-  const { cosLon, sinLon } = getLonTrig(w);
-
-  for (let y = 0; y < h; y++) {
-    const v = (y + 0.5) / h;
-    const lat = v * Math.PI;
-    const sinLat = Math.sin(lat);
-    const sy = Math.cos(lat);
-    for (let x = 0; x < w; x++) {
-      const sx = cosLon[x] * sinLat;
-      const sz = sinLon[x] * sinLat;
-      const idx = (y * w + x) * 4;
-
-      // Tilted galactic plane
-      const galPlane = sy * 0.78 + sx * 0.44 - sz * 0.44;
-      const bandMask = Math.exp(-galPlane * galPlane * 6.8);
-
-      const n1 = fbm3D(sx * 2.4, sy * 2.4, sz * 2.4, 4, 9203);
-      const n2 = fbm3D(sx * 5.2 + n1 * 0.7, sy * 5.2, sz * 5.2 - n1 * 0.7, 4, 9311);
-      const dustLane = smoothstep(0.46, 0.74, fbm3D(sx * 7.8, sy * 7.8, sz * 7.8, 3, 9419));
-
-      // Deep observatory navy-obsidian base
-      let r = 3.5;
-      let g = 5.5;
-      let b = 14.0;
-
-      // Indigo-violet Milky Way glow
-      const mw = bandMask * smoothstep(0.28, 0.84, n1) * (1 - dustLane * 0.58);
-      r += mw * 32;
-      g += mw * 28;
-      b += mw * 66;
-
-      // Warm golden-amber core nebula wisps
-      const goldCloud = bandMask * smoothstep(0.52, 0.86, n2) * (1 - dustLane * 0.45);
-      r += goldCloud * 42;
-      g += goldCloud * 26;
-      b += goldCloud * 18;
-
-      // Subtle cyan-teal deep nebula pockets
-      const tealCloud = smoothstep(0.58, 0.88, n1 * n2 * 1.9) * (0.4 + 0.6 * bandMask);
-      r += tealCloud * 10;
-      g += tealCloud * 34;
-      b += tealCloud * 46;
-
-      img.data[idx] = Math.round(clamp(r, 0, 255));
-      img.data[idx + 1] = Math.round(clamp(g, 0, 255));
-      img.data[idx + 2] = Math.round(clamp(b, 0, 255));
-      img.data[idx + 3] = 255;
-    }
-  }
-
-  ctx.putImageData(img, 0, 0);
-  cachedNebulaSky = toTexture(canvas, { srgb: true, repeat: true, anisotropy: 1 });
-  return cachedNebulaSky;
-}
-
 export function getShipHullTexture() {
   if (cachedShipHull) return cachedShipHull;
   const w = 256;
@@ -1707,7 +1632,6 @@ export function disposeAllCachedTextures() {
     tex.dispose();
   }
   glowCache.clear();
-  cachedSoftParticle = null;
   if (cachedShipHull) {
     cachedShipHull.dispose();
     cachedShipHull = null;
@@ -1719,9 +1643,5 @@ export function disposeAllCachedTextures() {
   if (cachedIceTex) {
     cachedIceTex.dispose();
     cachedIceTex = null;
-  }
-  if (cachedNebulaSky) {
-    cachedNebulaSky.dispose();
-    cachedNebulaSky = null;
   }
 }

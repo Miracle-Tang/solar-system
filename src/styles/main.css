@@ -405,6 +405,13 @@ a:focus-visible {
   animation: screenFadeIn 0.36s var(--ease-out) both;
 }
 
+.overlay-screen.is-leaving,
+.photo-overlay.is-leaving,
+.observatory-overlay.is-leaving {
+  pointer-events: none !important;
+  animation: screenFadeOut 0.15s ease-in forwards !important;
+}
+
 @keyframes screenFadeIn {
   from {
     opacity: 0;
@@ -413,6 +420,17 @@ a:focus-visible {
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes screenFadeOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
   }
 }
 
@@ -1425,10 +1443,12 @@ a:focus-visible {
 }
 
 .hud-progress-fill {
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, var(--cyan), var(--gold));
-  transition: width 0.25s var(--ease-out);
+  transform-origin: left center;
+  transition: transform 0.25s var(--ease-out);
 }
 
 /* Top-Right Telemetry & Toolbar */
@@ -1519,10 +1539,12 @@ a:focus-visible {
 
 .hud-combo-fill {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, var(--gold-deep), #fff3cc);
-  transition: width 0.08s linear;
+  transform-origin: left center;
+  transition: transform 0.08s linear;
 }
 
 .hud-tools {
@@ -1736,11 +1758,13 @@ a:focus-visible {
 }
 
 .energy-fill {
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, var(--gold-deep), var(--gold), #fff1cc);
   box-shadow: 0 0 10px var(--gold-glow);
-  transition: width 0.08s linear, background-color 0.16s ease;
+  transform-origin: left center;
+  transition: transform 0.08s linear, background-color 0.16s ease;
 }
 
 .energy-fill.is-low {
@@ -1758,11 +1782,13 @@ a:focus-visible {
 }
 
 .thermal-fill {
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, #f59e0b, #fb7185);
   box-shadow: 0 0 10px rgba(251, 113, 133, 0.42);
-  transition: width 0.08s linear, background-color 0.16s ease;
+  transform-origin: left center;
+  transition: transform 0.08s linear, background-color 0.16s ease;
 }
 
 .thermal-fill.is-cool {
@@ -1901,10 +1927,12 @@ a:focus-visible {
 
 .scan-dock-fill {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, #34d399, #bbf7d0);
-  transition: width 0.08s linear;
+  transform-origin: left center;
+  transition: transform 0.08s linear;
 }
 
 @keyframes scanRingPulse {
@@ -2105,7 +2133,6 @@ a:focus-visible {
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 212, 138, 0.34);
   box-shadow: 0 10px 32px rgba(2, 5, 16, 0.55);
-  animation: bannerPop 0.4s var(--ease-out) both;
 }
 
 .phase-banner-kicker {
@@ -2195,7 +2222,6 @@ a:focus-visible {
   text-shadow: 0 0 12px rgba(103, 232, 249, 0.45);
   box-shadow: 0 6px 18px rgba(2, 4, 14, 0.45);
   will-change: transform, opacity;
-  animation: calloutRise 0.94s var(--ease-out) forwards;
 }
 
 .floating-callout.tone-gold {
@@ -3215,6 +3241,7 @@ input[type="range"] {
   inset: 0;
   z-index: 40;
   pointer-events: none;
+  animation: screenFadeIn 0.28s var(--ease-out) both;
 }
 
 .photo-overlay[hidden],
@@ -3322,6 +3349,7 @@ input[type="range"] {
   justify-content: space-between;
   padding: max(14px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
   pointer-events: none;
+  animation: screenFadeIn 0.32s var(--ease-out) both;
 }
 
 .observatory-top {
@@ -3872,6 +3900,8 @@ input[type="range"] {
 
 @media (prefers-reduced-motion: reduce) {
   .overlay-screen,
+  .photo-overlay,
+  .observatory-overlay,
   .phase-banner-inner,
   .hud-scan-prompt,
   .result-star.is-earned,
@@ -3917,6 +3947,8 @@ input[type="range"] {
 
 body.reduced-motion :is(
   .overlay-screen,
+  .photo-overlay,
+  .observatory-overlay,
   .phase-banner-inner,
   .hud-scan-prompt,
   .result-star.is-earned,

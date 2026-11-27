@@ -4,7 +4,7 @@ import { createShieldMaterial, createThrusterFlameMaterial } from './shaders.js'
 import { getShipHullTexture } from './textures.js';
 
 const MAX_TRAJ_POINTS = 48;
-const TRAIL_SEGMENTS = 26;
+const TRAIL_SEGMENTS = 34;
 
 export const SHIP_SKINS = {
   solaris: {
@@ -144,11 +144,15 @@ function createEngineRibbon() {
       initialized = true;
     }
 
-    // Shift ring nodes cleanly at ~50Hz for silky curve resolution
+    // Shift ring nodes cleanly by distance or ~62Hz cadence for silky curved trails on high-refresh displays
     sampleAccum += dt;
-    const stepInterval = 0.02;
-    if (sampleAccum >= stepInterval) {
-      sampleAccum %= stepInterval;
+    const stepInterval = 0.016;
+    const dxHead = worldX - nodes[1].x;
+    const dyHead = worldY - nodes[1].y;
+    const dzHead = worldZ - nodes[1].z;
+    const movedEnough = dxHead * dxHead + dyHead * dyHead + dzHead * dzHead >= 0.42 * 0.42;
+    if (sampleAccum >= stepInterval || movedEnough) {
+      sampleAccum = 0;
       for (let i = TRAIL_SEGMENTS - 1; i > 0; i--) {
         const prev = nodes[i - 1];
         const cur = nodes[i];
@@ -157,8 +161,8 @@ function createEngineRibbon() {
         cur.z = prev.z;
         cur.rx = prev.rx;
         cur.rz = prev.rz;
-        cur.width = prev.width * 0.95;
-        cur.intensity = prev.intensity * 0.92;
+        cur.width = prev.width * 0.96;
+        cur.intensity = prev.intensity * 0.935;
         cur.dashMix = prev.dashMix;
       }
     }
@@ -178,7 +182,8 @@ function createEngineRibbon() {
     for (let i = 0; i < TRAIL_SEGMENTS; i++) {
       const n = nodes[i];
       const frac = 1 - i / (TRAIL_SEGMENTS - 1);
-      const halfW = n.width * frac * frac;
+      const taper = Math.pow(frac, 1.55);
+      const halfW = n.width * taper;
       const vIdx = i * 6;
 
       positions[vIdx] = n.x + n.rx * halfW;
@@ -189,7 +194,7 @@ function createEngineRibbon() {
       positions[vIdx + 4] = n.y;
       positions[vIdx + 5] = n.z - n.rz * halfW;
 
-      const bright = n.intensity * frac * frac;
+      const bright = n.intensity * taper;
       const r = (baseTrailRgb[0] + n.dashMix * (1.0 - baseTrailRgb[0])) * bright;
       const g = (baseTrailRgb[1] + n.dashMix * (0.88 - baseTrailRgb[1])) * bright;
       const b = (baseTrailRgb[2] + n.dashMix * (0.52 - baseTrailRgb[2])) * bright;
@@ -239,18 +244,18 @@ export function createShipMesh() {
   const titaniumMat = new THREE.MeshStandardMaterial({
     color: 0xeef3fa,
     map: hullTex,
-    metalness: 0.45,
-    roughness: 0.26,
+    metalness: 0.52,
+    roughness: 0.25,
   });
   const darkAlloyMat = new THREE.MeshStandardMaterial({
     color: 0x263146,
-    metalness: 0.65,
-    roughness: 0.35,
+    metalness: 0.68,
+    roughness: 0.34,
   });
   const goldTrimMat = new THREE.MeshStandardMaterial({
     color: 0xf4c878,
-    metalness: 0.78,
-    roughness: 0.24,
+    metalness: 0.84,
+    roughness: 0.22,
     emissive: 0x3b2608,
     emissiveIntensity: 0.32,
   });

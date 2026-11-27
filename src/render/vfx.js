@@ -185,13 +185,18 @@ export function createVfxSystem(scene) {
 
   let cometCursor = 0;
   let cometEmitAccum = 0;
+  let cometColorDirty = false;
   let prevCometX = null;
   let prevCometY = null;
   let prevCometZ = null;
+  let lastDustAnchorX = Infinity;
+  let lastDustAnchorY = Infinity;
+  let lastDustAnchorZ = Infinity;
 
   function spawnCometParticle(x, y, z, vx, vy, vz, r, g, b, size, ttl) {
     const i = cometCursor;
     cometCursor = (cometCursor + 1) % COMET_PARTICLES;
+    cometColorDirty = true;
     cPos[i * 3] = x;
     cPos[i * 3 + 1] = y;
     cPos[i * 3 + 2] = z;
@@ -248,14 +253,16 @@ export function createVfxSystem(scene) {
     slot.mesh.visible = true;
   }
 
-  // ---------------- 4. Warp-Dash Radial Speed Lines ----------------
+  // ---------------- 4. Warp-Dash Radial Speed Lines (Tapered Vertex-Colored Streaks) ----------------
   const speedLinePositions = new Float32Array(SPEED_LINE_COUNT * 2 * 3);
+  const speedLineColors = new Float32Array(SPEED_LINE_COUNT * 2 * 3);
   const speedLineGeo = new THREE.BufferGeometry();
   const speedLineAttr = new THREE.BufferAttribute(speedLinePositions, 3);
   speedLineAttr.setUsage(THREE.DynamicDrawUsage);
   speedLineGeo.setAttribute('position', speedLineAttr);
+  speedLineGeo.setAttribute('color', new THREE.BufferAttribute(speedLineColors, 3));
   const speedLineMat = new THREE.LineBasicMaterial({
-    color: 0x6ce5ff,
+    vertexColors: true,
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
@@ -266,21 +273,37 @@ export function createVfxSystem(scene) {
   speedLines.visible = false;
   group.add(speedLines);
 
-  // Precomputed offsets for subtle warp slipstream streaks
+  // Precomputed offsets for subtle warp slipstream streaks framing the outer viewport
   const streakMeta = [];
   for (let i = 0; i < SPEED_LINE_COUNT; i++) {
     const a = (i / SPEED_LINE_COUNT) * TAU + (i % 3) * 0.17;
-    const rad = 3.2 + (i % 7) * 1.15;
+    const rad = 4.6 + (i % 7) * 1.35;
     const phase = (i * 0.37) % 1;
-    const yOff = ((i % 5) - 2) * 0.9;
-    streakMeta.push({ a, rad, phase, yOff, len: 2.2 + (i % 4) * 0.95 });
+    const yOff = ((i % 5) - 2) * 0.95;
+    streakMeta.push({ a, rad, phase, yOff, len: 2.6 + (i % 4) * 1.1 });
+    const cBase = i * 6;
+    // Head fades softly from bright cyan-white -> tail fades to 0
+    speedLineColors[cBase] = 0.55;
+    speedLineColors[cBase + 1] = 0.92;
+    speedLineColors[cBase + 2] = 1.0;
+    speedLineColors[cBase + 3] = 0.04;
+    speedLineColors[cBase + 4] = 0.18;
+    speedLineColors[cBase + 5] = 0.28;
   }
 
   let exhaustAccum = 0;
   let elapsed = 0;
   let shakeIntensity = 0;
+  let shakeSeed = 0;
   const tmpLeft = new THREE.Vector3();
   const tmpRight = new THREE.Vector3();
+
+  function triggerShake(amount) {
+    if (amount > shakeIntensity) {
+      shakeSeed = Math.random() * TAU;
+    }
+    shakeIntensity = Math.max(shakeIntensity, amount);
+  }
 
   function emit(type, payload = {}) {
     const x = payload.x ?? 0;
@@ -335,7 +358,7 @@ export function createVfxSystem(scene) {
         break;
       }
       case 'damage': {
-        shakeIntensity = Math.max(shakeIntensity, 1.0);
+        triggerShake(1.0);
         spawnRing(x, y, z, 0xff6b5c, 1.2, 8.5, 0.42, 0.88);
         for (let i = 0; i < 32; i++) {
           const a = Math.random() * TAU;
@@ -389,7 +412,7 @@ export function createVfxSystem(scene) {
         break;
       }
       case 'phase_complete': {
-        shakeIntensity = Math.max(shakeIntensity, 0.45);
+        triggerShake(0.45);
         spawnRing(x, y, z, 0xffd288, 1.5, 24, 0.88, 0.95);
         spawnRing(x, y, z, 0x6ce5ff, 1.0, 17, 0.72, 0.72);
         for (let i = 0; i < 48; i++) {
@@ -460,7 +483,7 @@ export function createVfxSystem(scene) {
         break;
       }
       case 'slingshot': {
-        shakeIntensity = Math.max(shakeIntensity, 0.28);
+        triggerShake(0.28);
         spawnRing(x, y, z, 0xffd27a, 1.2, 14.5, 0.55, 0.92);
         spawnRing(x, y, z, 0x6ce5ff, 0.8, 10.5, 0.42, 0.6);
         const angle = payload.angle ?? 0;
@@ -491,7 +514,7 @@ export function createVfxSystem(scene) {
         break;
       }
       case 'bounce': {
-        shakeIntensity = Math.max(shakeIntensity, 0.22);
+        triggerShake(0.22);
         spawnRing(x, y, z, 0x7dd3fc, 1.1, 7.2, 0.42, 0.78);
         for (let i = 0; i < 14; i++) {
           const a = (i / 14) * TAU;
@@ -514,7 +537,7 @@ export function createVfxSystem(scene) {
         break;
       }
       case 'dash_deflect': {
-        shakeIntensity = Math.max(shakeIntensity, 0.18);
+        triggerShake(0.18);
         spawnRing(x, y, z, 0xffd27a, 0.9, 6.2, 0.32, 0.85);
         for (let i = 0; i < 18; i++) {
           const a = Math.random() * TAU;
@@ -538,7 +561,7 @@ export function createVfxSystem(scene) {
         break;
       }
       case 'victory': {
-        shakeIntensity = Math.max(shakeIntensity, 0.35);
+        triggerShake(0.35);
         spawnRing(x, y, z, 0xffd288, 1.6, 34, 1.15, 0.95);
         spawnRing(x, y, z, 0x6ce5ff, 1.2, 26, 0.95, 0.82);
         for (let i = 0; i < 72; i++) {
@@ -771,11 +794,26 @@ export function createVfxSystem(scene) {
         // Stronger tail intensity closer to perihelion
         const intensity = clamp(1.35 - distSun / 360, 0.45, 1.35);
 
-        // Update continuous glowing dual comet tail ribbons
+        // Update continuous glowing dual comet tail ribbons (camera-facing billboard orientation)
         const ionLen = 48 * intensity;
         const dustLen = 38 * intensity;
-        const perpX = -az;
-        const perpZ = ax;
+        let perpX = -az;
+        let perpY = 0;
+        let perpZ = ax;
+        if (cameraPos) {
+          const toCamX = cameraPos.x - cx;
+          const toCamY = (cameraPos.y || 0) - cy;
+          const toCamZ = cameraPos.z - cz;
+          const bx = ay * toCamZ - az * toCamY;
+          const by = az * toCamX - ax * toCamZ;
+          const bz = ax * toCamY - ay * toCamX;
+          const bLen = Math.hypot(bx, by, bz);
+          if (bLen > 1e-4) {
+            perpX = bx / bLen;
+            perpY = by / bLen;
+            perpZ = bz / bLen;
+          }
+        }
         const vMag = Math.hypot(cvx, cvz) || 1;
         const lagX = -cvx / vMag;
         const lagZ = -cvz / vMag;
@@ -788,10 +826,10 @@ export function createVfxSystem(scene) {
           const iz = cz + az * (t * ionLen);
           const vi = i * 6;
           ionRibbon.positions[vi] = ix + perpX * halfW;
-          ionRibbon.positions[vi + 1] = iy;
+          ionRibbon.positions[vi + 1] = iy + perpY * halfW;
           ionRibbon.positions[vi + 2] = iz + perpZ * halfW;
           ionRibbon.positions[vi + 3] = ix - perpX * halfW;
-          ionRibbon.positions[vi + 4] = iy;
+          ionRibbon.positions[vi + 4] = iy - perpY * halfW;
           ionRibbon.positions[vi + 5] = iz - perpZ * halfW;
 
           const curve = t * t * 14 * intensity;
@@ -800,10 +838,10 @@ export function createVfxSystem(scene) {
           const dzTail = cz + az * (t * dustLen) + lagZ * curve;
           const dHalfW = 1.0 + t * 7.5;
           dustRibbon.positions[vi] = dxTail + perpX * dHalfW;
-          dustRibbon.positions[vi + 1] = dyTail;
+          dustRibbon.positions[vi + 1] = dyTail + perpY * dHalfW;
           dustRibbon.positions[vi + 2] = dzTail + perpZ * dHalfW;
           dustRibbon.positions[vi + 3] = dxTail - perpX * dHalfW;
-          dustRibbon.positions[vi + 4] = dyTail;
+          dustRibbon.positions[vi + 4] = dyTail - perpY * dHalfW;
           dustRibbon.positions[vi + 5] = dzTail - perpZ * dHalfW;
         }
         ionRibbon.posAttr.needsUpdate = true;
@@ -869,7 +907,10 @@ export function createVfxSystem(scene) {
           cSize[i] = cBaseSize[i] * (1.25 - frac * 0.45);
         }
         cPosAttr.needsUpdate = true;
-        cColAttr.needsUpdate = true;
+        if (cometColorDirty) {
+          cColAttr.needsUpdate = true;
+          cometColorDirty = false;
+        }
         cSizeAttr.needsUpdate = true;
         cAlphaAttr.needsUpdate = true;
       }
@@ -900,18 +941,27 @@ export function createVfxSystem(scene) {
       const anchorX = ship ? ship.x : cameraPos.x;
       const anchorY = ship ? (ship.y || 0) : 0;
       const anchorZ = ship ? ship.z : cameraPos.z;
-      const halfSpan = dustSpan * 0.5;
-      for (let i = 0; i < SPACE_DUST_COUNT; i++) {
-        const idx = i * 3;
-        let dx = dustMotePos[idx] - anchorX;
-        let dz = dustMotePos[idx + 2] - anchorZ;
-        if (dx > halfSpan) dustMotePos[idx] -= dustSpan;
-        else if (dx < -halfSpan) dustMotePos[idx] += dustSpan;
-        if (dz > halfSpan) dustMotePos[idx + 2] -= dustSpan;
-        else if (dz < -halfSpan) dustMotePos[idx + 2] += dustSpan;
-        dustMotePos[idx + 1] = anchorY + (((i * 19) % 24) - 12);
+      if (
+        Math.abs(anchorX - lastDustAnchorX) > 0.005 ||
+        Math.abs(anchorY - lastDustAnchorY) > 0.005 ||
+        Math.abs(anchorZ - lastDustAnchorZ) > 0.005
+      ) {
+        lastDustAnchorX = anchorX;
+        lastDustAnchorY = anchorY;
+        lastDustAnchorZ = anchorZ;
+        const halfSpan = dustSpan * 0.5;
+        for (let i = 0; i < SPACE_DUST_COUNT; i++) {
+          const idx = i * 3;
+          let dx = dustMotePos[idx] - anchorX;
+          let dz = dustMotePos[idx + 2] - anchorZ;
+          if (dx > halfSpan) dustMotePos[idx] -= dustSpan;
+          else if (dx < -halfSpan) dustMotePos[idx] += dustSpan;
+          if (dz > halfSpan) dustMotePos[idx + 2] -= dustSpan;
+          else if (dz < -halfSpan) dustMotePos[idx + 2] += dustSpan;
+          dustMotePos[idx + 1] = anchorY + (((i * 19) % 24) - 12);
+        }
+        spaceDustPosAttr.needsUpdate = true;
       }
-      spaceDustPosAttr.needsUpdate = true;
     } else {
       spaceDustPoints.visible = Boolean(cameraPos);
     }
@@ -928,10 +978,11 @@ export function createVfxSystem(scene) {
       return outVec;
     }
     const amp = shakeIntensity * shakeIntensity * 1.45;
+    const p = shakeSeed;
     outVec.set(
-      (Math.sin(elapsed * 58) + Math.cos(elapsed * 41)) * 0.5 * amp,
-      Math.sin(elapsed * 67) * 0.4 * amp,
-      (Math.cos(elapsed * 53) - Math.sin(elapsed * 37)) * 0.5 * amp
+      (Math.sin(elapsed * 58 + p) + Math.cos(elapsed * 41 - p * 0.7)) * 0.5 * amp,
+      Math.sin(elapsed * 67 + p * 1.3) * 0.4 * amp,
+      (Math.cos(elapsed * 53 + p * 0.5) - Math.sin(elapsed * 37 + p)) * 0.5 * amp
     );
     return outVec;
   }
