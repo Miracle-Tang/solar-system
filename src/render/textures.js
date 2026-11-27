@@ -4,6 +4,9 @@ import { TAU, clamp, lerp, mulberry32 } from '../core/math.js';
 const textureCache = new Map();
 let cachedSoftParticle = null;
 let cachedNebulaSky = null;
+let cachedShipHull = null;
+let cachedAsteroidTex = null;
+let cachedIceTex = null;
 const glowCache = new Map();
 const lonTrigCache = new Map();
 
@@ -634,9 +637,12 @@ function generateCrateredBodyTextures({
   polarCaps = false,
   brightCraters = false,
   marineris = false,
+  occatorSpot = false,
+  width = 768,
+  height = 384,
 }) {
-  const w = 512;
-  const h = 256;
+  const w = width;
+  const h = height;
   const albedoCanvas = createCanvas(w, h);
   const bumpCanvas = createCanvas(w, h);
   const aCtx = albedoCanvas.getContext('2d');
@@ -711,6 +717,20 @@ function generateCrateredBodyTextures({
         mixRGBScalar(rgb, 246, 248, 252, cap);
       }
 
+      // Ceres bright Occator Crater salt faculae (Cerealia & Vinalia Faculae)
+      if (occatorSpot) {
+        let dLon = lon - 2.45;
+        if (dLon > Math.PI) dLon -= TAU;
+        if (dLon < -Math.PI) dLon += TAU;
+        const dLat = sy - 0.34;
+        const d = Math.hypot(dLon * 0.85, dLat);
+        if (d < 0.14) {
+          const rim = smoothstep(0.14, 0.08, d);
+          const core = smoothstep(0.065, 0.015, d);
+          mixRGBScalar(rgb, 232, 240, 248, rim * 0.45 + core * 0.92);
+        }
+      }
+
       aImg.data[idx] = Math.round(clamp(rgb[0], 0, 255));
       aImg.data[idx + 1] = Math.round(clamp(rgb[1], 0, 255));
       aImg.data[idx + 2] = Math.round(clamp(rgb[2], 0, 255));
@@ -734,15 +754,18 @@ function generateCrateredBodyTextures({
 }
 
 function generateVenusTextures() {
-  const w = 512;
-  const h = 256;
+  const w = 1024;
+  const h = 512;
   const canvas = createCanvas(w, h);
+  const bumpCanvas = createCanvas(w, h);
   const ctx = canvas.getContext('2d');
+  const bCtx = bumpCanvas.getContext('2d');
   const img = ctx.createImageData(w, h);
+  const bImg = bCtx.createImageData(w, h);
 
-  const cream = [248, 224, 158];
+  const cream = [250, 228, 166];
   const gold = [226, 174, 88];
-  const amber = [184, 120, 48];
+  const amber = [178, 114, 44];
   const rgb = [0, 0, 0];
   const { lon: lonArr } = getLonTrig(w);
 
@@ -761,29 +784,40 @@ function generateVenusTextures() {
 
       const w1 = fbm3D(sx * 2.5, sy * 6.0, sz * 2.5, 4, 3101);
       const w2 = fbm3D(sx * 5.2 + w1, sy * 11.0, sz * 5.2 - w1, 4, 3187);
+      const fine = fbm3D(sx * 12.0, sy * 22.0, sz * 12.0, 3, 3251);
       mixRGBTo(rgb, amber, gold, smoothstep(0.25, 0.65, w1));
-      mixRGBScalar(rgb, cream[0], cream[1], cream[2], smoothstep(0.42, 0.82, w2));
+      mixRGBScalar(rgb, cream[0], cream[1], cream[2], smoothstep(0.42, 0.84, w2 * 0.78 + fine * 0.22));
 
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);
       img.data[idx + 2] = Math.round(rgb[2]);
       img.data[idx + 3] = 255;
+
+      const bv = Math.round(clamp(128 + (w2 - 0.5) * 38 + (fine - 0.5) * 18, 0, 255));
+      bImg.data[idx] = bv;
+      bImg.data[idx + 1] = bv;
+      bImg.data[idx + 2] = bv;
+      bImg.data[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
-  return { map: toTexture(canvas, { srgb: true, repeat: true }) };
+  bCtx.putImageData(bImg, 0, 0);
+  return {
+    map: toTexture(canvas, { srgb: true, repeat: true }),
+    bumpMap: toTexture(bumpCanvas, { srgb: false, repeat: true }),
+  };
 }
 
 function generateUranusTextures() {
-  const w = 512;
-  const h = 256;
+  const w = 768;
+  const h = 384;
   const canvas = createCanvas(w, h);
   const ctx = canvas.getContext('2d');
   const img = ctx.createImageData(w, h);
 
   const rgb = [0, 0, 0];
-  const uLow = [112, 206, 218];
-  const uHigh = [168, 236, 240];
+  const uLow = [102, 198, 214];
+  const uHigh = [174, 240, 244];
   const { cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
@@ -791,17 +825,19 @@ function generateUranusTextures() {
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
-    const band = Math.sin(sy * 9.0) * 0.5 + 0.5;
-    const polar = smoothstep(0.55, 0.96, sy);
+    const band = Math.sin(sy * 12.0) * 0.5 + 0.5;
+    const collar = expBand(sy - 0.62, 0.14);
+    const polar = smoothstep(0.58, 0.96, sy);
     for (let x = 0; x < w; x++) {
       const sx = cosLon[x] * sinLat;
       const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
-      const haze = fbm3D(sx * 2.2, sy * 5.0, sz * 2.2, 3, 4109);
-      mixRGBTo(rgb, uLow, uHigh, band * 0.45 + haze * 0.55);
-      // Bright polar methane hood
-      mixRGBScalar(rgb, 212, 248, 250, polar * 0.48);
+      const haze = fbm3D(sx * 2.4, sy * 6.5, sz * 2.4, 3, 4109);
+      const streak = fbm3D(sx * 5.2, sy * 14.0, sz * 5.2, 3, 4159);
+      mixRGBTo(rgb, uLow, uHigh, band * 0.48 + haze * 0.38 + streak * 0.14);
+      // Bright polar methane hood & crisp bright collar
+      mixRGBScalar(rgb, 216, 250, 252, polar * 0.55 + collar * 0.25);
 
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);
@@ -811,28 +847,28 @@ function generateUranusTextures() {
   }
   ctx.putImageData(img, 0, 0);
 
-  // Subtle delicate Uranus rings
-  const rw = 512;
+  // Delicate Uranus rings (epsilon ring brighter + multiple sharp narrow ringlets)
+  const rw = 768;
   const rh = 16;
   const rCanvas = createCanvas(rw, rh);
   const rCtx = rCanvas.getContext('2d');
   const rImg = rCtx.createImageData(rw, rh);
-  const ringPositions = [0.22, 0.36, 0.48, 0.64, 0.82, 0.88];
+  const ringPositions = [0.18, 0.28, 0.38, 0.49, 0.63, 0.78, 0.87];
   for (let x = 0; x < rw; x++) {
     const t = x / (rw - 1);
     let a = 0;
     for (let i = 0; i < ringPositions.length; i++) {
       const d = Math.abs(t - ringPositions[i]);
-      const width = i === 5 ? 0.025 : 0.012;
+      const width = i === 6 ? 0.026 : 0.011;
       if (d < width) {
-        a = Math.max(a, (1 - d / width) * (i === 5 ? 0.55 : 0.28));
+        a = Math.max(a, (1 - d / width) * (i === 6 ? 0.68 : 0.34));
       }
     }
     for (let y = 0; y < rh; y++) {
       const idx = (y * rw + x) * 4;
-      rImg.data[idx] = 178;
-      rImg.data[idx + 1] = 224;
-      rImg.data[idx + 2] = 236;
+      rImg.data[idx] = 186;
+      rImg.data[idx + 1] = 230;
+      rImg.data[idx + 2] = 242;
       rImg.data[idx + 3] = Math.round(a * 255);
     }
   }
@@ -844,18 +880,25 @@ function generateUranusTextures() {
   };
 }
 
+function expBand(d, w) {
+  return Math.exp(-(d * d) / (w * w));
+}
+
 function generateNeptuneTextures() {
-  const w = 512;
-  const h = 256;
+  const w = 1024;
+  const h = 512;
   const canvas = createCanvas(w, h);
+  const bumpCanvas = createCanvas(w, h);
   const ctx = canvas.getContext('2d');
+  const bCtx = bumpCanvas.getContext('2d');
   const img = ctx.createImageData(w, h);
+  const bImg = bCtx.createImageData(w, h);
 
   const spotLon = 0.42 * TAU;
   const spotLat = -0.34;
   const rgb = [0, 0, 0];
-  const nepDark = [26, 62, 162];
-  const nepLight = [58, 126, 232];
+  const nepDark = [22, 56, 158];
+  const nepLight = [64, 134, 240];
   const { lon: lonArr, cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
@@ -863,21 +906,21 @@ function generateNeptuneTextures() {
     const lat = v * Math.PI;
     const sinLat = Math.sin(lat);
     const sy = Math.cos(lat);
-    const latFade = smoothstep(0.8, 0.15, Math.abs(sy));
+    const latFade = smoothstep(0.82, 0.14, Math.abs(sy));
     for (let x = 0; x < w; x++) {
       const lon = lonArr[x];
       const sx = cosLon[x] * sinLat;
       const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
-      const wind = fbm3D(sx * 3.0, sy * 10.0, sz * 3.0, 4, 5107);
-      const streak = fbm3D(sx * 6.5, sy * 20.0, sz * 6.5, 3, 5209);
-      const band = Math.sin(sy * 12.0 + wind * 2.2) * 0.5 + 0.5;
-      mixRGBTo(rgb, nepDark, nepLight, band * 0.55 + wind * 0.45);
+      const wind = fbm3D(sx * 3.0, sy * 11.0, sz * 3.0, 4, 5107);
+      const streak = fbm3D(sx * 7.5, sy * 24.0, sz * 7.5, 3, 5209);
+      const band = Math.sin(sy * 13.0 + wind * 2.4) * 0.5 + 0.5;
+      mixRGBTo(rgb, nepDark, nepLight, band * 0.54 + wind * 0.46);
 
       // Bright high-altitude white methane cirrus streaks
-      const cirrus = smoothstep(0.68, 0.85, streak) * latFade;
-      mixRGBScalar(rgb, 218, 240, 255, cirrus * 0.65);
+      const cirrus = smoothstep(0.65, 0.84, streak) * latFade;
+      mixRGBScalar(rgb, 224, 244, 255, cirrus * 0.72);
 
       // Great Dark Spot
       let dLon = lon - spotLon;
@@ -887,25 +930,34 @@ function generateNeptuneTextures() {
       const dy = (sy - spotLat) / 0.11;
       const gd = Math.sqrt(dx * dx + dy * dy);
       if (gd < 1.0) {
-        mixRGBScalar(rgb, 14, 28, 86, smoothstep(1.0, 0.25, gd) * 0.85);
+        mixRGBScalar(rgb, 12, 24, 82, smoothstep(1.0, 0.25, gd) * 0.88);
       } else if (gd < 1.32 && dy < 0.2) {
-        // White companion cloud at rim
-        mixRGBScalar(rgb, 224, 242, 255, smoothstep(1.32, 1.0, gd) * 0.55);
+        mixRGBScalar(rgb, 232, 246, 255, smoothstep(1.32, 1.0, gd) * 0.62);
       }
 
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);
       img.data[idx + 2] = Math.round(rgb[2]);
       img.data[idx + 3] = 255;
+
+      const bv = Math.round(clamp(128 + cirrus * 44 + (wind - 0.5) * 26, 0, 255));
+      bImg.data[idx] = bv;
+      bImg.data[idx + 1] = bv;
+      bImg.data[idx + 2] = bv;
+      bImg.data[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
-  return { map: toTexture(canvas, { srgb: true, repeat: true }) };
+  bCtx.putImageData(bImg, 0, 0);
+  return {
+    map: toTexture(canvas, { srgb: true, repeat: true }),
+    bumpMap: toTexture(bumpCanvas, { srgb: false, repeat: true }),
+  };
 }
 
 function generatePlutoTextures() {
-  const w = 512;
-  const h = 256;
+  const w = 1024;
+  const h = 512;
   const canvas = createCanvas(w, h);
   const bumpCanvas = createCanvas(w, h);
   const ctx = canvas.getContext('2d');
@@ -913,12 +965,12 @@ function generatePlutoTextures() {
   const img = ctx.createImageData(w, h);
   const bImg = bCtx.createImageData(w, h);
 
-  const craters = makeCraters(6011, 40, 0.04, 0.16);
+  const craters = makeCraters(6011, 56, 0.032, 0.15);
   const rowCraters = [];
   const craterOut = { height: 0, ejecta: 0 };
   const rgb = [0, 0, 0];
-  const plutoLight = [212, 194, 172];
-  const plutoDark = [116, 68, 52];
+  const plutoLight = [216, 198, 176];
+  const plutoDark = [110, 62, 48];
   const { lon: lonArr, cosLon, sinLon } = getLonTrig(w);
   const heartLon = 0.5 * TAU;
 
@@ -935,32 +987,35 @@ function generatePlutoTextures() {
       const idx = (y * w + x) * 4;
 
       const n = fbm3D(sx * 3.0, sy * 3.0, sz * 3.0, 4, 6037);
+      const fine = fbm3D(sx * 11.0, sy * 11.0, sz * 11.0, 3, 6101);
       sampleCraters(sx, sy, sz, rowCraters, craterOut);
       const cH = craterOut.height;
       // Tholin reddish-brown equatorial dark belt (Cthulhu Macula)
       const macula = smoothstep(0.55, 0.1, Math.abs(sy + 0.12)) * smoothstep(0.32, 0.68, n);
-      mixRGBTo(rgb, plutoLight, plutoDark, macula * 0.85);
-      mixRGBScalar(rgb, 232, 220, 206, smoothstep(0.6, 0.9, n) * 0.45);
+      mixRGBTo(rgb, plutoLight, plutoDark, macula * 0.88);
+      mixRGBScalar(rgb, 234, 222, 208, smoothstep(0.58, 0.9, n * 0.7 + fine * 0.3) * 0.45);
 
-      // Iconic heart-shaped Tombaugh Regio ice plain!
+      // Iconic heart-shaped Tombaugh Regio ice plain with polygonal nitrogen-ice convection texture!
       let dLon = lon - heartLon;
       if (dLon > Math.PI) dLon -= TAU;
       if (dLon < -Math.PI) dLon += TAU;
       const hx = dLon / 0.36;
       const hy = (sy - 0.06) / 0.30;
-      // Implicit heart curve: (x^2 + y^2 - 1)^3 - x^2 * y^3 <= 0
       const a = hx * hx + hy * hy - 0.72;
       const heartVal = a * a * a - hx * hx * hy * hy * hy * 1.45;
-      const heartMask = smoothstep(0.08, -0.06, heartVal);
+      const heartEdgeNoise = (fine - 0.5) * 0.08;
+      const heartMask = smoothstep(0.08, -0.06, heartVal + heartEdgeNoise);
 
-      mixRGBScalar(rgb, 246, 240, 232, heartMask * 0.92);
+      const iceCell = ridged3D(sx * 18.0, sy * 18.0, sz * 18.0, 2, 6221);
+      const nitrogenTone = 236 + iceCell * 18;
+      mixRGBScalar(rgb, nitrogenTone, nitrogenTone - 4, nitrogenTone - 12, heartMask * 0.94);
 
       img.data[idx] = Math.round(clamp(rgb[0], 0, 255));
       img.data[idx + 1] = Math.round(clamp(rgb[1], 0, 255));
       img.data[idx + 2] = Math.round(clamp(rgb[2], 0, 255));
       img.data[idx + 3] = 255;
 
-      const bv = Math.round(clamp(128 + (n - 0.5) * 40 + cH * 65 * (1 - heartMask), 0, 255));
+      const bv = Math.round(clamp(128 + (n - 0.5) * 40 + (fine - 0.5) * 20 + cH * 65 * (1 - heartMask), 0, 255));
       bImg.data[idx] = bv;
       bImg.data[idx + 1] = bv;
       bImg.data[idx + 2] = bv;
@@ -1166,8 +1221,8 @@ function generateGanymedeTextures() {
 }
 
 function generateTitanTextures() {
-  const w = 512;
-  const h = 256;
+  const w = 768;
+  const h = 384;
   const canvas = createCanvas(w, h);
   const bumpCanvas = createCanvas(w, h);
   const ctx = canvas.getContext('2d');
@@ -1375,20 +1430,35 @@ export function getBodyTextures(bodyId) {
     case 'mercury':
       result = generateCrateredBodyTextures({
         seed: 1009,
-        baseLight: [164, 158, 150],
-        baseDark: [96, 92, 88],
-        craterCount: 110,
+        baseLight: [168, 162, 154],
+        baseDark: [92, 88, 84],
+        craterCount: 120,
+        width: 768,
+        height: 384,
       });
       break;
     case 'mars':
       result = generateCrateredBodyTextures({
         seed: 2003,
-        baseLight: [224, 126, 76],
-        baseDark: [122, 54, 34],
-        accentColor: [238, 156, 98],
-        craterCount: 68,
+        baseLight: [226, 128, 76],
+        baseDark: [118, 50, 32],
+        accentColor: [240, 158, 100],
+        craterCount: 78,
         polarCaps: true,
         marineris: true,
+        width: 1024,
+        height: 512,
+      });
+      break;
+    case 'ceres':
+      result = generateCrateredBodyTextures({
+        seed: 4519,
+        baseLight: [150, 148, 144],
+        baseDark: [82, 80, 78],
+        craterCount: 95,
+        occatorSpot: true,
+        width: 512,
+        height: 256,
       });
       break;
     case 'venus':
@@ -1547,6 +1617,85 @@ export function getNebulaSkyTexture() {
   return cachedNebulaSky;
 }
 
+export function getShipHullTexture() {
+  if (cachedShipHull) return cachedShipHull;
+  const w = 256;
+  const h = 256;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#eef3fa';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle brushed aerospace panel seams & rivet micro-grid
+  ctx.strokeStyle = 'rgba(130, 155, 195, 0.34)';
+  ctx.lineWidth = 2;
+  for (let i = 32; i < w; i += 64) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, h);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(w, i);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 1;
+  for (let i = 34; i < w; i += 64) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, h);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(180, 200, 232, 0.22)';
+  ctx.fillRect(32, 32, 64, 64);
+  ctx.fillRect(160, 160, 64, 64);
+
+  cachedShipHull = toTexture(canvas, { srgb: true, repeat: true });
+  return cachedShipHull;
+}
+
+export function getHazardSurfaceTexture(kind = 'rock') {
+  if (kind === 'ice' && cachedIceTex) return cachedIceTex;
+  if (kind !== 'ice' && cachedAsteroidTex) return cachedAsteroidTex;
+
+  const w = 128;
+  const h = 128;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  const isIce = kind === 'ice';
+  const seed = isIce ? 9811 : 9721;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const nx = Math.cos((x / w) * TAU);
+      const nz = Math.sin((x / w) * TAU);
+      const ny = (y / h) * 2 - 1;
+      const n = fbm3D(nx * 2.8, ny * 2.8, nz * 2.8, 3, seed);
+      const ridge = ridged3D(nx * 5.2, ny * 5.2, nz * 5.2, 2, seed + 29);
+      if (isIce) {
+        const bright = 0.65 + n * 0.25 + ridge * 0.2;
+        img.data[idx] = Math.round(clamp(165 * bright, 0, 255));
+        img.data[idx + 1] = Math.round(clamp(225 * bright, 0, 255));
+        img.data[idx + 2] = Math.round(clamp(250 * bright, 0, 255));
+      } else {
+        const tone = 0.48 + n * 0.36 + ridge * 0.16;
+        img.data[idx] = Math.round(clamp(168 * tone, 0, 255));
+        img.data[idx + 1] = Math.round(clamp(142 * tone, 0, 255));
+        img.data[idx + 2] = Math.round(clamp(124 * tone, 0, 255));
+      }
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = toTexture(canvas, { srgb: true, repeat: true, anisotropy: 2 });
+  if (isIce) cachedIceTex = tex;
+  else cachedAsteroidTex = tex;
+  return tex;
+}
+
 export function disposeAllCachedTextures() {
   for (const set of textureCache.values()) {
     for (const tex of Object.values(set)) {
@@ -1559,6 +1708,18 @@ export function disposeAllCachedTextures() {
   }
   glowCache.clear();
   cachedSoftParticle = null;
+  if (cachedShipHull) {
+    cachedShipHull.dispose();
+    cachedShipHull = null;
+  }
+  if (cachedAsteroidTex) {
+    cachedAsteroidTex.dispose();
+    cachedAsteroidTex = null;
+  }
+  if (cachedIceTex) {
+    cachedIceTex.dispose();
+    cachedIceTex = null;
+  }
   if (cachedNebulaSky) {
     cachedNebulaSky.dispose();
     cachedNebulaSky = null;

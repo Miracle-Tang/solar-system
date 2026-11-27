@@ -90,7 +90,15 @@
             <button id="titleCodexBtn" type="button" class="btn btn-glass">
               <span class="btn-icon" aria-hidden="true">✦</span>
               <span>深空档案</span>
-              <span class="pill-counter" id="titleCodexBadge">0/30</span>
+              <span class="pill-counter" id="titleCodexBadge">0/31</span>
+            </button>
+            <button id="titleObservatoryBtn" type="button" class="btn btn-glass">
+              <span class="btn-icon" aria-hidden="true">✧</span>
+              <span>自由漫游</span>
+            </button>
+            <button id="titleHangarBtn" type="button" class="btn btn-glass">
+              <span class="btn-icon" aria-hidden="true">❖</span>
+              <span>机库涂装</span>
             </button>
             <button id="titleHelpBtn" type="button" class="btn btn-ghost">
               <span class="btn-icon" aria-hidden="true">⌨</span>
@@ -149,8 +157,9 @@
           </div>
           <button id="mapCodexBtn" type="button" class="btn btn-glass btn-sm">
             <span>✦ 深空档案</span>
-            <span class="pill-counter" id="mapCodexBadge">0/30</span>
+            <span class="pill-counter" id="mapCodexBadge">0/31</span>
           </button>
+          <button id="mapHangarBtn" type="button" class="btn btn-glass btn-sm" title="机库涂装与改装">❖ 机库</button>
           <button id="mapSettingsBtn" type="button" class="btn btn-ghost btn-icon-only" aria-label="系统设置" title="系统设置">⚙</button>
         </div>
       </header>
@@ -168,8 +177,25 @@
       <div class="map-stage-wrap">
         <div class="orbital-track-bg" aria-hidden="true"></div>
         <div id="mapLevelGrid" class="map-level-grid" role="list" aria-label="十二大星域关卡"></div>
+        <button id="mapExCard" type="button" class="ex-stage-card glass-panel" hidden>
+          <div class="ex-stage-badge">EX · BONUS ODYSSEY</div>
+          <div class="ex-stage-main">
+            <div>
+              <strong>13 · 太阳系大巡礼 · 日球层顶</strong>
+              <span id="mapExSub">多星连环引力弹弓接力挑战</span>
+            </div>
+            <span class="ex-stage-meta num" id="mapExMeta">尚未挑战</span>
+          </div>
+        </button>
       </div>
     </div>
+
+    <aside id="mapStageShowcase" class="map-showcase-badge glass-panel" aria-hidden="true">
+      <div class="eyebrow" id="mapShowcaseEyebrow">LIVE 3D TELEMETRY</div>
+      <h3 id="mapShowcaseName">地球</h3>
+      <p id="mapShowcaseDesc">1.00 AU · 直径 12,742 km</p>
+      <button id="mapPhotoBtn" type="button" class="btn btn-ghost btn-sm">📷 壁纸取景 <kbd class="kbd-inline">H</kbd></button>
+    </aside>
   </section>
 
   <!-- =========================================================
@@ -275,6 +301,9 @@
           <span class="hud-tool-icon" aria-hidden="true">⌖</span>
           <span class="hud-tool-text" id="hudViewLabel">追踪</span>
         </button>
+        <button id="hudPhotoBtn" type="button" class="hud-tool-btn" title="摄影壁纸模式 (H)" aria-label="进入摄影壁纸模式">
+          <span class="hud-tool-icon" aria-hidden="true">📷</span>
+        </button>
         <button id="hudSoundBtn" type="button" class="hud-tool-btn" title="声音开关" aria-label="切换声音" aria-pressed="true">
           <span class="hud-tool-icon" id="hudSoundIcon" aria-hidden="true">♪</span>
         </button>
@@ -316,6 +345,16 @@
           <div class="energy-track" id="hudEnergyTrack">
             <div class="energy-fill" id="hudEnergyBar" style="width: 100%"></div>
             <span class="energy-threshold" title="冲刺最低能量 35%" aria-hidden="true"></span>
+          </div>
+        </div>
+
+        <div class="gauge-row" id="hudThermalRow" hidden>
+          <div class="gauge-header">
+            <span class="gauge-label">日照热负荷</span>
+            <span class="gauge-val num" id="hudThermalVal">0%</span>
+          </div>
+          <div class="energy-track">
+            <div class="thermal-fill" id="hudThermalBar" style="width: 0%"></div>
           </div>
         </div>
 
@@ -389,6 +428,10 @@
         <div class="modal-dual-row">
           <button id="pauseCodexBtn" type="button" class="btn btn-glass">✦ 深空档案</button>
           <button id="pauseSettingsBtn" type="button" class="btn btn-glass">⚙ 设置</button>
+        </div>
+        <div class="modal-dual-row">
+          <button id="pausePhotoBtn" type="button" class="btn btn-glass">📷 摄影壁纸 <kbd class="kbd-inline">H</kbd></button>
+          <button id="pauseHangarBtn" type="button" class="btn btn-glass">❖ 机库涂装</button>
         </div>
         <div class="modal-dual-row">
           <button id="pauseMapBtn" type="button" class="btn btn-ghost">返回星图</button>
@@ -472,7 +515,7 @@
         <div class="codex-header-right">
           <span id="codexCompleteBadge" class="codex-complete-badge" hidden>★ 全太阳系测绘完成</span>
           <div class="codex-progress-wrap">
-            <span class="num" id="codexCountText">已解锁 0 / 30</span>
+            <span class="num" id="codexCountText">已解锁 0 / 31</span>
             <div class="progress-track progress-track-sm">
               <div class="progress-fill progress-violet" id="codexProgressBar" style="width: 0%"></div>
             </div>
@@ -482,8 +525,8 @@
       </header>
 
       <div class="codex-tabs" role="tablist" aria-label="档案分类">
-        <button type="button" class="codex-tab active" role="tab" aria-selected="true" data-codex-tab="all">全部 <span class="tab-count num" id="codexCountAll">30</span></button>
-        <button type="button" class="codex-tab" role="tab" aria-selected="false" data-codex-tab="body">星体档案 <span class="tab-count num" id="codexCountBodies">18</span></button>
+        <button type="button" class="codex-tab active" role="tab" aria-selected="true" data-codex-tab="all">全部 <span class="tab-count num" id="codexCountAll">31</span></button>
+        <button type="button" class="codex-tab" role="tab" aria-selected="false" data-codex-tab="body">星体档案 <span class="tab-count num" id="codexCountBodies">19</span></button>
         <button type="button" class="codex-tab" role="tab" aria-selected="false" data-codex-tab="probe">历史探测器彩蛋 <span class="tab-count num" id="codexCountProbes">12</span></button>
       </div>
 
@@ -550,6 +593,14 @@
 
         <label class="setting-row">
           <div class="setting-info">
+            <strong>显示历史最佳幽灵航迹</strong>
+            <span>重飞关卡时在 3D 空间投影你最快的通关路线虚影</span>
+          </div>
+          <input type="checkbox" id="setShowGhost" class="space-switch" checked>
+        </label>
+
+        <label class="setting-row">
+          <div class="setting-info">
             <strong id="playtestLabel">本地试玩记录</strong>
             <span id="playtestHint">从下一次起飞开始记录。关闭页面前可下载航行与帧时间数据。</span>
           </div>
@@ -607,6 +658,95 @@
             <p>每一关偏航处都潜伏着 1 枚真实历史探测器残影，雷达会显示紫金脉冲，飞近按 Space 即可解锁专属彩蛋！</p>
           </div>
         </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- =========================================================
+       8. PHOTO / WALLPAPER MODE OVERLAY
+       ========================================================= -->
+  <section id="photoScreen" class="photo-overlay" hidden aria-label="摄影壁纸模式">
+    <div id="photoLetterboxTop" class="photo-letterbox photo-letterbox-top" hidden aria-hidden="true"></div>
+    <div id="photoLetterboxBottom" class="photo-letterbox photo-letterbox-bottom" hidden aria-hidden="true"></div>
+
+    <div id="photoToolbar" class="photo-toolbar glass-panel">
+      <div class="photo-group">
+        <span class="eyebrow">PHOTO MODE</span>
+        <span class="photo-hint">拖拽环绕 · 滚轮缩放</span>
+      </div>
+
+      <div class="photo-group" role="group" aria-label="时间流速">
+        <button type="button" class="photo-chip active" data-photo-speed="0">0x 静止</button>
+        <button type="button" class="photo-chip" data-photo-speed="0.25">0.25x</button>
+        <button type="button" class="photo-chip" data-photo-speed="1">1x</button>
+      </div>
+
+      <label class="photo-fov-wrap">
+        <span>焦距 FOV</span>
+        <input type="range" id="photoFovInput" min="28" max="72" step="1" value="45" aria-label="摄影焦距 FOV">
+      </label>
+
+      <div class="photo-group">
+        <button type="button" id="photoCinemaBtn" class="photo-chip">2.39:1 画幅</button>
+        <button type="button" id="photoHideUiBtn" class="photo-chip">纯净画面</button>
+        <button type="button" id="photoResetBtn" class="photo-chip">重置机位</button>
+        <button type="button" id="photoSaveBtn" class="btn btn-primary btn-sm">导出高清壁纸 PNG</button>
+        <button type="button" id="photoExitBtn" class="btn btn-ghost btn-sm">退出 <kbd class="kbd-inline">H</kbd></button>
+      </div>
+    </div>
+
+    <button type="button" id="photoRevealUiBtn" class="photo-reveal-pill glass-panel" hidden>显示工具栏 / 按 H 退出</button>
+  </section>
+
+  <!-- =========================================================
+       9. OBSERVATORY FREE ROAM OVERLAY
+       ========================================================= -->
+  <section id="observatoryScreen" class="observatory-overlay" hidden aria-label="太阳系自由漫游天文台">
+    <header class="observatory-top glass-panel">
+      <button type="button" id="obsBackBtn" class="btn btn-ghost btn-sm">← 返回主界面</button>
+      <div class="obs-body-info">
+        <span class="eyebrow">SOLAR OBSERVATORY · FREE ROAM</span>
+        <strong id="obsBodyTitle">地球 · EARTH</strong>
+        <span id="obsBodyMeta">1.00 AU · 直径 12,742 km</span>
+      </div>
+      <div class="obs-controls">
+        <div class="obs-speed-pills" role="group" aria-label="天文台时间流速">
+          <button type="button" class="photo-chip" data-obs-speed="0">0x</button>
+          <button type="button" class="photo-chip active" data-obs-speed="1">1x</button>
+          <button type="button" class="photo-chip" data-obs-speed="10">10x</button>
+          <button type="button" class="photo-chip" data-obs-speed="50">50x</button>
+        </div>
+        <button type="button" id="obsPilotToggleBtn" class="btn btn-glass btn-sm">切换：自由驾驶</button>
+        <button type="button" id="obsPhotoBtn" class="btn btn-primary btn-sm">📷 摄影壁纸 <kbd class="kbd-inline">H</kbd></button>
+      </div>
+    </header>
+
+    <div id="observatoryBodyStrip" class="observatory-strip glass-panel" role="list" aria-label="太阳系 19 大天体快速跃迁"></div>
+  </section>
+
+  <!-- =========================================================
+       10. HANGAR DIALOG (UNLOCKABLE SKINS & MODULES)
+       ========================================================= -->
+  <dialog id="hangarDialog" class="space-dialog hangar-dialog" aria-labelledby="hangarTitle">
+    <div class="dialog-frame">
+      <header class="dialog-header">
+        <div>
+          <div class="eyebrow">SHIPYARD HANGAR · LIVERY &amp; MODULES</div>
+          <h2 id="hangarTitle">领航艇机库 · 涂装与改装</h2>
+        </div>
+        <button type="button" class="dialog-close-btn" data-close-dialog aria-label="关闭机库">×</button>
+      </header>
+
+      <div class="hangar-body">
+        <section class="hangar-section">
+          <div class="eyebrow">机身涂装与等离子尾焰 · HULL LIVERY</div>
+          <div id="hangarSkinGrid" class="hangar-grid" role="radiogroup" aria-label="飞船涂装选择"></div>
+        </section>
+
+        <section class="hangar-section">
+          <div class="eyebrow">轻量化航行模组 · FLIGHT MODULE</div>
+          <div id="hangarModuleGrid" class="hangar-grid" role="radiogroup" aria-label="航行模组选择"></div>
+        </section>
       </div>
     </div>
   </dialog>

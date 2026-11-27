@@ -36,6 +36,7 @@ const BODY_GRAVITY_MASS = {
   venus: 48,
   mars: 28,
   mercury: 16,
+  ceres: 10,
   pluto: 10,
   comet: 4,
   moon: 12,
@@ -97,6 +98,10 @@ export function createShipState(spawn = {}) {
     slingshotActive: false,
     slingshotCooldown: 0,
     inWindZone: false,
+    heat: 0,
+    inShadow: false,
+    inSlipstream: false,
+    slipstreamTimer: 0,
     alive: true,
   };
 }
@@ -125,52 +130,15 @@ function applyShieldDamage(ship, amount, source, events, noDamage) {
   return actual;
 }
 
-function computeGravityAccel(x, z, worldBodies, out) {
-  let ax = 0;
-  let az = 0;
-  const epsSq = SHIP_CONFIG.gravityEps * SHIP_CONFIG.gravityEps;
-
-  for (let i = 0; i < worldBodies.length; i++) {
-    const body = worldBodies[i];
-    const mass = getBodyGravityMass(body);
-    if (mass <= 0) continue;
-    const dx = body.x - x;
-    const dz = body.z - z;
-    const distSq = dx * dx + dz * dz;
-    const dist = Math.sqrt(distSq);
-    const bodySize = body.size || 2;
-    const influenceRadius = bodySize * 5.2 + 38;
-    if (dist > influenceRadius || dist < 1e-4) continue;
-
-    const t = clamp(1 - dist / influenceRadius, 0, 1);
-    const fade = t * t * (3 - 2 * t);
-    const rawAccel = (SHIP_CONFIG.gravityG * mass) / (distSq + epsSq);
-    const accel = Math.min(rawAccel * fade, SHIP_CONFIG.gravityMaxAccel);
-
-    ax += (dx / dist) * accel;
-    az += (dz / dist) * accel;
-  }
-
-  const totalMag = Math.hypot(ax, az);
-  if (totalMag > SHIP_CONFIG.gravityMaxAccel) {
-    const scale = SHIP_CONFIG.gravityMaxAccel / totalMag;
-    ax *= scale;
-    az *= scale;
-  }
-
-  out.ax = ax;
-  out.az = az;
-  return out;
-}
-
-export function computeGravityAt(x, z, worldBodies = []) {
+function accumulateGravity(x, z, worldBodies, out, trackStrongest = false) {
   let ax = 0;
   let az = 0;
   let strongestBody = null;
   let strongestAccel = 0;
   const epsSq = SHIP_CONFIG.gravityEps * SHIP_CONFIG.gravityEps;
 
-  for (const body of worldBodies) {
+  for (let i = 0; i < worldBodies.length; i++) {
+    const body = worldBodies[i];
     const mass = getBodyGravityMass(body);
     if (mass <= 0) continue;
     const dx = body.x - x;
@@ -192,7 +160,7 @@ export function computeGravityAt(x, z, worldBodies = []) {
     ax += nx * accel;
     az += nz * accel;
 
-    if (accel > strongestAccel) {
+    if (trackStrongest && accel > strongestAccel) {
       strongestAccel = accel;
       strongestBody = {
         id: body.id,
@@ -202,6 +170,7 @@ export function computeGravityAt(x, z, worldBodies = []) {
         y: body.y || 0,
         z: body.z,
         size: bodySize,
+        gravityMass: mass,
         dist,
         distance: dist,
         influenceRadius,
@@ -217,12 +186,22 @@ export function computeGravityAt(x, z, worldBodies = []) {
     az *= scale;
   }
 
-  return {
-    ax,
-    az,
-    nearestGravityBody: strongestBody,
-    gravityStrength: clamp(strongestAccel / 12, 0, 1),
-  };
+  out.ax = ax;
+  out.az = az;
+  if (trackStrongest) {
+    out.nearestGravityBody = strongestBody;
+    out.gravityStrength = clamp(strongestAccel / 12, 0, 1);
+  }
+  return out;
+}
+
+export function computeGravityAt(x, z, worldBodies = []) {
+  return accumulateGravity(x, z, worldBodies, {
+    ax: 0,
+    az: 0,
+    nearestGravityBody: null,
+    gravityStrength: 0,
+  }, true);
 }
 
 export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], hazards = [], options = {}) {
@@ -267,12 +246,13 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
   }
 
   // Energy recharge / deep-space drain
+  const energyRegenScale = Number.isFinite(options.energyRegenScale) ? options.energyRegenScale : 1;
   if (ship.dashTimer <= 0) {
     if (energyDrainPerSec > 0) {
       // Cold sectors suspend passive recharge. The drain stops at 15 energy.
       if (ship.energy > 15) ship.energy = Math.max(15, ship.energy - energyDrainPerSec * safeDt);
     } else {
-      ship.energy = clamp(ship.energy + SHIP_CONFIG.energyRegen * safeDt, 0, ship.maxEnergy);
+      ship.energy = clamp(ship.energy + SHIP_CONFIG.energyRegen * energyRegenScale * safeDt, 0, ship.maxEnergy);
     }
   }
 
@@ -356,10 +336,11 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
     ship.vz += grav.az * safeDt;
   }
 
-  // Detect natural gravity slingshot when curving fast through a strong gravity well
+  // Detect natural gravity slingshot when curving fast through a giant gravity well (mass >= 90)
   const preSlingshotSpeed = Math.hypot(ship.vx, ship.vz);
   let curvingInWell = false;
-  if (grav.nearestGravityBody && grav.gravityStrength > 0.35 && preSlingshotSpeed > 28) {
+  const nearMass = grav.nearestGravityBody?.gravityMass ?? getBodyGravityMass(grav.nearestGravityBody?.body);
+  if (grav.nearestGravityBody && nearMass >= 90 && grav.gravityStrength > 0.35 && preSlingshotSpeed > 28) {
     const rx = ship.x - grav.nearestGravityBody.x;
     const rz = ship.z - grav.nearestGravityBody.z;
     const rDist = Math.hypot(rx, rz) || 1;
@@ -390,6 +371,8 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
 
   // Environmental hazards & force fields
   ship.inWindZone = false;
+  ship.inSlipstream = false;
+  if (ship.slipstreamTimer > 0) ship.slipstreamTimer = Math.max(0, ship.slipstreamTimer - safeDt);
   for (const h of hazards) {
     if (!h) continue;
     if (h.type === 'wind') {
@@ -401,6 +384,27 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
         const falloff = clamp(1 - dist / ((h.radius || 22) * 1.15), 0.25, 1);
         ship.vx += (h.forceX || 0) * falloff * safeDt;
         ship.vz += (h.forceZ || 0) * falloff * safeDt;
+      }
+    } else if (h.type === 'slipstream') {
+      const anchor = h.anchorPos || { x: h.x, z: h.z };
+      const dx = ship.x - anchor.x;
+      const dz = ship.z - anchor.z;
+      const dist = Math.hypot(dx, dz);
+      const bandDist = Math.abs(dist - (h.orbitRadius || 19.4));
+      if (bandDist <= (h.halfWidth || 3.4) && dist > 1e-3) {
+        ship.inSlipstream = true;
+        const rx = dx / dist;
+        const rz = dz / dist;
+        const dir = h.direction >= 0 ? 1 : -1;
+        const tx = -rz * dir;
+        const tz = rx * dir;
+        const flowBoost = h.flowAccel || 16;
+        ship.vx += tx * flowBoost * safeDt;
+        ship.vz += tz * flowBoost * safeDt;
+        // Gentle centering pull toward the Cassini gap arc
+        const radialErr = (h.orbitRadius || 19.4) - dist;
+        ship.vx += rx * radialErr * 2.2 * safeDt;
+        ship.vz += rz * radialErr * 2.2 * safeDt;
       }
     } else if (h.type === 'heatwave' && h.active) {
       const dist = Math.hypot(ship.x - h.x, ship.z - h.z);
@@ -472,7 +476,7 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
       ? SHIP_CONFIG.dashSpeed
       : ship.boostTimer > 0
         ? ship.boostMaxSpeed
-        : ship.inWindZone
+        : ship.inWindZone || ship.inSlipstream
           ? SHIP_CONFIG.maxSpeed * 1.25
           : SHIP_CONFIG.maxSpeed;
   if (currentSpeed > speedCap) {
@@ -522,6 +526,39 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
     }
   }
 
+  // Optional thermal shadow mechanics (Mercury sunlit heat vs shadow corridor cooling)
+  if (options.thermal && options.thermal.anchorBody) {
+    const tb = options.thermal.anchorBody;
+    const sunDist = Math.hypot(tb.x, tb.z) || 1;
+    // Anti-sunward unit vector from anchor body away from Sun (0, 0)
+    const ax = tb.x / sunDist;
+    const az = tb.z / sunDist;
+    const relX = ship.x - tb.x;
+    const relZ = ship.z - tb.z;
+    const along = relX * ax + relZ * az;
+    const perp = Math.abs(relX * -az + relZ * ax);
+    const shadowHalfWidth = (tb.size || 2.6) + (options.thermal.shadowExtraWidth ?? 3.6);
+    const inShadow = along > 0 && perp <= shadowHalfWidth && Math.hypot(relX, relZ) <= (options.thermal.shadowLength ?? 36);
+    ship.inShadow = inShadow;
+    if (inShadow) {
+      ship.heat = Math.max(0, ship.heat - (options.thermal.shadowCoolRate ?? 34) * safeDt);
+    } else if (ship.dashTimer <= 0) {
+      const rate = (options.thermal.sunHeatRate ?? 9.5) * (along < 0 ? 1.15 : 0.72);
+      ship.heat = Math.min(100, ship.heat + rate * safeDt);
+      if (ship.heat >= 100) {
+        const dealt = applyShieldDamage(ship, 1, 'thermal_overload', events, noDamage);
+        damageTaken += dealt;
+        ship.heat = 42;
+        if (dealt > 0) {
+          events.push({ type: 'thermal_overload', x: ship.x, z: ship.z });
+        }
+      }
+    }
+  } else {
+    ship.heat = 0;
+    ship.inShadow = false;
+  }
+
   // The last step that uses warp movement also uses warp collision rules.
   ship.dashTimer = Math.max(0, ship.dashTimer - safeDt);
   ship.speed = Math.hypot(ship.vx, ship.vz);
@@ -552,7 +589,7 @@ export function computeTrajectoryPreview(ship, worldBodies = [], steps = 28, ste
   const gravOut = { ax: 0, az: 0 };
 
   for (let i = 0; i < steps; i++) {
-    computeGravityAccel(px, pz, worldBodies, gravOut);
+    accumulateGravity(px, pz, worldBodies, gravOut, false);
     vx = (vx + gravOut.ax * stepDt) * dragFactor;
     vz = (vz + gravOut.az * stepDt) * dragFactor;
     px += vx * stepDt;

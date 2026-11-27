@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { TAU, clamp } from '../core/math.js';
-import { createParticlePointMaterial, createPulseRingMaterial } from './shaders.js';
+import { createParticlePointMaterial, createPulseRingMaterial, createCometTailMaterial } from './shaders.js';
 
 const MAX_PARTICLES = 1500;
 const COMET_PARTICLES = 680;
 const RING_POOL_SIZE = 10;
 const SPEED_LINE_COUNT = 36;
+const SPACE_DUST_COUNT = 260;
+const COMET_RIBBON_SEGS = 28;
 
 /**
  * Zero-allocation object-pooled GPU VFX system:
@@ -115,6 +117,71 @@ export function createVfxSystem(scene) {
   const cometPoints = new THREE.Points(cometGeo, cometMat);
   cometPoints.frustumCulled = false;
   group.add(cometPoints);
+
+  // Dual continuous glowing comet tail ribbons (straight electric-cyan ion tail + curved golden dust tail)
+  function createCometRibbonMesh(colorHex, opacity, speed, freq) {
+    const pos = new Float32Array(COMET_RIBBON_SEGS * 2 * 3);
+    const uv = new Float32Array(COMET_RIBBON_SEGS * 2 * 2);
+    const indices = [];
+    for (let i = 0; i < COMET_RIBBON_SEGS; i++) {
+      const u = i / (COMET_RIBBON_SEGS - 1);
+      uv[i * 4] = u;
+      uv[i * 4 + 1] = 0;
+      uv[i * 4 + 2] = u;
+      uv[i * 4 + 3] = 1;
+      if (i < COMET_RIBBON_SEGS - 1) {
+        const a = i * 2;
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    const pAttr = new THREE.BufferAttribute(pos, 3);
+    pAttr.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', pAttr);
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setIndex(indices);
+    const m = createCometTailMaterial(colorHex, { opacity, speed, frequency: freq });
+    const mesh = new THREE.Mesh(g, m);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    group.add(mesh);
+    return { mesh, geo: g, mat: m, posAttr: pAttr, positions: pos };
+  }
+
+  const ionRibbon = createCometRibbonMesh(0x4be2ff, 0.56, 1.55, 5.0);
+  const dustRibbon = createCometRibbonMesh(0xffd288, 0.42, 0.85, 3.5);
+
+  // ---------------- 2b. 3D Parallax Space Dust Motes ----------------
+  const dustMotePos = new Float32Array(SPACE_DUST_COUNT * 3);
+  const dustMoteCol = new Float32Array(SPACE_DUST_COUNT * 3);
+  const dustMoteSize = new Float32Array(SPACE_DUST_COUNT);
+  const dustMoteAlpha = new Float32Array(SPACE_DUST_COUNT);
+  const dustSpan = 130;
+  for (let i = 0; i < SPACE_DUST_COUNT; i++) {
+    const h1 = Math.sin(i * 12.9898) * 43758.5453;
+    const h2 = Math.sin(i * 78.233) * 43758.5453;
+    const h3 = Math.sin(i * 45.164) * 43758.5453;
+    dustMotePos[i * 3] = (h1 - Math.floor(h1) - 0.5) * dustSpan;
+    dustMotePos[i * 3 + 1] = ((h2 - Math.floor(h2)) - 0.5) * 32;
+    dustMotePos[i * 3 + 2] = (h3 - Math.floor(h3) - 0.5) * dustSpan;
+    const warm = (i % 3) === 0;
+    dustMoteCol[i * 3] = warm ? 0.95 : 0.65;
+    dustMoteCol[i * 3 + 1] = warm ? 0.85 : 0.86;
+    dustMoteCol[i * 3 + 2] = warm ? 0.68 : 1.0;
+    dustMoteSize[i] = 1.0 + (i % 4) * 0.35;
+    dustMoteAlpha[i] = 0.22 + (i % 5) * 0.04;
+  }
+  const spaceDustGeo = new THREE.BufferGeometry();
+  const spaceDustPosAttr = new THREE.BufferAttribute(dustMotePos, 3);
+  spaceDustPosAttr.setUsage(THREE.DynamicDrawUsage);
+  spaceDustGeo.setAttribute('position', spaceDustPosAttr);
+  spaceDustGeo.setAttribute('aColor', new THREE.BufferAttribute(dustMoteCol, 3));
+  spaceDustGeo.setAttribute('aSize', new THREE.BufferAttribute(dustMoteSize, 1));
+  spaceDustGeo.setAttribute('aAlpha', new THREE.BufferAttribute(dustMoteAlpha, 1));
+  const spaceDustMat = createParticlePointMaterial();
+  const spaceDustPoints = new THREE.Points(spaceDustGeo, spaceDustMat);
+  spaceDustPoints.frustumCulled = false;
+  group.add(spaceDustPoints);
 
   let cometCursor = 0;
   let cometEmitAccum = 0;
@@ -500,12 +567,12 @@ export function createVfxSystem(scene) {
     }
   }
 
-  function emitMagnetTrail(fromX, fromZ, toX, toZ) {
+  function emitMagnetTrail(fromX, fromZ, toX, toZ, planeY = 0) {
     const dx = toX - fromX;
     const dz = toZ - fromZ;
     spawnParticle(
       fromX + (Math.random() - 0.5) * 0.4,
-      0.2,
+      planeY + 0.2,
       fromZ + (Math.random() - 0.5) * 0.4,
       dx * 2.2,
       (Math.random() - 0.5) * 1.2,
@@ -668,8 +735,14 @@ export function createVfxSystem(scene) {
         : 0;
       if (cameraPos && camDist > 430) {
         cometPoints.visible = false;
+        ionRibbon.mesh.visible = false;
+        dustRibbon.mesh.visible = false;
       } else {
         cometPoints.visible = true;
+        ionRibbon.mesh.visible = true;
+        dustRibbon.mesh.visible = true;
+        ionRibbon.mat.uniforms.uTime.value = elapsed;
+        dustRibbon.mat.uniforms.uTime.value = elapsed;
         const distSun = Math.hypot(cx, cy, cz) || 1;
         // Away-from-Sun unit vector
         const ax = cx / distSun;
@@ -697,6 +770,44 @@ export function createVfxSystem(scene) {
 
         // Stronger tail intensity closer to perihelion
         const intensity = clamp(1.35 - distSun / 360, 0.45, 1.35);
+
+        // Update continuous glowing dual comet tail ribbons
+        const ionLen = 48 * intensity;
+        const dustLen = 38 * intensity;
+        const perpX = -az;
+        const perpZ = ax;
+        const vMag = Math.hypot(cvx, cvz) || 1;
+        const lagX = -cvx / vMag;
+        const lagZ = -cvz / vMag;
+
+        for (let i = 0; i < COMET_RIBBON_SEGS; i++) {
+          const t = i / (COMET_RIBBON_SEGS - 1);
+          const halfW = 0.75 + t * 5.2;
+          const ix = cx + ax * (t * ionLen);
+          const iy = cy + ay * (t * ionLen);
+          const iz = cz + az * (t * ionLen);
+          const vi = i * 6;
+          ionRibbon.positions[vi] = ix + perpX * halfW;
+          ionRibbon.positions[vi + 1] = iy;
+          ionRibbon.positions[vi + 2] = iz + perpZ * halfW;
+          ionRibbon.positions[vi + 3] = ix - perpX * halfW;
+          ionRibbon.positions[vi + 4] = iy;
+          ionRibbon.positions[vi + 5] = iz - perpZ * halfW;
+
+          const curve = t * t * 14 * intensity;
+          const dxTail = cx + ax * (t * dustLen) + lagX * curve;
+          const dyTail = cy + ay * (t * dustLen);
+          const dzTail = cz + az * (t * dustLen) + lagZ * curve;
+          const dHalfW = 1.0 + t * 7.5;
+          dustRibbon.positions[vi] = dxTail + perpX * dHalfW;
+          dustRibbon.positions[vi + 1] = dyTail;
+          dustRibbon.positions[vi + 2] = dzTail + perpZ * dHalfW;
+          dustRibbon.positions[vi + 3] = dxTail - perpX * dHalfW;
+          dustRibbon.positions[vi + 4] = dyTail;
+          dustRibbon.positions[vi + 5] = dzTail - perpZ * dHalfW;
+        }
+        ionRibbon.posAttr.needsUpdate = true;
+        dustRibbon.posAttr.needsUpdate = true;
         cometEmitAccum += safeDt * 120 * intensity;
         const emitCount = Math.min(8, Math.floor(cometEmitAccum));
         cometEmitAccum -= emitCount;
@@ -783,7 +894,29 @@ export function createVfxSystem(scene) {
       slot.mat.uniforms.uProgress.value = u;
     }
 
-    // 5. Decay screen shake
+    // 5. Update 3D parallax space dust volume centered around active camera/ship
+    if (cameraPos && !reducedMotion) {
+      spaceDustPoints.visible = true;
+      const anchorX = ship ? ship.x : cameraPos.x;
+      const anchorY = ship ? (ship.y || 0) : 0;
+      const anchorZ = ship ? ship.z : cameraPos.z;
+      const halfSpan = dustSpan * 0.5;
+      for (let i = 0; i < SPACE_DUST_COUNT; i++) {
+        const idx = i * 3;
+        let dx = dustMotePos[idx] - anchorX;
+        let dz = dustMotePos[idx + 2] - anchorZ;
+        if (dx > halfSpan) dustMotePos[idx] -= dustSpan;
+        else if (dx < -halfSpan) dustMotePos[idx] += dustSpan;
+        if (dz > halfSpan) dustMotePos[idx + 2] -= dustSpan;
+        else if (dz < -halfSpan) dustMotePos[idx + 2] += dustSpan;
+        dustMotePos[idx + 1] = anchorY + (((i * 19) % 24) - 12);
+      }
+      spaceDustPosAttr.needsUpdate = true;
+    } else {
+      spaceDustPoints.visible = Boolean(cameraPos);
+    }
+
+    // 6. Decay screen shake
     if (shakeIntensity > 0) {
       shakeIntensity = Math.max(0, shakeIntensity - safeDt * 2.8);
     }
@@ -823,6 +956,7 @@ export function createVfxSystem(scene) {
   function setPixelRatio(dpr) {
     mainMat.uniforms.uPixelRatio.value = dpr;
     cometMat.uniforms.uPixelRatio.value = dpr;
+    spaceDustMat.uniforms.uPixelRatio.value = dpr;
   }
 
   function dispose() {
@@ -831,6 +965,12 @@ export function createVfxSystem(scene) {
     mainMat.dispose();
     cometGeo.dispose();
     cometMat.dispose();
+    ionRibbon.geo.dispose();
+    ionRibbon.mat.dispose();
+    dustRibbon.geo.dispose();
+    dustRibbon.mat.dispose();
+    spaceDustGeo.dispose();
+    spaceDustMat.dispose();
     sharedRingGeo.dispose();
     for (const slot of ringPool) {
       slot.mat.dispose();

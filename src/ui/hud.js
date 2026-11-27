@@ -1,18 +1,4 @@
-function formatHudTimer(sec) {
-  const s = Math.max(0, Number(sec) || 0);
-  const mins = Math.floor(s / 60);
-  const rem = s - mins * 60;
-  const whole = Math.floor(rem);
-  const tenths = Math.floor((rem - whole) * 10);
-  return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${tenths}`;
-}
-
-function formatShortTime(sec) {
-  if (!Number.isFinite(sec) || sec <= 0) return '--:--';
-  const mins = Math.floor(sec / 60);
-  const whole = Math.floor(sec - mins * 60);
-  return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}`;
-}
+import { formatHudTimer, formatShortTime } from '../core/format.js';
 
 function parseProgressFraction(text, fallback) {
   if (typeof text === 'string') {
@@ -62,6 +48,7 @@ export function createHud(callbacks = {}) {
 
   const viewBtn = document.getElementById('hudViewBtn');
   const viewLabelEl = document.getElementById('hudViewLabel');
+  const photoBtn = document.getElementById('hudPhotoBtn');
   const soundBtn = document.getElementById('hudSoundBtn');
   const soundIconEl = document.getElementById('hudSoundIcon');
   const codexBtn = document.getElementById('hudCodexBtn');
@@ -74,6 +61,9 @@ export function createHud(callbacks = {}) {
   const shieldValEl = document.getElementById('hudShieldVal');
   const shieldBarsEl = document.getElementById('hudShieldBars');
   const flightStateEl = document.getElementById('hudFlightState');
+  const thermalRowEl = document.getElementById('hudThermalRow');
+  const thermalValEl = document.getElementById('hudThermalVal');
+  const thermalBarEl = document.getElementById('hudThermalBar');
   const energyTrackEl = document.getElementById('hudEnergyTrack');
   const energyValEl = document.getElementById('hudEnergyVal');
   const energyBarEl = document.getElementById('hudEnergyBar');
@@ -98,9 +88,16 @@ export function createHud(callbacks = {}) {
 
   // Wire HUD toolbar buttons
   viewBtn?.addEventListener('click', () => callbacks.onToggleView?.());
+  photoBtn?.addEventListener('click', () => callbacks.onEnterPhoto?.());
   soundBtn?.addEventListener('click', () => callbacks.onToggleSound?.());
   codexBtn?.addEventListener('click', () => callbacks.onOpenCodex?.());
   pauseBtn?.addEventListener('click', () => callbacks.onPause?.());
+
+  const coarseMedia = window.matchMedia?.('(pointer: coarse)') || null;
+  let isCoarsePointer = Boolean(coarseMedia?.matches);
+  coarseMedia?.addEventListener?.('change', (e) => {
+    isCoarsePointer = Boolean(e.matches);
+  });
 
   const pressedPointers = new Map();
 
@@ -225,17 +222,17 @@ export function createHud(callbacks = {}) {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     let x = Math.max(64, Math.min(vw - 64, screenX));
-    let y = Math.max(70, Math.min(vh - 76, screenY));
+    let y = Math.max(70, Math.min(vh - 76, screenY - 28));
     const safeTone = VALID_TONES.has(tone) ? tone : 'cyan';
 
-    // De-overlap against recent active callouts so combo pickups stack cleanly
+    // De-overlap against active callouts using full animation lifetime (960ms)
     const now = performance.now();
-    for (let pass = 0; pass < 5; pass++) {
+    for (let pass = 0; pass < 8; pass++) {
       let collided = false;
       for (const other of calloutPool) {
         if (other.el.hidden || now > other.expiresAt) continue;
-        if (Math.abs(x - other.x) < 118 && Math.abs(y - other.y) < 30) {
-          y = Math.max(66, other.y - 30);
+        if (Math.abs(x - other.x) < 126 && Math.abs(y - other.y) < 34) {
+          y = Math.max(64, other.y - 34);
           collided = true;
           break;
         }
@@ -257,7 +254,7 @@ export function createHud(callbacks = {}) {
 
     entry.x = x;
     entry.y = y;
-    entry.expiresAt = now + 680;
+    entry.expiresAt = now + 960;
     entry.el.hidden = false;
     entry.el.className = `floating-callout tone-${safeTone}`;
     entry.el.textContent = String(text);
@@ -329,6 +326,8 @@ export function createHud(callbacks = {}) {
   let lastStardustText = '';
   let lastRelicKey = '';
   let lastFlightStateKey = '';
+  let lastThermalPct = -1;
+  let lastThermalMode = '';
 
   function resetValueCaches() {
     lastPhaseTitle = '';
@@ -349,6 +348,8 @@ export function createHud(callbacks = {}) {
     lastStardustText = '';
     lastRelicKey = '';
     lastFlightStateKey = '';
+    lastThermalPct = -1;
+    lastThermalMode = '';
     lastRadarDrawMs = 0;
   }
 
@@ -854,7 +855,7 @@ export function createHud(callbacks = {}) {
       const showScan = snapshot.scanHintVisible && !dockInfo;
       const relicInRange = snapshot.scanTargetKind === 'probe';
 
-      const isCoarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+      const isCoarse = isCoarsePointer;
 
       if (showScan) {
         const label = snapshot.scanTargetLabel || (relicInRange ? snapshot.probePos?.name : '目标') || '目标';
@@ -1003,13 +1004,38 @@ export function createHud(callbacks = {}) {
       }
     }
 
-    // Flight telemetry badge (Slingshot / Gravity Well / Braking)
+    // Thermal Gauge (Mercury sunlit heat vs shadow corridor)
+    if (thermalRowEl) {
+      const hasThermal = Boolean(level?.thermal);
+      thermalRowEl.hidden = !hasThermal;
+      if (hasThermal) {
+        const heatPct = Math.max(0, Math.min(100, Math.round(Number(ship.heat) || 0)));
+        const mode = ship.inShadow ? 'cool' : heatPct >= 75 ? 'crit' : 'hot';
+        if (heatPct !== lastThermalPct || mode !== lastThermalMode) {
+          lastThermalPct = heatPct;
+          lastThermalMode = mode;
+          if (thermalValEl) {
+            thermalValEl.textContent = ship.inShadow ? `影廊冷却 ${heatPct}%` : `${heatPct}%`;
+          }
+          if (thermalBarEl) {
+            thermalBarEl.style.width = `${heatPct}%`;
+            thermalBarEl.classList.toggle('is-cool', mode === 'cool');
+            thermalBarEl.classList.toggle('is-crit', mode === 'crit');
+          }
+        }
+      }
+    }
+
+    // Flight telemetry badge (Slingshot / Slipstream / Gravity Well / Braking)
     if (flightStateEl) {
       let stateText = '';
       let stateTone = '';
       if (snapshot.slingshotActive || (Number(ship.boostTimer) || 0) > 0) {
         stateText = '⚡ 引力弹弓';
         stateTone = 'tone-gold';
+      } else if (ship.inSlipstream) {
+        stateText = '◈ 环缝滑流';
+        stateTone = 'tone-cyan';
       } else if (ship.braking && speed > 1.5) {
         stateText = '惯性制动';
         stateTone = 'tone-cyan';
@@ -1105,6 +1131,14 @@ export function createHud(callbacks = {}) {
     }, 2400);
   }
 
+  function clearToast() {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toastEl?.classList.remove('is-visible');
+  }
+
   function flashDamage() {
     if (!damageVignetteEl) return;
     if (typeof damageVignetteEl.animate === 'function') {
@@ -1149,6 +1183,7 @@ export function createHud(callbacks = {}) {
     spawnCallout,
     showPhaseBanner,
     showToast,
+    clearToast,
     flashDamage,
     flashEnergyDenied,
   };

@@ -1,9 +1,57 @@
 import * as THREE from 'three';
 import { clamp, damp, angleDiff } from '../core/math.js';
-import { createShieldMaterial } from './shaders.js';
+import { createShieldMaterial, createThrusterFlameMaterial } from './shaders.js';
+import { getShipHullTexture } from './textures.js';
 
 const MAX_TRAJ_POINTS = 48;
 const TRAIL_SEGMENTS = 26;
+
+export const SHIP_SKINS = {
+  solaris: {
+    id: 'solaris',
+    name: '星际白金',
+    hull: 0xeef3fa,
+    trim: 0xf4c878,
+    trimEmissive: 0x3b2608,
+    canopy: 0x58dcff,
+    flame: 0x45d8ff,
+    dashFlame: 0xffd27a,
+    trailRgb: [0.28, 0.84, 1.0],
+  },
+  cassini: {
+    id: 'cassini',
+    name: '卡西尼暗金',
+    hull: 0x1e293b,
+    trim: 0xffd48a,
+    trimEmissive: 0x6b450b,
+    canopy: 0xfbbf24,
+    flame: 0xffb84d,
+    dashFlame: 0xfff0c2,
+    trailRgb: [1.0, 0.72, 0.3],
+  },
+  voyager: {
+    id: 'voyager',
+    name: '旅行者深空蓝',
+    hull: 0xcbeafe,
+    trim: 0x38bdf8,
+    trimEmissive: 0x0b4a6e,
+    canopy: 0xa78bfa,
+    flame: 0x818cf8,
+    dashFlame: 0x67e8f9,
+    trailRgb: [0.55, 0.58, 1.0],
+  },
+  parker: {
+    id: 'parker',
+    name: '帕克日冕烈焰',
+    hull: 0x261d24,
+    trim: 0xff7b42,
+    trimEmissive: 0x7c2d12,
+    canopy: 0xffedd5,
+    flame: 0xff6b35,
+    dashFlame: 0xffe082,
+    trailRgb: [1.0, 0.48, 0.24],
+  },
+};
 
 /**
  * Create a single zero-allocation ring-buffered 3D engine ribbon strip in world space.
@@ -41,6 +89,7 @@ function createEngineRibbon() {
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
+  let baseTrailRgb = [0.28, 0.84, 1.0];
 
   // Ring buffer of trail nodes: { x, y, z, rx, rz, width, intensity }
   const nodes = Array.from({ length: TRAIL_SEGMENTS }, () => ({
@@ -141,10 +190,9 @@ function createEngineRibbon() {
       positions[vIdx + 5] = n.z - n.rz * halfW;
 
       const bright = n.intensity * frac * frac;
-      // Blend luminous ion-cyan (#45d8ff) to warm warp-gold (#ffd27a)
-      const r = (0.28 + n.dashMix * 0.72) * bright;
-      const g = (0.84 + n.dashMix * 0.04) * bright;
-      const b = (1.0 - n.dashMix * 0.48) * bright;
+      const r = (baseTrailRgb[0] + n.dashMix * (1.0 - baseTrailRgb[0])) * bright;
+      const g = (baseTrailRgb[1] + n.dashMix * (0.88 - baseTrailRgb[1])) * bright;
+      const b = (baseTrailRgb[2] + n.dashMix * (0.52 - baseTrailRgb[2])) * bright;
 
       colors[vIdx] = r;
       colors[vIdx + 1] = g;
@@ -158,12 +206,16 @@ function createEngineRibbon() {
     colAttr.needsUpdate = true;
   }
 
+  function setBaseColor(rgb) {
+    if (Array.isArray(rgb) && rgb.length === 3) baseTrailRgb = rgb;
+  }
+
   function dispose() {
     geo.dispose();
     mat.dispose();
   }
 
-  return { mesh, update, reset, dispose };
+  return { mesh, update, reset, setBaseColor, dispose };
 }
 
 /**
@@ -183,10 +235,12 @@ export function createShipMesh() {
   root.add(hull);
 
   // Materials
+  const hullTex = getShipHullTexture();
   const titaniumMat = new THREE.MeshStandardMaterial({
     color: 0xeef3fa,
-    metalness: 0.42,
-    roughness: 0.28,
+    map: hullTex,
+    metalness: 0.45,
+    roughness: 0.26,
   });
   const darkAlloyMat = new THREE.MeshStandardMaterial({
     color: 0x263146,
@@ -198,7 +252,7 @@ export function createShipMesh() {
     metalness: 0.78,
     roughness: 0.24,
     emissive: 0x3b2608,
-    emissiveIntensity: 0.25,
+    emissiveIntensity: 0.32,
   });
   const canopyMat = new THREE.MeshStandardMaterial({
     color: 0x58dcff,
@@ -325,18 +379,11 @@ export function createShipMesh() {
   flameCoreGeo.rotateZ(Math.PI / 2);
   flameCoreGeo.translate(-0.675, 0, 0);
 
-  const flameOuterMat = new THREE.MeshBasicMaterial({
-    color: 0x45d8ff,
-    transparent: true,
-    opacity: 0.78,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  const flameOuterMat = createThrusterFlameMaterial();
   const flameCoreMat = new THREE.MeshBasicMaterial({
-    color: 0xe6fbff,
+    color: 0xeefcff,
     transparent: true,
-    opacity: 0.95,
+    opacity: 0.92,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -538,11 +585,12 @@ export function createShipMesh() {
       thrusters[i].scale.set(flameLen, flameRad, flameRad);
     }
 
-    flameOuterMat.color.lerpColors(cyanCol, dashCol, isDash ? 0.65 : 0);
-    flameOuterMat.opacity = clamp(0.28 + smoothThrust * 0.55, 0.22, 0.96);
-    flameCoreMat.opacity = clamp(0.35 + smoothThrust * 0.6, 0.25, 1.0);
+    flameOuterMat.uniforms.uTime.value = elapsed;
+    flameOuterMat.uniforms.uColor.value.lerpColors(cyanCol, dashCol, isDash ? 0.68 : 0);
+    flameOuterMat.uniforms.uOpacity.value = clamp(0.3 + smoothThrust * 0.58, 0.24, 0.98);
+    flameCoreMat.opacity = clamp(0.32 + smoothThrust * 0.56, 0.22, 0.96);
     engineLight.intensity = 0.7 + smoothThrust * 2.1;
-    engineLight.color.copy(flameOuterMat.color);
+    engineLight.color.copy(flameOuterMat.uniforms.uColor.value);
 
     // Side RCS jets
     const turn = ship.turnInput || 0;
@@ -709,6 +757,19 @@ export function createShipMesh() {
     trajMat.dispose();
   }
 
+  function setSkin(skinId = 'solaris') {
+    const skin = SHIP_SKINS[skinId] || SHIP_SKINS.solaris;
+    titaniumMat.color.setHex(skin.hull);
+    goldTrimMat.color.setHex(skin.trim);
+    goldTrimMat.emissive.setHex(skin.trimEmissive);
+    canopyMat.color.setHex(skin.canopy);
+    canopyMat.emissive.setHex(skin.canopy);
+    cyanCol.setHex(skin.flame);
+    dashCol.setHex(skin.dashFlame);
+    leftRibbon.setBaseColor(skin.trailRgb);
+    rightRibbon.setBaseColor(skin.trailRgb);
+  }
+
   return {
     group: root,
     compassRoot,
@@ -717,6 +778,7 @@ export function createShipMesh() {
     update,
     setCompassTarget,
     setTrajectory,
+    setSkin,
     flashShield,
     getNozzleWorldPositions,
     resetEffects,

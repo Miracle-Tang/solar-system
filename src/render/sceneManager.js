@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clamp, damp } from '../core/math.js';
-import { createSolarSystem, createSessionPropsManager } from './solarObjects.js';
+import { createSolarSystem } from './solarObjects.js';
+import { createSessionPropsManager } from './sessionProps.js';
 import { disposeAllCachedTextures } from './textures.js';
 import { createShipMesh } from './shipMesh.js';
 import { createVfxSystem } from './vfx.js';
+import { CinematicFinishShader } from './shaders.js';
 
 function createUnsupportedFallback() {
   return {
@@ -16,6 +19,12 @@ function createUnsupportedFallback() {
     setQuality() {},
     setReducedMotion() {},
     setCameraMode() {},
+    setShipSkin() {},
+    orbitPhoto() {},
+    zoomPhoto() {},
+    setPhotoFov() {},
+    resetPhotoView() {},
+    captureWallpaperDataUrl() { return null; },
     syncSolarSystem() {},
     syncSession() {},
     emitVfx() {},
@@ -85,25 +94,29 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
 
   // ---------------- Lighting System ----------------
   // Primary warm solar light at origin (decay=0 so outer ice giants stay crisply illuminated)
-  const sunLight = new THREE.PointLight(0xfff1d6, 3.1, 0, 0);
+  const sunLight = new THREE.PointLight(0xfff1d6, 3.25, 0, 0);
   sunLight.position.set(0, 0, 0);
   scene.add(sunLight);
 
-  // Soft cosmic hemisphere fill so planet night sides show readable contour detail
-  const hemiLight = new THREE.HemisphereLight(0x5274b8, 0x0d152e, 0.44);
+  // Restrained deep-space hemisphere fill so day/night contrast feels cinematic
+  const hemiLight = new THREE.HemisphereLight(0x4b6cb0, 0x091024, 0.24);
   scene.add(hemiLight);
 
-  const ambientLight = new THREE.AmbientLight(0x182442, 0.24);
+  const ambientLight = new THREE.AmbientLight(0x14203d, 0.12);
   scene.add(ambientLight);
 
-  // ---------------- Post-Processing (High Quality Bloom) ----------------
+  // ---------------- Post-Processing (High Quality Bloom + Cinema Finish) ----------------
   let composer = null;
+  let finishPass = null;
 
   function disposeComposer() {
     if (!composer) return;
-    for (const pass of composer.passes) pass.dispose();
+    for (const pass of composer.passes) {
+      if (typeof pass.dispose === 'function') pass.dispose();
+    }
     composer.dispose();
     composer = null;
+    finishPass = null;
   }
 
   function buildComposer() {
@@ -119,10 +132,11 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     const renderPass = new RenderPass(scene, camera);
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      0.46, // Subtle cinema bloom strength (never washes out details)
-      0.42, // Radius
-      0.84  // High threshold: only Sun, engine flames, scan pulses, crystals & shields bloom
+      0.42,
+      0.52,
+      0.82
     );
+    finishPass = new ShaderPass(CinematicFinishShader);
     const outputPass = new OutputPass();
 
     composer = new EffectComposer(renderer, renderTarget);
@@ -130,6 +144,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     composer.setSize(width, height);
     composer.addPass(renderPass);
     composer.addPass(bloomPass);
+    composer.addPass(finishPass);
     composer.addPass(outputPass);
   }
 
@@ -156,6 +171,39 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   let lastShip = null;
   let lastGravityInfo = null;
   let currentFov = 52;
+  let warpAmount = 0;
+
+  // Interactive Photo / Wallpaper Mode orbit parameters
+  const photoState = {
+    yaw: 0.6,
+    pitch: 0.32,
+    dist: 26,
+    fov: 45,
+    anchorMode: 'auto', // 'auto' | 'ship' | 'body'
+  };
+
+  function resetPhotoView() {
+    const bodySize = solarSystem.getBodySize(focusBodyId);
+    const pos = solarSystem.getBodyPosition(focusBodyId);
+    const sunAngle = pos ? Math.atan2(pos.z, pos.x) + Math.PI : 0.65;
+    photoState.yaw = lastShip ? 0.65 : sunAngle + 0.52;
+    photoState.pitch = 0.28;
+    photoState.dist = lastShip ? 22 : Math.max(15, bodySize * 3.4 + 7.5);
+    photoState.fov = 45;
+  }
+
+  function orbitPhoto(deltaYaw, deltaPitch) {
+    photoState.yaw += deltaYaw;
+    photoState.pitch = clamp(photoState.pitch + deltaPitch, -1.25, 1.25);
+  }
+
+  function zoomPhoto(delta) {
+    photoState.dist = clamp(photoState.dist + delta, 7, 260);
+  }
+
+  function setPhotoFov(fov) {
+    photoState.fov = clamp(Number(fov) || 45, 28, 72);
+  }
 
   const camPos = camera.position.clone();
   const camTarget = new THREE.Vector3(10, 0, 8);
@@ -218,6 +266,11 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       dist = size * 4.1 + 12;
       height = size * 1.35 + 6.5;
       camAngle = sunAngle + 0.52 + sweep;
+    } else if (bodyId === 'ceres') {
+      dist = 15.5;
+      height = 5.2;
+      camAngle = sunAngle + 0.52 + sweep * 0.7;
+      rightBias = isPreview ? 0.06 : 0.175;
     } else if (bodyId === 'pluto') {
       // Close-up framing Tombaugh Regio heart plain with icy Kuiper rocks sparkling behind
       dist = 16.5;
@@ -298,10 +351,18 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   }
 
   function setCameraMode(mode, nextFocusBodyId = null) {
-    const startingFlight = cameraMode === 'briefing' || cameraMode === 'preview' || cameraMode === 'title';
+    const startingFlight = cameraMode === 'briefing' || cameraMode === 'preview' || cameraMode === 'title' || cameraMode === 'observatory';
+    const prevMode = cameraMode;
+    const prevBodyId = focusBodyId;
     cameraMode = mode || 'title';
     if (nextFocusBodyId) {
       focusBodyId = nextFocusBodyId;
+    }
+    if (cameraMode === 'photo' && prevMode !== 'photo') {
+      ensureFocusClusterTextures(focusBodyId);
+      resetPhotoView();
+      updateCamera(0, true);
+      return;
     }
     if (cameraMode === 'briefing') {
       ensureFocusClusterTextures(focusBodyId);
@@ -314,11 +375,12 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       }
       return;
     }
-    if (cameraMode === 'preview') {
+    if (cameraMode === 'preview' || cameraMode === 'observatory') {
       ensureFocusClusterTextures(focusBodyId);
       computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, true);
-      if (camPos.distanceTo(desiredPos) > 220) {
-        // Bring closer cleanly when hopping across the solar system on Star Map hover while keeping glide silky
+      if (cameraMode === 'observatory' && (prevMode !== 'observatory' || prevBodyId !== focusBodyId || camPos.distanceTo(desiredPos) > 45)) {
+        updateCamera(0, true);
+      } else if (camPos.distanceTo(desiredPos) > 220) {
         camPos.lerp(desiredPos, 0.55);
         camTarget.lerp(desiredTarget, 0.55);
       }
@@ -334,10 +396,11 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       if (dist > 140) {
         const fx = lastShip.forwardX ?? Math.cos(lastShip.angle || 0);
         const fz = lastShip.forwardZ ?? Math.sin(lastShip.angle || 0);
-        camTarget.set(lastShip.x, 0, lastShip.z);
+        const sy = lastShip.y || 0;
+        camTarget.set(lastShip.x, sy, lastShip.z);
         camPos.set(
           lastShip.x - fx * 26,
-          cameraMode === 'tactical' ? 76 : 24,
+          sy + (cameraMode === 'tactical' ? 76 : 24),
           lastShip.z - fz * 26 + (cameraMode === 'tactical' ? 32 : 8)
         );
       }
@@ -359,9 +422,9 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     );
   }
 
-  function syncSession(session, dt = 0.016, primaryTarget = null) {
+  function syncSession(session, dt = 0.016, primaryTarget = null, ghostPoints = null) {
     syncedThisFrame = true;
-    const safeDt = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.05);
+    const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.05);
     if (!session) {
       shipMesh.group.visible = false;
       shipMesh.setTrajectory(null, false);
@@ -405,18 +468,19 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
 
     // Sync spacecraft mesh, world-space compass chevron, ribbon trails & trajectory preview
     if (ship) {
-      shipMesh.group.visible = true;
+      shipMesh.group.visible = !session.freeRoamOrbitOnly;
       shipMesh.update(ship, safeDt, isReducedMotion);
 
       shipMesh.setCompassTarget(
         ship,
-        session.state === 'playing' ? primaryTarget : null,
+        session.state === 'playing' && !session.isFreeRoam ? primaryTarget : null,
         safeDt,
         isReducedMotion
       );
 
       const traj = session.trajectory;
       const showTraj =
+        !session.freeRoamOrbitOnly &&
         Array.isArray(traj) &&
         traj.length >= 2 &&
         ((ship.gravityStrength || 0) > 0.1 || ship.braking || (ship.boostTimer || 0) > 0);
@@ -429,7 +493,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     }
 
     // Sync mission objectives, stardust, hidden probe & hazards
-    sessionProps.sync(session, safeDt, vfx, isReducedMotion, primaryTarget?.id);
+    sessionProps.sync(session, safeDt, vfx, isReducedMotion, primaryTarget?.id, ghostPoints);
   }
 
   function emitVfx(type, payload = {}) {
@@ -464,8 +528,24 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, false);
       lerpRate = 3.8;
       targetFov = 48;
-    } else if (cameraMode === 'preview') {
-      // Smooth Star Map hover/focus live 3D planet preview
+    } else if (cameraMode === 'photo') {
+      const anchor = lastShip && shipMesh.group.visible
+        ? { x: lastShip.x, y: lastShip.y || 0, z: lastShip.z }
+        : solarSystem.getBodyPosition(focusBodyId);
+      const ax = anchor.x || 0;
+      const ay = anchor.y || 0;
+      const az = anchor.z || 0;
+      const cosP = Math.cos(photoState.pitch);
+      desiredTarget.set(ax, ay, az);
+      desiredPos.set(
+        ax + Math.cos(photoState.yaw) * cosP * photoState.dist,
+        ay + Math.sin(photoState.pitch) * photoState.dist,
+        az + Math.sin(photoState.yaw) * cosP * photoState.dist
+      );
+      lerpRate = 9.5;
+      targetFov = photoState.fov;
+    } else if (cameraMode === 'preview' || cameraMode === 'observatory') {
+      // Smooth Star Map / Observatory live 3D planet preview
       computeBriefingCamera(focusBodyId, cameraTime, desiredPos, desiredTarget, true);
       lerpRate = 3.4;
       targetFov = 50;
@@ -473,8 +553,9 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       // Elevated strategic overview centered smoothly on ship & surrounding theater
       const vx = lastShip.vx || 0;
       const vz = lastShip.vz || 0;
-      desiredTarget.set(lastShip.x + vx * 0.25, 0, lastShip.z + vz * 0.25);
-      desiredPos.set(lastShip.x + vx * 0.12, 86, lastShip.z + 44 + vz * 0.12);
+      const sy = lastShip.y || 0;
+      desiredTarget.set(lastShip.x + vx * 0.25, sy, lastShip.z + vz * 0.25);
+      desiredPos.set(lastShip.x + vx * 0.12, sy + 86, lastShip.z + 44 + vz * 0.12);
       lerpRate = 5.2;
       targetFov = 50;
     } else if (lastShip) {
@@ -483,6 +564,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       const fz = lastShip.forwardZ ?? Math.sin(lastShip.angle || 0);
       const vx = lastShip.vx || 0;
       const vz = lastShip.vz || 0;
+      const sy = lastShip.y || 0;
       const speed = lastShip.speed ?? Math.hypot(vx, vz);
       const isDash = (lastShip.dashTimer || 0) > 0;
       const isBoost = (lastShip.boostTimer || 0) > 0;
@@ -496,12 +578,12 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       const headingFollow = isReducedMotion ? 0.35 : 0.53;
       desiredPos.set(
         lastShip.x - fx * backDist * headingFollow,
-        heightOff,
+        sy + heightOff,
         lastShip.z - fz * backDist * headingFollow + 16.5
       );
       desiredTarget.set(
         lastShip.x + fx * headingLead + vx * velocityLead,
-        0,
+        sy,
         lastShip.z + fz * headingLead + vz * velocityLead
       );
       lerpRate = 6.2;
@@ -575,10 +657,27 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
 
     updateCamera(safeDt);
 
+    const targetWarp = !isReducedMotion && lastShip && ((lastShip.dashTimer || 0) > 0 || (lastShip.boostTimer || 0) > 0 || lastShip.slingshotActive)
+      ? ((lastShip.dashTimer || 0) > 0 ? 1.0 : 0.55)
+      : 0;
+    warpAmount = damp(warpAmount, targetWarp, 10, safeDt);
+    if (finishPass?.uniforms?.uWarpAmount) {
+      finishPass.uniforms.uWarpAmount.value = warpAmount;
+    }
+
     if (currentQuality === 'high' && composer) {
       composer.render();
     } else {
       renderer.render(scene, camera);
+    }
+  }
+
+  function captureWallpaperDataUrl() {
+    render(0);
+    try {
+      return canvas.toDataURL('image/png');
+    } catch {
+      return null;
     }
   }
 
@@ -608,6 +707,12 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     setQuality,
     setReducedMotion,
     setCameraMode,
+    setShipSkin: (skinId) => shipMesh.setSkin(skinId),
+    orbitPhoto,
+    zoomPhoto,
+    setPhotoFov,
+    resetPhotoView,
+    captureWallpaperDataUrl,
     syncSolarSystem,
     syncSession,
     emitVfx,

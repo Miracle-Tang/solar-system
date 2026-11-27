@@ -24,7 +24,7 @@ import {
   stepShipPhysics,
   computeTrajectoryPreview,
 } from '../src/game/physics.js';
-import { CHAPTERS, LEVELS, getLevelById } from '../src/game/levels.js';
+import { CHAPTERS, LEVELS, EX_LEVEL, getLevelById } from '../src/game/levels.js';
 import { createGameSession } from '../src/game/gameSession.js';
 
 function createMemoryStorage() {
@@ -74,14 +74,15 @@ test('orbits: deterministic 3D positions, Earth/Saturn moon hierarchies (Titan &
   assert.ok(Math.abs(Math.max(...radii) - comet.a * (1 + comet.e)) < 2);
 });
 
-test('codexData: 18 bodies, 12 historical probes, 30 total codex entries, and typo fixed', () => {
-  assert.equal(BODIES.length, 18, '18 celestial bodies including Enceladus & Titan');
+test('codexData: 19 bodies, 12 historical probes, 31 total codex entries, and typo fixed', () => {
+  assert.equal(BODIES.length, 19, '19 celestial bodies including Ceres, Enceladus & Titan');
   assert.equal(PROBES.length, 12, '12 historical probes (1 per stage)');
-  assert.equal(ALL_CODEX.length, 30, '30 total codex entries');
-  assert.equal(CODEX_BY_ID.size, 30);
+  assert.equal(ALL_CODEX.length, 31, '31 total codex entries');
+  assert.equal(CODEX_BY_ID.size, 31);
 
   const earth = BODIES_BY_ID.get('earth');
   assert.ok(earth && !earth.fun.includes('目前目前'), 'Earth fun fact has typo fixed');
+  assert.ok(BODIES_BY_ID.has('ceres'), 'Ceres exists');
   assert.ok(BODIES_BY_ID.has('enceladus'), 'Enceladus exists');
   assert.ok(BODIES_BY_ID.has('titan'), 'Titan exists');
   for (const probeId of ['dawn', 'huygens', 'voyager1', 'newhorizons']) {
@@ -690,4 +691,56 @@ test('campaign: an input-driven baseline completes every phase of all 12 mission
     assert.equal(run.state, 'victory', `Stage ${level.id} ended in phase ${run.phaseIndex + 1}`);
     assert.deepEqual(completedPhases, level.phases.map((_, index) => index), `Stage ${level.id} completes phases in order`);
   }
+});
+
+test('signature mechanics: Mercury thermal shadow, Saturn slipstream, Titan sonar reveal, EX_LEVEL & save', () => {
+  // 1. Mercury thermal heat & shadow cooling
+  const s2 = createGameSession(getLevelById(2));
+  s2.start();
+  const initialHeat = s2.ship.heat;
+  for (let i = 0; i < 60; i++) s2.step(0.016, {});
+  assert.ok(s2.ship.heat > initialHeat, 'Sunlit ship builds heat in Mercury Stage 02');
+  const merc = s2.bodyPositions.get('mercury');
+  const sunDist = Math.hypot(merc.x, merc.z) || 1;
+  s2.ship.x = merc.x + (merc.x / sunDist) * 14;
+  s2.ship.z = merc.z + (merc.z / sunDist) * 14;
+  const hotHeat = s2.ship.heat;
+  s2.step(0.016, {});
+  assert.equal(s2.ship.inShadow, true, 'Ship behind Mercury enters anti-sun shadow corridor');
+  assert.ok(s2.ship.heat < hotHeat, 'Shadow corridor cools down thermal load');
+
+  // 2. Saturn Cassini slipstream tangential acceleration
+  const s7 = createGameSession(getLevelById(7));
+  s7.start();
+  s7.step(0.016, {});
+  assert.equal(s7.ship.inSlipstream, true, 'Stage 07 spawn sits inside Saturn Cassini slipstream band');
+  assert.ok(s7.ship.speed > 0, 'Slipstream accelerates ship along orbital gap');
+
+  // 3. Titan amber haze sonar reveal
+  const s8 = createGameSession(getLevelById(8));
+  s8.start();
+  assert.equal(s8.sonarRevealTimer, 0);
+  s8.triggerScan();
+  assert.ok(s8.sonarRevealTimer > 4, 'Stage 08 scan triggers sonar reveal window');
+
+  // 4. EX Stage 13 + ghost & hangar save persistence
+  assert.equal(getLevelById(13)?.saveId, 'heliopause-ex');
+  const s13 = createGameSession(EX_LEVEL);
+  s13.start();
+  s13.step(0.016, { thrust: true });
+  assert.equal(s13.state, 'playing');
+
+  const store = resetSave({});
+  store.hangar.skin = 'cassini';
+  store.hangar.module = 'scanner';
+  recordLevelResult(store, EX_LEVEL.id, {
+    stars: 3,
+    timeSec: 88.5,
+    score: 4200,
+    levelOverride: EX_LEVEL,
+    ghostPoints: [[1, 2], [3, 4], [5, 6]],
+  });
+  assert.equal(store.levels['heliopause-ex'].stars, 3);
+  assert.equal(store.ghosts['heliopause-ex'].points.length, 3);
+  assert.equal(store.hangar.skin, 'cassini');
 });

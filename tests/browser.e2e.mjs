@@ -18,8 +18,8 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR
   ? path.resolve(process.env.SCREENSHOT_DIR)
   : null;
 
-const ALL_30_CODEX_IDS = [
-  'sun', 'mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus',
+const ALL_31_CODEX_IDS = [
+  'sun', 'mercury', 'venus', 'earth', 'mars', 'ceres', 'jupiter', 'saturn', 'uranus',
   'neptune', 'pluto', 'comet', 'moon', 'io', 'europa', 'ganymede', 'callisto',
   'enceladus', 'titan',
   'apollo11', 'bepicolombo', 'magellan', 'ingenuity', 'dawn', 'juno',
@@ -478,7 +478,7 @@ async function run() {
     assert.ok(await page.isVisible('#titleScreen'), 'Title screen should be visible on load');
     assert.ok((await page.textContent('#titleStarCount'))?.includes('/ 36'), 'Title star total should be / 36');
     assert.ok((await page.textContent('#titleProbeCount'))?.includes('/ 12'), 'Title probe total should be / 12');
-    assert.equal((await page.textContent('#titleCodexBadge'))?.trim(), '0/30', 'Title codex badge should be 0/30');
+    assert.equal((await page.textContent('#titleCodexBadge'))?.trim(), '0/31', 'Title codex badge should be 0/31');
     const canvasInfo = await checkCanvasNonBlank(page);
     await checkNoHorizontalOverflow(page, 'desktop-title');
     await checkVisibleRectsInViewport(page, ['.title-hero', '#titleStartBtn', '.title-telemetry-bar'], 'desktop-title');
@@ -591,17 +591,17 @@ async function run() {
     const unlockedDuringFlight = await page.evaluate(
       (key) => JSON.parse(localStorage.getItem(key)).unlockedCodex.length, SAVE_KEY
     );
-    assert.match(await page.locator('#codexCountText').innerText(), new RegExp(`${unlockedDuringFlight} / 30`));
+    assert.match(await page.locator('#codexCountText').innerText(), new RegExp(`${unlockedDuringFlight} / 31`));
     await page.click('[data-codex-tab="body"]');
     await page.waitForTimeout(100);
-    assert.equal(await page.locator('#codexGrid .codex-card').count(), 18, 'Body tab should list 18 bodies');
+    assert.equal(await page.locator('#codexGrid .codex-card').count(), 19, 'Body tab should list 19 bodies');
     await page.click('[data-codex-tab="probe"]');
     await page.waitForTimeout(100);
     assert.equal(await page.locator('#codexGrid .codex-card').count(), 12, 'Probe tab should list 12 probes');
     await page.click('[data-codex-tab="all"]');
     await page.keyboard.press('KeyC');
     await page.waitForTimeout(200);
-    console.log('✓ Settings (Unlock All) and 30-entry Codex tabs (18 bodies + 12 probes) verified');
+    console.log('✓ Settings (Unlock All) and 31-entry Codex tabs (19 bodies + 12 probes) verified');
 
     // 1e. Return to Star Map -> verify all 12 unlocked + ArrowRight keyboard nav
     await page.click('#pauseMapBtn');
@@ -617,6 +617,26 @@ async function run() {
     await page.waitForTimeout(200);
     const focusedStageId = await page.evaluate(() => document.activeElement?.dataset?.levelId || null);
     assert.equal(focusedStageId, '2', `ArrowRight on Stage 1 card should focus Stage 2, got ${focusedStageId}`);
+
+    // Test Photo / Wallpaper mode from Star Map (H key)
+    await page.keyboard.press('KeyH');
+    await page.waitForTimeout(300);
+    assert.ok(await page.isVisible('#photoScreen'), 'Photo mode should open via H');
+    await page.click('#photoCinemaBtn');
+    assert.ok(await page.isVisible('#photoLetterboxTop'), 'Cinema letterbox should toggle on');
+    await saveShot(page, '20_photo_mode.png');
+    await page.keyboard.press('KeyH');
+    await page.waitForTimeout(250);
+    assert.ok(await page.isVisible('#mapScreen'), 'Exiting Photo mode returns to Star Map');
+
+    // Test Hangar dialog from Star Map
+    await page.click('#mapHangarBtn');
+    await page.waitForTimeout(250);
+    assert.equal(await page.locator('#hangarSkinGrid .hangar-card').count(), 4, 'Hangar shows 4 skins');
+    assert.equal(await page.locator('#hangarModuleGrid .hangar-card').count(), 4, 'Hangar shows 4 modules');
+    await page.click('#hangarSkinGrid .hangar-card[data-skin-id="cassini"]');
+    await page.click('#hangarDialog [data-close-dialog]');
+    await page.waitForTimeout(200);
 
     // 1f. Visual Showcase Audit of Round 2 New & Iconic Stages
     // Stage 02: Mercury Scorching Orbit (NEW)
@@ -676,7 +696,7 @@ async function run() {
     await saveShot(page, '14_comet_gameplay.png');
     console.log('✓ Visual audit stages captured: Mercury (02), Jupiter (06), Saturn (07), Titan (08), Uranus (09), Pluto (11), Comet (12)');
 
-    // 1g. Full 30/30 Codex Completion Badge + Titan & Huygens Dossiers
+    // 1g. Full 31/31 Codex Completion Badge + Titan & Huygens Dossiers + Observatory
     await page.evaluate(({ key, allIds, levelKeys }) => {
       const raw = JSON.parse(localStorage.getItem(key) || '{}');
       raw.unlockedCodex = allIds;
@@ -685,25 +705,38 @@ async function run() {
         raw.levels[levelKey] = { completed: true, stars: 3, bestTimeSec: 52.4, bestScore: 3980 };
       }
       localStorage.setItem(key, JSON.stringify(raw));
-    }, { key: SAVE_KEY, allIds: ALL_30_CODEX_IDS, levelKeys: LEVELS.map((level) => level.saveId) });
+    }, { key: SAVE_KEY, allIds: ALL_31_CODEX_IDS, levelKeys: LEVELS.map((level) => level.saveId) });
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForTimeout(700);
     await page.click('#titleCodexBtn');
     await page.waitForTimeout(300);
-    assert.ok(await page.isVisible('#codexCompleteBadge'), '30/30 Codex completion badge should be visible');
-    assert.ok((await page.textContent('#codexCountText'))?.includes('30 / 30'), 'Codex should show 30 / 30');
+    assert.ok(await page.isVisible('#codexCompleteBadge'), '31/31 Codex completion badge should be visible');
+    assert.ok((await page.textContent('#codexCountText'))?.includes('31 / 31'), 'Codex should show 31 / 31');
     await page.click('#codexGrid .codex-card[data-codex-id="titan"]');
     await page.waitForTimeout(200);
     assert.ok((await page.textContent('#codexDetail h3'))?.includes('泰坦'), 'Titan dossier should render');
-    await saveShot(page, '15_codex_titan_30.png');
+    await saveShot(page, '15_codex_titan_31.png');
 
     await page.click('#codexGrid .codex-card[data-codex-id="huygens"]');
     await page.waitForTimeout(200);
     assert.ok((await page.textContent('#codexDetail h3'))?.includes('惠更斯'), 'Huygens probe dossier should render');
     await saveShot(page, '16_codex_huygens.png');
     await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
+    // Observatory Free Roam test (19 bodies)
+    await page.click('#titleObservatoryBtn');
+    await page.waitForTimeout(450);
+    assert.ok(await page.isVisible('#observatoryScreen'), 'Observatory should open');
+    assert.equal(await page.locator('#observatoryBodyStrip .obs-body-chip').count(), 19, 'Observatory strip shows 19 bodies');
+    await page.click('#observatoryBodyStrip .obs-body-chip[data-body-id="ceres"]');
+    await page.waitForTimeout(250);
+    assert.ok((await page.textContent('#obsBodyTitle'))?.includes('谷神星'), 'Observatory switches to Ceres');
+    await saveShot(page, '21_observatory_ceres.png');
+    await page.click('#obsBackBtn');
+    await page.waitForTimeout(200);
     await context.close();
-    console.log('✓ 30/30 Codex completion badge, Titan & Huygens dossiers verified');
+    console.log('✓ 31/31 Codex completion badge, Titan/Huygens dossiers, Hangar, Photo Mode & Observatory verified');
 
     // =========================================================================
     // 2. MOBILE E2E (390 x 844, coarse pointer touch viewport)

@@ -1,4 +1,7 @@
 import { ALL_CODEX, CODEX_BY_ID, BODIES, PROBES } from '../core/codexData.js';
+import { getOrbModifierClass } from '../core/format.js';
+import { LEVELS } from '../game/levels.js';
+import { getLevelRecord } from '../core/save.js';
 
 const CATEGORY_LABELS = {
   star: '恒星',
@@ -80,23 +83,30 @@ async function closeTopLayer(dialog) {
   safeCloseDialog(dialog);
 }
 
-function getOrbModifierClass(id) {
-  if (id === 'saturn') return 'has-ring';
-  if (id === 'uranus') return 'has-tilt-ring';
-  if (id === 'titan') return 'orb-titan';
-  if (id === 'enceladus') return 'orb-enceladus';
-  return '';
-}
-
 function formatStageCode(num) {
   return String(Math.max(1, Number(num) || 1)).padStart(2, '0');
 }
+
+const HANGAR_SKINS = [
+  { id: 'solaris', name: 'SOLARIS 经典白金', desc: '航宇陶瓷白与太阳金色镀层，原厂平衡涂装。', color: 'linear-gradient(90deg,#f8fbff,#ffd48a)', req: () => true, reqLabel: '默认解锁' },
+  { id: 'cassini', name: 'CASSINI 金环典藏', desc: '皇家暖金与深琥珀边翼涂装，纪念土星探测器。', color: 'linear-gradient(90deg,#ffd782,#7c4714)', req: (s) => s.stars >= 6, reqLabel: '累计 6 ★ 解锁' },
+  { id: 'voyager', name: 'VOYAGER 深空星际', desc: '午夜钛青与电浆银饰面，极寒深空专用版。', color: 'linear-gradient(90deg,#38bdf8,#1e293b)', req: (s) => s.stars >= 15 || s.probes >= 4, reqLabel: '15 ★ 或 4 枚探测器解锁' },
+  { id: 'parker', name: 'PARKER 日冕暗影', desc: '曜石碳盾与高能电弧红涂装，致敬触日先锋。', color: 'linear-gradient(90deg,#fb7185,#0f172a)', req: (s) => s.stars >= 27 || s.probes >= 8, reqLabel: '27 ★ 或 8 枚探测器解锁' },
+];
+
+const HANGAR_MODULES = [
+  { id: 'balanced', name: '标准均衡核心', desc: '各参数保持标准出厂校准。', req: () => true, reqLabel: '默认解锁' },
+  { id: 'scanner', name: '广域测绘阵列', desc: '深空扫描脉冲半径 +20%，更容易远距锁定信标。', req: (s) => s.stars >= 9, reqLabel: '累计 9 ★ 解锁' },
+  { id: 'magnet', name: '星尘引力捕获器', desc: '星尘磁吸捕获半径 +30%，更容易维持连击。', req: (s) => s.stars >= 18, reqLabel: '累计 18 ★ 解锁' },
+  { id: 'warp', name: '高效曲速回收', desc: '曲速能量自然充能速率 +20%，冲刺续航更持久。', req: (s) => s.stars >= 24, reqLabel: '累计 24 ★ 解锁' },
+];
 
 export function createCodexAndModals(callbacks = {}) {
   const codexDialog = document.getElementById('codexDialog');
   const settingsDialog = document.getElementById('settingsDialog');
   const helpDialog = document.getElementById('helpDialog');
-  const allDialogs = [codexDialog, settingsDialog, helpDialog].filter(Boolean);
+  const hangarDialog = document.getElementById('hangarDialog');
+  const allDialogs = [codexDialog, settingsDialog, helpDialog, hangarDialog].filter(Boolean);
 
   // Codex elements
   const codexCompleteBadge = document.getElementById('codexCompleteBadge');
@@ -116,10 +126,13 @@ export function createCodexAndModals(callbacks = {}) {
   const qualityButtons = settingsDialog ? Array.from(settingsDialog.querySelectorAll('[data-quality]')) : [];
   const setReducedMotion = document.getElementById('setReducedMotion');
   const setUnlockAll = document.getElementById('setUnlockAll');
+  const setShowGhost = document.getElementById('setShowGhost');
   const setPlaytest = document.getElementById('setPlaytest');
   const exportPlaytest = document.getElementById('exportPlaytest');
   const playtestExportStatus = document.getElementById('playtestExportStatus');
   const setResetBtn = document.getElementById('setResetBtn');
+  const hangarSkinGrid = document.getElementById('hangarSkinGrid');
+  const hangarModuleGrid = document.getElementById('hangarModuleGrid');
 
   let unlockedSet = new Set();
   let activeTab = 'all';
@@ -307,6 +320,9 @@ export function createCodexAndModals(callbacks = {}) {
           el.setAttribute('aria-current', String(selected));
         });
         renderCodexDetail();
+        if (unlocked && !isProbe) {
+          callbacks.onFocusBody3D?.(item.id);
+        }
       });
 
       const listItem = document.createElement('div');
@@ -525,6 +541,11 @@ export function createCodexAndModals(callbacks = {}) {
     callbacks.onUpdateSetting?.('unlockAll', Boolean(setUnlockAll.checked));
   });
 
+  setShowGhost?.addEventListener('change', () => {
+    clickSfx();
+    callbacks.onUpdateSetting?.('showGhost', Boolean(setShowGhost.checked));
+  });
+
   setPlaytest?.addEventListener('change', () => callbacks.onTogglePlaytest?.(setPlaytest.checked));
   exportPlaytest?.addEventListener('click', () => {
     const exported = callbacks.onExportPlaytest?.();
@@ -607,9 +628,85 @@ export function createCodexAndModals(callbacks = {}) {
     if (setReducedMotion) setReducedMotion.checked = rm;
 
     if (setUnlockAll) setUnlockAll.checked = Boolean(settings.unlockAll);
+    if (setShowGhost) setShowGhost.checked = settings.showGhost !== false;
     if (setPlaytest) setPlaytest.checked = playtestEnabled;
 
     safeOpenDialog(settingsDialog);
+  }
+
+  function renderHangar(save) {
+    const unlockedIds = new Set(save?.unlockedCodex || []);
+    let stars = 0;
+    let probes = 0;
+    for (const lv of LEVELS) {
+      stars += Math.max(0, Math.min(3, Number(getLevelRecord(save, lv)?.stars) || 0));
+      if (unlockedIds.has(lv.hiddenProbeId)) probes += 1;
+    }
+    const unlockAll = Boolean(save?.settings?.unlockAll);
+    const stats = { stars, probes };
+    const equippedSkin = save?.hangar?.skin || 'solaris';
+    const equippedMod = save?.hangar?.module || 'balanced';
+
+    if (hangarSkinGrid) {
+      hangarSkinGrid.innerHTML = '';
+      for (const skin of HANGAR_SKINS) {
+        const unlocked = unlockAll || skin.req(stats);
+        const equipped = equippedSkin === skin.id;
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `hangar-card${equipped ? ' is-equipped' : ''}${unlocked ? '' : ' is-locked'}`;
+        card.disabled = !unlocked;
+        card.dataset.skinId = skin.id;
+        const swatch = document.createElement('span');
+        swatch.className = 'hangar-swatch';
+        swatch.style.background = skin.color;
+        const title = document.createElement('strong');
+        title.textContent = skin.name;
+        const desc = document.createElement('p');
+        desc.textContent = skin.desc;
+        const state = document.createElement('span');
+        state.className = 'hangar-state';
+        state.textContent = equipped ? '✓ 已装备' : unlocked ? '点击装备' : `🔒 ${skin.reqLabel}`;
+        card.append(swatch, title, desc, state);
+        card.addEventListener('click', () => {
+          clickSfx();
+          callbacks.onSelectSkin?.(skin.id);
+        });
+        hangarSkinGrid.appendChild(card);
+      }
+    }
+
+    if (hangarModuleGrid) {
+      hangarModuleGrid.innerHTML = '';
+      for (const mod of HANGAR_MODULES) {
+        const unlocked = unlockAll || mod.req(stats);
+        const equipped = equippedMod === mod.id;
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `hangar-card${equipped ? ' is-equipped' : ''}${unlocked ? '' : ' is-locked'}`;
+        card.disabled = !unlocked;
+        card.dataset.moduleId = mod.id;
+        const title = document.createElement('strong');
+        title.textContent = mod.name;
+        const desc = document.createElement('p');
+        desc.textContent = mod.desc;
+        const state = document.createElement('span');
+        state.className = 'hangar-state';
+        state.textContent = equipped ? '✓ 已装配' : unlocked ? '点击装配' : `🔒 ${mod.reqLabel}`;
+        card.append(title, desc, state);
+        card.addEventListener('click', () => {
+          clickSfx();
+          callbacks.onSelectModule?.(mod.id);
+        });
+        hangarModuleGrid.appendChild(card);
+      }
+    }
+  }
+
+  function openHangar(save) {
+    closeAll();
+    renderHangar(save);
+    safeOpenDialog(hangarDialog);
   }
 
   function openHelp() {
@@ -625,6 +722,8 @@ export function createCodexAndModals(callbacks = {}) {
     openCodex,
     openSettings,
     openHelp,
+    openHangar,
+    updateHangar: renderHangar,
     closeAll,
     updateCodex,
     isOpen,

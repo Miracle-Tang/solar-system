@@ -61,8 +61,78 @@ float sunFbm(vec3 p) {
 `;
 
 /**
+ * Infinite-resolution GPU Procedural Milky Way & Deep-Space Nebula Skybox Shader.
+ */
+export function createNebulaSkyMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vDir;
+      ${SIMPLEX_3D_GLSL}
+
+      void main() {
+        vec3 d = normalize(vDir);
+
+        // Tilted galactic plane & subtle warp
+        float galCoord = d.y * 0.76 + d.x * 0.46 - d.z * 0.45;
+        float galWarp = snoise(d * 2.1) * 0.11;
+        float band = exp(-pow((galCoord + galWarp) * 2.75, 2.0));
+        float wideBand = exp(-pow((galCoord + galWarp * 0.5) * 1.35, 2.0));
+
+        // Multi-scale nebula structure & dark interstellar dust rift
+        float n1 = sunFbm(d * 2.6 + vec3(1.2, -0.7, 2.4));
+        float n2 = sunFbm(d * 5.8 + vec3(n1 * 0.8, -n1 * 0.5, 0.9));
+        float fine = sunFbm(d * 13.5 - vec3(n2 * 0.6));
+        float dustRift = smoothstep(0.46, 0.76, sunFbm(d * 6.4 + vec3(4.1, 1.3, -2.8)));
+        float coreMask = smoothstep(-0.2, 0.85, d.x * 0.6 + d.z * 0.8) * band;
+
+        // Deep observatory obsidian-navy void base
+        vec3 col = vec3(0.011, 0.017, 0.042);
+
+        // Indigo-sapphire galactic band
+        float mw = band * smoothstep(0.26, 0.84, n1) * (1.0 - dustRift * 0.65);
+        col += vec3(0.085, 0.115, 0.275) * mw * 0.85;
+
+        // Violet & magenta emission clouds along outer arms
+        float violetWisp = wideBand * smoothstep(0.48, 0.86, n2) * (1.0 - dustRift * 0.52);
+        col += vec3(0.145, 0.082, 0.255) * violetWisp * 0.52;
+
+        // Warm champagne-amber galactic core glow
+        float goldCloud = coreMask * smoothstep(0.38, 0.82, n2 * 0.7 + fine * 0.3) * (1.0 - dustRift * 0.55);
+        col += vec3(0.28, 0.165, 0.085) * goldCloud * 0.78;
+
+        // Delicate cyan-teal ionized deep-space pockets
+        float teal = smoothstep(0.58, 0.88, n1 * n2 * 1.85) * (0.35 + 0.65 * wideBand);
+        col += vec3(0.035, 0.155, 0.215) * teal * 0.62;
+
+        // Fine unresolved starlight shimmer inside the Milky Way band
+        float starDust = pow(smoothstep(0.55, 0.94, fine), 2.0) * band * (1.0 - dustRift * 0.75);
+        col += vec3(0.18, 0.21, 0.28) * starDust * 0.45;
+
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
  * Animated boiling Sun surface shader with convective granulation, active plages,
- * warm limb darkening and bright HDR photosphere core for UnrealBloomPass.
+ * sunspot penumbra, warm limb darkening and bright HDR photosphere core.
  */
 export function createSunMaterial() {
   return new THREE.ShaderMaterial({
@@ -97,25 +167,26 @@ export function createSunMaterial() {
         float w1 = snoise(p + vec3(t, -t * 0.6, t * 0.4));
         float w2 = snoise(p * 1.9 + vec3(-t * 0.8, t * 0.5, w1 * 0.9));
         float gran = sunFbm(p * 1.45 + vec3(w1 * 0.45, w2 * 0.45, t * 0.35));
-        float fineCells = snoise(vLocalPos * 14.0 + vec3(t * 1.4, -t * 1.1, w2)) * 0.5 + 0.5;
-        float spots = smoothstep(0.24, 0.34, sunFbm(vLocalPos * 2.4 + vec3(0.0, t * 0.1, 0.0)));
+        float fineCells = snoise(vLocalPos * 16.0 + vec3(t * 1.4, -t * 1.1, w2)) * 0.5 + 0.5;
+        float spots = smoothstep(0.24, 0.36, sunFbm(vLocalPos * 2.5 + vec3(0.0, t * 0.08, 0.0)));
+        float plage = smoothstep(0.68, 0.92, gran) * 0.25;
 
-        float heat = clamp(gran * 0.72 + fineCells * 0.28, 0.0, 1.0) * mix(0.42, 1.0, spots);
+        float heat = clamp(gran * 0.72 + fineCells * 0.28 + plage, 0.0, 1.0) * mix(0.38, 1.0, spots);
 
-        vec3 deepRed = vec3(0.76, 0.17, 0.03);
-        vec3 plasmaOrange = vec3(1.05, 0.48, 0.08);
-        vec3 golden = vec3(1.26, 0.88, 0.32);
-        vec3 coreWhite = vec3(1.48, 1.38, 1.08);
+        vec3 deepRed = vec3(0.76, 0.16, 0.03);
+        vec3 plasmaOrange = vec3(1.08, 0.48, 0.08);
+        vec3 golden = vec3(1.30, 0.90, 0.34);
+        vec3 coreWhite = vec3(1.52, 1.40, 1.10);
 
-        vec3 col = mix(deepRed, plasmaOrange, smoothstep(0.15, 0.48, heat));
+        vec3 col = mix(deepRed, plasmaOrange, smoothstep(0.14, 0.48, heat));
         col = mix(col, golden, smoothstep(0.44, 0.76, heat));
         col = mix(col, coreWhite, smoothstep(0.74, 0.96, heat));
 
-        // Realistic solar limb darkening + bright hot chromosphere edge
+        // Solar limb darkening + hot incandescent chromosphere rim
         float ndotv = max(dot(normalize(vWorldNormal), normalize(vViewDir)), 0.0);
         float limbDark = pow(ndotv, 0.42);
-        float chromoRim = pow(1.0 - ndotv, 3.2);
-        col = col * mix(0.62, 1.14, limbDark) + vec3(1.25, 0.52, 0.12) * chromoRim * 0.95;
+        float chromoRim = pow(1.0 - ndotv, 3.0);
+        col = col * mix(0.60, 1.16, limbDark) + vec3(1.35, 0.55, 0.14) * chromoRim * 0.95;
 
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
@@ -127,11 +198,58 @@ export function createSunMaterial() {
 }
 
 /**
+ * Animated magnetic plasma prominence shader with smooth footpoint & edge fade.
+ */
+export function createProminenceMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        vUv = uv;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        float archFade = sin(clamp(vUv.x, 0.0, 1.0) * 3.14159265);
+        archFade = pow(max(archFade, 0.0), 1.35);
+        float radialFade = pow(abs(dot(normalize(vWorldNormal), normalize(vViewDir))), 1.35);
+
+        float flow = 0.62 + 0.38 * sin(vUv.x * 18.0 - uTime * 2.8) * cos(vUv.y * 6.283 + uTime * 1.6);
+        float alpha = archFade * radialFade * flow * 0.68;
+        if (alpha <= 0.005) discard;
+
+        vec3 col = mix(vec3(1.0, 0.38, 0.08), vec3(1.25, 0.82, 0.32), archFade * 0.7);
+        gl_FragColor = vec4(col * alpha * 1.4, alpha);
+      }
+    `,
+  });
+}
+
+/**
  * Earth Day/Night shader:
  * - Lit hemisphere: diffuse continents, specular ocean glint, bump-perturbed mountain relief
  * - Twilight terminator: subtle warm sunset scatter
  * - Dark hemisphere: crisp golden city lights illuminated strictly away from the Sun
- * - Rim: subtle blue Rayleigh scattering
+ * - Rim: smooth Rayleigh scattering integrated on surface (no floating seam!)
  */
 export function createEarthMaterial({ map, nightMap, roughnessMap, bumpMap }) {
   return new THREE.ShaderMaterial({
@@ -189,31 +307,30 @@ export function createEarthMaterial({ map, nightMap, roughnessMap, bumpMap }) {
         vec3 nightTex = texture2D(uNightMap, vUv).rgb;
         float rough = texture2D(uRoughnessMap, vUv).r;
 
-        // Smooth day/night terminator
         float dayFactor = smoothstep(-0.08, 0.18, ndotl);
         float diffuse = max(ndotl, 0.0);
 
         // Ocean specular glint (glossy water vs matte land)
         vec3 H = normalize(sunDir + viewDir);
         float specMask = clamp(1.0 - rough * 1.15, 0.0, 1.0);
-        float spec = pow(max(dot(bumpedN, H), 0.0), 42.0) * specMask * 0.72 * smoothstep(0.0, 0.22, ndotlRaw);
+        float spec = pow(max(dot(bumpedN, H), 0.0), 46.0) * specMask * 0.78 * smoothstep(0.0, 0.22, ndotlRaw);
 
-        // Subtle warm twilight band right on the terminator
-        float twilight = exp(-pow((ndotlRaw - 0.02) / 0.11, 2.0)) * 0.22;
-        vec3 twilightCol = vec3(0.95, 0.42, 0.18) * twilight;
+        // Warm sunset band along terminator
+        float twilight = exp(-pow((ndotlRaw - 0.02) / 0.11, 2.0)) * 0.25;
+        vec3 twilightCol = vec3(0.98, 0.44, 0.18) * twilight;
 
-        // Ambient deep-space blue fill so dark side continents stay faintly readable
-        vec3 nightAmbient = dayTex * vec3(0.055, 0.08, 0.145);
+        // Ambient deep-space starlight fill so dark side stays dimly contoured
+        vec3 nightAmbient = dayTex * vec3(0.048, 0.072, 0.138);
 
-        // City lights illuminate cleanly ONLY on the dark hemisphere (dot < 0.05)
+        // City lights illuminate cleanly ONLY on the dark hemisphere
         float nightMask = smoothstep(0.06, -0.14, ndotlRaw);
-        vec3 cityGlow = nightTex * nightMask * vec3(1.45, 1.25, 0.95);
+        vec3 cityGlow = nightTex * nightMask * vec3(1.48, 1.26, 0.94);
 
-        // Subtle Rayleigh blue scatter on sunlit limb
-        float fresnel = pow(1.0 - max(dot(N, viewDir), 0.0), 3.4);
-        vec3 scatter = vec3(0.24, 0.58, 1.0) * fresnel * smoothstep(-0.22, 0.45, ndotlRaw) * 0.52;
+        // Integrated Rayleigh blue scatter on sunlit limb (zero floating seam)
+        float fresnel = pow(1.0 - max(dot(N, viewDir), 0.0), 3.1);
+        vec3 scatter = vec3(0.24, 0.62, 1.0) * fresnel * smoothstep(-0.24, 0.45, ndotlRaw) * 0.68;
 
-        vec3 litDay = dayTex * (diffuse * 1.18 + 0.04) + vec3(1.0, 0.96, 0.88) * spec;
+        vec3 litDay = dayTex * (diffuse * 1.2 + 0.035) + vec3(1.0, 0.96, 0.88) * spec;
         vec3 color = mix(nightAmbient, litDay, dayFactor) + twilightCol + cityGlow + scatter;
 
         gl_FragColor = vec4(color, 1.0);
@@ -225,16 +342,193 @@ export function createEarthMaterial({ map, nightMap, roughnessMap, bumpMap }) {
 }
 
 /**
- * Saturn Ring shader with exact geometric planet shadow cast away from the Sun (origin).
- * Computes cylinder shadow behind Saturn along sunDir = normalize(uPlanetCenter - uSunPosition).
+ * Unified Cinema-Grade Planet & Moon Shader:
+ * - Seamless surface-integrated Fresnel atmospheric scatter (eliminates FrontSide dark seam!)
+ * - Optional tangent-space bump relief & icy specular highlight
+ * - Optional real-time planetary ring shadow projection onto cloud tops (Saturn!)
+ * - Optional Titan dual-layer golden-amber + stratospheric blue haze scatter
  */
-export function createSaturnRingMaterial(ringMap, planetRadius) {
+export function createPlanetMaterial({
+  map = null,
+  bumpMap = null,
+  fallbackColor = 0xcbd5e1,
+  bumpScale = 0.2,
+  roughness = 0.84,
+  specularStrength = 0.08,
+  diffuseWrap = 0.08,
+  rimColor = 0x67b8ff,
+  rimPower = 3.2,
+  rimIntensity = 0.32,
+  terminatorTint = 0xff8040,
+  terminatorStrength = 0.08,
+  hasRingShadow = false,
+  ringMap = null,
+  ringInner = 1.32,
+  ringOuter = 2.38,
+  isTitanHaze = false,
+} = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: map },
+      uHasMap: { value: map ? 1.0 : 0.0 },
+      uBumpMap: { value: bumpMap },
+      uHasBump: { value: bumpMap ? 1.0 : 0.0 },
+      uFallbackColor: { value: new THREE.Color(fallbackColor) },
+      uBumpScale: { value: bumpScale },
+      uRoughness: { value: roughness },
+      uSpecularStrength: { value: specularStrength },
+      uDiffuseWrap: { value: diffuseWrap },
+      uRimColor: { value: new THREE.Color(rimColor) },
+      uRimPower: { value: rimPower },
+      uRimIntensity: { value: rimIntensity },
+      uTerminatorTint: { value: new THREE.Color(terminatorTint) },
+      uTerminatorStrength: { value: terminatorStrength },
+      uSunPosition: { value: new THREE.Vector3(0, 0, 0) },
+      uHasRingShadow: { value: hasRingShadow ? 1.0 : 0.0 },
+      uRingMap: { value: ringMap },
+      uRingNormal: { value: new THREE.Vector3(0, 1, 0) },
+      uPlanetCenter: { value: new THREE.Vector3(0, 0, 0) },
+      uRingInner: { value: ringInner },
+      uRingOuter: { value: ringOuter },
+      uIsTitanHaze: { value: isTitanHaze ? 1.0 : 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      void main() {
+        vUv = uv;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      uniform float uHasMap;
+      uniform sampler2D uBumpMap;
+      uniform float uHasBump;
+      uniform vec3 uFallbackColor;
+      uniform float uBumpScale;
+      uniform float uRoughness;
+      uniform float uSpecularStrength;
+      uniform float uDiffuseWrap;
+      uniform vec3 uRimColor;
+      uniform float uRimPower;
+      uniform float uRimIntensity;
+      uniform vec3 uTerminatorTint;
+      uniform float uTerminatorStrength;
+      uniform vec3 uSunPosition;
+
+      uniform float uHasRingShadow;
+      uniform sampler2D uRingMap;
+      uniform vec3 uRingNormal;
+      uniform vec3 uPlanetCenter;
+      uniform float uRingInner;
+      uniform float uRingOuter;
+      uniform float uIsTitanHaze;
+
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 sunDir = normalize(uSunPosition - vWorldPos);
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+
+        vec3 surfN = N;
+        if (uHasBump > 0.5) {
+          vec2 texel = vec2(1.0 / 1024.0, 1.0 / 512.0);
+          float hL = texture2D(uBumpMap, vUv - vec2(texel.x, 0.0)).r;
+          float hR = texture2D(uBumpMap, vUv + vec2(texel.x, 0.0)).r;
+          float hD = texture2D(uBumpMap, vUv - vec2(0.0, texel.y)).r;
+          float hU = texture2D(uBumpMap, vUv + vec2(0.0, texel.y)).r;
+          vec3 upRef = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+          vec3 T = normalize(cross(upRef, N));
+          vec3 B = cross(N, T);
+          surfN = normalize(N + (T * (hL - hR) + B * (hD - hU)) * (uBumpScale * 4.5));
+        }
+
+        vec3 albedo = uHasMap > 0.5 ? texture2D(uMap, vUv).rgb : uFallbackColor;
+
+        float ndotlRaw = dot(N, sunDir);
+        float ndotl = dot(surfN, sunDir);
+        float wrapDiff = clamp((ndotl + uDiffuseWrap) / (1.0 + uDiffuseWrap), 0.0, 1.0);
+        float dayMask = smoothstep(-0.10, 0.18, ndotl);
+
+        // Ring shadow projected onto planet sphere (e.g., Saturn's rings casting stripes onto cloud tops!)
+        float ringShadow = 1.0;
+        if (uHasRingShadow > 0.5 && ndotlRaw > -0.05) {
+          vec3 rN = normalize(uRingNormal);
+          float denom = dot(sunDir, rN);
+          if (abs(denom) > 0.001) {
+            float tHit = dot(uPlanetCenter - vWorldPos, rN) / denom;
+            if (tHit > 0.0) {
+              vec3 hitPos = vWorldPos + sunDir * tHit;
+              float rDist = length(hitPos - uPlanetCenter);
+              if (rDist > uRingInner && rDist < uRingOuter) {
+                float uRing = (rDist - uRingInner) / max(0.001, uRingOuter - uRingInner);
+                float rAlpha = texture2D(uRingMap, vec2(uRing, 0.5)).a;
+                ringShadow = 1.0 - rAlpha * 0.72 * smoothstep(-0.04, 0.14, ndotlRaw);
+              }
+            }
+          }
+        }
+
+        // Specular sheen (icy worlds like Europa & Enceladus)
+        vec3 H = normalize(sunDir + viewDir);
+        float shininess = mix(64.0, 10.0, clamp(uRoughness, 0.0, 1.0));
+        float spec = pow(max(dot(surfN, H), 0.0), shininess) * uSpecularStrength * smoothstep(0.0, 0.25, ndotlRaw) * ringShadow;
+
+        // Subtle terminator scattering glow
+        float termBand = exp(-pow((ndotlRaw - 0.02) / 0.14, 2.0)) * uTerminatorStrength;
+        vec3 termGlow = uTerminatorTint * termBand;
+
+        // Subtle cool cosmic starlight fill on night hemisphere
+        vec3 nightFill = albedo * vec3(0.045, 0.065, 0.125);
+        vec3 litSurface = albedo * (wrapDiff * 1.18 * ringShadow + 0.03) + vec3(0.98, 0.99, 1.0) * spec;
+        vec3 color = mix(nightFill, litSurface, dayMask) + termGlow;
+
+        // Surface-integrated atmospheric limb scattering
+        float fresnel = pow(1.0 - max(dot(N, viewDir), 0.0), uRimPower);
+        float sunLimbMod = smoothstep(-0.28, 0.5, ndotlRaw) * 0.88 + 0.12;
+        color += uRimColor * fresnel * uRimIntensity * sunLimbMod * mix(0.45, 1.0, ringShadow);
+
+        // Titan extra detached stratospheric blue-violet upper haze layer
+        if (uIsTitanHaze > 0.5) {
+          float outerFresnel = pow(1.0 - max(dot(N, viewDir), 0.0), 5.2);
+          color += vec3(0.42, 0.68, 0.98) * outerFresnel * smoothstep(-0.1, 0.6, ndotlRaw) * 0.36;
+        }
+
+        gl_FragColor = vec4(color, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Planetary Ring shader with exact geometric planet shadow cast away from the Sun (origin).
+ * Works cleanly for both Saturn's golden-ice rings and Uranus's 98-deg tilted rings.
+ */
+export function createPlanetaryRingMaterial(
+  ringMap,
+  planetRadius,
+  { shadowTint = 0x101728, phaseBright = 1.08, opacityScale = 1.0 } = {}
+) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uRingMap: { value: ringMap },
       uSunPosition: { value: new THREE.Vector3(0, 0, 0) },
       uPlanetCenter: { value: new THREE.Vector3(0, 0, 0) },
       uPlanetRadius: { value: planetRadius },
+      uShadowTint: { value: new THREE.Color(shadowTint) },
+      uPhaseBright: { value: phaseBright },
+      uOpacityScale: { value: opacityScale },
     },
     transparent: true,
     depthWrite: false,
@@ -255,15 +549,19 @@ export function createSaturnRingMaterial(ringMap, planetRadius) {
       uniform vec3 uSunPosition;
       uniform vec3 uPlanetCenter;
       uniform float uPlanetRadius;
+      uniform vec3 uShadowTint;
+      uniform float uPhaseBright;
+      uniform float uOpacityScale;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
 
       void main() {
         vec4 tex = texture2D(uRingMap, vec2(vUv.x, 0.5));
-        if (tex.a < 0.01) discard;
+        float alpha = tex.a * uOpacityScale;
+        if (alpha < 0.008) discard;
 
-        // Ray-cylinder shadow cast by Saturn sphere away from Sun
+        // Ray-cylinder shadow cast by planet sphere away from Sun
         vec3 sunToPlanet = uPlanetCenter - uSunPosition;
         vec3 lightDir = normalize(sunToPlanet);
         vec3 rel = vWorldPos - uPlanetCenter;
@@ -272,20 +570,17 @@ export function createSaturnRingMaterial(ringMap, planetRadius) {
         vec3 perpVec = rel - lightDir * along;
         float perpDist = length(perpVec);
 
-        // Shadow applies only on the far side behind Saturn (along > 0)
         float behindMask = smoothstep(0.0, uPlanetRadius * 0.16, along);
-        float umbra = smoothstep(uPlanetRadius * 0.94, uPlanetRadius * 1.045, perpDist);
+        float umbra = smoothstep(uPlanetRadius * 0.94, uPlanetRadius * 1.05, perpDist);
         float litFactor = mix(1.0, umbra, behindMask);
 
-        // Subtle phase sheen from sunlit ice crystals
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
         float phase = 0.88 + 0.22 * abs(dot(viewDir, lightDir));
 
-        vec3 shadowTint = vec3(0.075, 0.095, 0.155);
-        vec3 litColor = tex.rgb * phase * 1.08;
-        vec3 color = mix(tex.rgb * shadowTint, litColor, litFactor);
+        vec3 litColor = tex.rgb * phase * uPhaseBright;
+        vec3 color = mix(tex.rgb * uShadowTint, litColor, litFactor);
 
-        gl_FragColor = vec4(color, tex.a);
+        gl_FragColor = vec4(color, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -293,12 +588,17 @@ export function createSaturnRingMaterial(ringMap, planetRadius) {
   });
 }
 
+export function createSaturnRingMaterial(ringMap, planetRadius) {
+  return createPlanetaryRingMaterial(ringMap, planetRadius);
+}
+
 /**
- * Reusable atmospheric Fresnel glow shader (Earth, Venus, Mars, Uranus, Neptune, Jupiter, Sun).
+ * Outer BackSide volumetric atmospheric halo shader (Earth, Venus, Mars, Jupiter, Saturn, Titan, Uranus, Neptune, Sun).
+ * Uses BackSide rendering so the glow feathers seamlessly outward from the planet limb with ZERO dark gap or hard outline!
  */
 export function createAtmosphereMaterial(
   colorHex,
-  { intensity = 0.72, power = 3.2, sunAware = true, side = THREE.FrontSide } = {}
+  { intensity = 0.72, power = 3.2, sunAware = true, limbRatio = 0.58 } = {}
 ) {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -307,11 +607,12 @@ export function createAtmosphereMaterial(
       uPower: { value: power },
       uSunPosition: { value: new THREE.Vector3(0, 0, 0) },
       uSunAware: { value: sunAware ? 1.0 : 0.0 },
+      uLimbRatio: { value: limbRatio },
     },
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side,
+    side: THREE.BackSide,
     vertexShader: /* glsl */ `
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
@@ -329,6 +630,7 @@ export function createAtmosphereMaterial(
       uniform float uPower;
       uniform vec3 uSunPosition;
       uniform float uSunAware;
+      uniform float uLimbRatio;
 
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
@@ -336,18 +638,170 @@ export function createAtmosphereMaterial(
       void main() {
         vec3 N = normalize(vWorldNormal);
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float ndotv = abs(dot(N, V));
-        float fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), uPower);
-        float edgeFeather = smoothstep(0.0, 0.34, ndotv);
+        // BackSide normal faces outward; dot(-N, V) is 0 at outer edge and ~uLimbRatio at planet horizon
+        float ndotv = clamp(dot(-N, V), 0.0, 1.0);
+        float halo = pow(clamp(ndotv / max(uLimbRatio, 0.2), 0.0, 1.0), uPower);
 
         float sunMod = 1.0;
         if (uSunAware > 0.5) {
           vec3 L = normalize(uSunPosition - vWorldPos);
-          sunMod = smoothstep(-0.35, 0.55, dot(N, L)) * 0.85 + 0.15;
+          sunMod = smoothstep(-0.32, 0.58, dot(N, L)) * 0.88 + 0.12;
         }
 
-        float alpha = fresnel * edgeFeather * uIntensity * 1.24 * sunMod;
-        gl_FragColor = vec4(uColor * alpha * 1.18, alpha);
+        float alpha = halo * uIntensity * sunMod;
+        if (alpha <= 0.002) discard;
+        gl_FragColor = vec4(uColor * alpha * 1.12, alpha);
+      }
+    `,
+  });
+}
+
+/**
+ * Flowing holographic ribbon shader for Halley's Comet dual ion + dust tails.
+ */
+export function createCometTailMaterial(colorHex, { opacity = 0.55, speed = 1.4, frequency = 6.0 } = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uOpacity: { value: opacity },
+      uSpeed: { value: speed },
+      uFreq: { value: frequency },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uSpeed;
+      uniform float uFreq;
+      varying vec2 vUv;
+
+      void main() {
+        // vUv.x: 0 at nucleus -> 1 at tail tip; vUv.y: 0..1 across ribbon width
+        float crossFade = sin(clamp(vUv.y, 0.0, 1.0) * 3.14159265);
+        crossFade = pow(max(crossFade, 0.0), 1.6);
+        float lenFade = smoothstep(0.0, 0.06, vUv.x) * pow(clamp(1.0 - vUv.x, 0.0, 1.0), 1.45);
+        float streak1 = 0.65 + 0.35 * sin(vUv.y * uFreq * 3.14159 + vUv.x * 8.0 - uTime * uSpeed * 3.5);
+        float streak2 = 0.72 + 0.28 * cos(vUv.y * (uFreq * 1.8) * 3.14159 - vUv.x * 12.0 + uTime * uSpeed * 2.1);
+
+        float alpha = crossFade * lenFade * streak1 * streak2 * uOpacity;
+        if (alpha <= 0.003) discard;
+
+        vec3 col = mix(vec3(1.0), uColor, smoothstep(0.0, 0.32, vUv.x));
+        gl_FragColor = vec4(col * alpha * 1.25, alpha);
+      }
+    `,
+  });
+}
+
+/**
+ * Exponentially feathered hologram beacon/gate vertical light pillar shader.
+ */
+export function createHologramBeamMaterial(colorHex = 0x6ce5ff) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uOpacity: { value: 0.16 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        vUv = uv;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        if (uOpacity <= 0.004) discard;
+        // Smooth fade to zero at top and very bottom
+        float yFade = smoothstep(0.0, 0.14, vUv.y) * pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.85);
+        float edgeFade = pow(abs(dot(normalize(vWorldNormal), normalize(vViewDir))), 0.85);
+        float scan = 0.82 + 0.18 * sin(vUv.y * 28.0 - uTime * 3.2);
+        float alpha = yFade * edgeFade * scan * uOpacity;
+        if (alpha <= 0.002) discard;
+        gl_FragColor = vec4(uColor * alpha * 1.3, alpha);
+      }
+    `,
+  });
+}
+
+/**
+ * Feathered ion thruster plasma cone shader (eliminates hard geometric cone edge).
+ */
+export function createThrusterFlameMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(0x45d8ff) },
+      uCoreColor: { value: new THREE.Color(0xeefcff) },
+      uOpacity: { value: 0.85 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        vUv = uv;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uCoreColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        if (uOpacity <= 0.005) discard;
+        // ConeGeometry vUv.y runs 0 at tip (tail end) -> 1 at base (nozzle)
+        float along = clamp(vUv.y, 0.0, 1.0);
+        float tipFade = pow(along, 1.55);
+        float rim = pow(abs(dot(normalize(vWorldNormal), normalize(vViewDir))), 1.1);
+        float ripple = 0.86 + 0.14 * sin(along * 24.0 + uTime * 34.0);
+        float alpha = tipFade * rim * ripple * uOpacity;
+        vec3 col = mix(uColor, uCoreColor, pow(along, 2.2));
+        gl_FragColor = vec4(col * alpha * 1.45, clamp(alpha, 0.0, 1.0));
       }
     `,
   });
@@ -387,7 +841,6 @@ export function createPulseRingMaterial() {
         float r = length(vLocalPos);
         if (r > 1.0 || r < 0.62) discard;
 
-        // Sharp outer leading rim at r ~ 0.96, soft feathered inner wake toward 0.62
         float t = clamp((r - 0.62) / 0.38, 0.0, 1.0);
         float wake = pow(t, 2.4) * smoothstep(1.0, 0.96, r);
         float crest = exp(-pow((r - 0.955) / 0.032, 2.0));
@@ -404,7 +857,7 @@ export function createPulseRingMaterial() {
 }
 
 /**
- * Twinkling spectral starfield shader for THREE.Points.
+ * Twinkling spectral starfield shader with delicate 4-point optical diffraction spikes on bright stars.
  */
 export function createStarfieldMaterial() {
   return new THREE.ShaderMaterial({
@@ -427,28 +880,37 @@ export function createStarfieldMaterial() {
 
       varying vec3 vColor;
       varying float vAlpha;
+      varying float vSpike;
 
       void main() {
         vColor = aColor;
         float twinkle = mix(0.76 + 0.24 * sin(uTime * 1.8 + aPhase), 0.94, uReducedMotion);
         vAlpha = twinkle;
+        vSpike = smoothstep(3.8, 6.2, aSize);
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = clamp(aSize * uPixelRatio * (520.0 / max(-mvPosition.z, 1.0)), 1.2, 11.0);
+        gl_PointSize = clamp(aSize * uPixelRatio * (520.0 / max(-mvPosition.z, 1.0)), 1.2, 16.0);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
     fragmentShader: /* glsl */ `
       varying vec3 vColor;
       varying float vAlpha;
+      varying float vSpike;
 
       void main() {
         vec2 c = gl_PointCoord - vec2(0.5);
         float d = length(c) * 2.0;
         if (d > 1.0) discard;
-        float core = exp(-d * d * 5.2);
-        float halo = pow(1.0 - d, 2.2) * 0.45;
-        float a = (core + halo) * vAlpha;
-        gl_FragColor = vec4(vColor * (1.0 + core * 0.45), a);
+        float core = exp(-d * d * 5.6);
+        float halo = pow(1.0 - d, 2.4) * 0.42;
+
+        // Subtle 4-point observatory diffraction spikes on bright stars only
+        float spikeX = exp(-abs(c.y) * 28.0) * exp(-abs(c.x) * 4.5);
+        float spikeY = exp(-abs(c.x) * 28.0) * exp(-abs(c.y) * 4.5);
+        float spikes = (spikeX + spikeY) * vSpike * 0.55;
+
+        float a = clamp((core + halo + spikes) * vAlpha, 0.0, 1.0);
+        gl_FragColor = vec4(vColor * (1.0 + core * 0.45 + spikes * 0.6), a);
       }
     `,
   });
@@ -494,7 +956,6 @@ export function createShieldMaterial() {
       varying vec3 vViewDir;
       varying vec3 vLocalPos;
 
-      // Fast procedural hexagonal grid
       float hexPattern(vec2 p) {
         p *= 7.5;
         vec2 r = vec2(1.0, 1.73205);
@@ -569,3 +1030,62 @@ export function createParticlePointMaterial() {
     `,
   });
 }
+
+/**
+ * Lightweight cinema finish ShaderPass definition:
+ * - Subtle optical lens vignette
+ * - Ultra-fine triangular-PDF film dithering to eliminate dark sky banding
+ * - Dynamic radial chromatic aberration during warp dash / slingshot
+ */
+export const CinematicFinishShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uWarpAmount: { value: 0 },
+    uVignette: { value: 0.24 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uWarpAmount;
+    uniform float uVignette;
+    varying vec2 vUv;
+
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+
+    void main() {
+      vec2 centered = vUv - vec2(0.5);
+      float distSq = dot(centered, centered);
+
+      vec3 col;
+      if (uWarpAmount > 0.005) {
+        vec2 shift = centered * (0.0045 * uWarpAmount * (0.3 + distSq * 2.0));
+        col.r = texture2D(tDiffuse, clamp(vUv + shift, 0.001, 0.999)).r;
+        col.g = texture2D(tDiffuse, vUv).g;
+        col.b = texture2D(tDiffuse, clamp(vUv - shift, 0.001, 0.999)).b;
+      } else {
+        col = texture2D(tDiffuse, vUv).rgb;
+      }
+
+      // Soft cinema vignette
+      float vig = 1.0 - smoothstep(0.18, 0.72, distSq) * uVignette;
+      col *= vig;
+
+      // Subtle anti-banding film dither
+      float dither = (hash12(gl_FragCoord.xy) - 0.5) * (1.0 / 255.0);
+      col += vec3(dither);
+
+      gl_FragColor = vec4(max(col, 0.0), 1.0);
+    }
+  `,
+};

@@ -2,9 +2,58 @@ import { clamp } from '../core/math.js';
 
 const PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
 
+const ATMOSPHERE_SPECS = {
+  title: {
+    lpFreq: 1050,
+    specs: [
+      [110, 0, 'triangle'],
+      [110.55, 0, 'sine'],
+      [164.81, -4, 'sine'],
+      [220, 4, 'sine'],
+    ],
+  },
+  chapter1: {
+    lpFreq: 1280,
+    specs: [
+      [130.81, 0, 'triangle'],
+      [131.3, 0, 'sine'],
+      [196.0, -3, 'sine'],
+      [261.63, 4, 'sine'],
+    ],
+  },
+  chapter2: {
+    lpFreq: 860,
+    specs: [
+      [82.41, 0, 'triangle'],
+      [82.8, 0, 'sine'],
+      [123.47, -5, 'sine'],
+      [164.81, 5, 'sine'],
+    ],
+  },
+  chapter3: {
+    lpFreq: 1480,
+    specs: [
+      [146.83, 0, 'sine'],
+      [220.0, -4, 'sine'],
+      [293.66, 3, 'sine'],
+      [440.0, 6, 'sine'],
+    ],
+  },
+  observatory: {
+    lpFreq: 980,
+    specs: [
+      [98.0, 0, 'sine'],
+      [146.83, -3, 'sine'],
+      [196.0, 4, 'sine'],
+      [293.66, -2, 'sine'],
+    ],
+  },
+};
+
 export function createSoundEngine() {
   let enabled = true;
   let volume = 0.7;
+  let atmosphereMode = 'title';
   let ctx = null;
   let master = null;
   let padNodes = null;
@@ -92,19 +141,13 @@ export function createSoundEngine() {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.068, t + 2.2);
 
+    const preset = ATMOSPHERE_SPECS[atmosphereMode] || ATMOSPHERE_SPECS.title;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 1050;
+    lp.frequency.value = preset.lpFreq;
     lp.Q.value = 0.5;
 
-    const specs = [
-      [110, 0, 'triangle'],
-      [110.55, 0, 'sine'],
-      [164.81, -4, 'sine'],
-      [220, 4, 'sine'],
-    ];
-
-    const oscs = specs.map(([freq, detune, type]) => {
+    const oscs = preset.specs.map(([freq, detune, type]) => {
       const o = ctx.createOscillator();
       o.type = type;
       o.frequency.value = freq;
@@ -191,8 +234,31 @@ export function createSoundEngine() {
 
     o.connect(g);
     g.connect(master);
+    o.onended = () => {
+      try {
+        o.disconnect();
+        g.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     o.start(t);
     o.stop(t + dur + 0.03);
+  }
+
+  function setAtmosphere(mode = 'title') {
+    const nextMode = ATMOSPHERE_SPECS[mode] ? mode : 'title';
+    if (nextMode === atmosphereMode) return;
+    atmosphereMode = nextMode;
+    if (!ctx || !padNodes) return;
+    const preset = ATMOSPHERE_SPECS[atmosphereMode];
+    const t = ctx.currentTime;
+    padNodes.lp.frequency.setTargetAtTime(preset.lpFreq, t, 0.9);
+    padNodes.oscs.forEach((osc, i) => {
+      const spec = preset.specs[i] || preset.specs[0];
+      osc.frequency.setTargetAtTime(spec[0], t, 1.1);
+      osc.detune.setTargetAtTime(spec[1], t, 1.1);
+    });
   }
 
   function activate() {
@@ -257,6 +323,15 @@ export function createSoundEngine() {
     src.connect(bp);
     bp.connect(g);
     g.connect(master);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        bp.disconnect();
+        g.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     src.start(t);
     src.stop(t + dur + 0.05);
 
@@ -316,6 +391,15 @@ export function createSoundEngine() {
     src.connect(lp);
     lp.connect(g);
     g.connect(master);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        lp.disconnect();
+        g.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     src.start(t);
     src.stop(t + 0.25);
   }
@@ -404,6 +488,15 @@ export function createSoundEngine() {
     src.connect(bp);
     bp.connect(g);
     g.connect(master);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        bp.disconnect();
+        g.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     src.start(t);
     src.stop(t + dur + 0.04);
   }
@@ -446,6 +539,30 @@ export function createSoundEngine() {
     tone(330, 440, 0.17, 0.055, 'triangle', 0.18);
   }
 
+  function playShutter() {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    tone(1480, 740, 0.045, 0.06, 'triangle', 0);
+    tone(980, 1720, 0.075, 0.04, 'sine', 0.045);
+  }
+
+  function playThermalWarn() {
+    if (!enabled || !ensureContext()) return;
+    tone(520, 410, 0.12, 0.05, 'sawtooth', 0);
+    tone(660, 520, 0.14, 0.04, 'triangle', 0.12);
+  }
+
+  function playSlipstreamChime(step = 0) {
+    if (!enabled) return;
+    const ac = ensureContext();
+    if (!ac) return;
+    const idx = clamp(Math.floor(step), 0, PENTATONIC.length - 1);
+    const freq = PENTATONIC[idx] * 0.5;
+    tone(freq, freq * 1.03, 0.24, 0.045, 'sine', 0);
+    tone(freq * 1.5, freq * 1.52, 0.22, 0.02, 'triangle', 0.02);
+  }
+
   function suspend() {
     setThrust(0);
     if (ctx && ctx.state === 'running') {
@@ -463,6 +580,7 @@ export function createSoundEngine() {
     activate,
     setEnabled,
     setVolume,
+    setAtmosphere,
     setThrust,
     playDash,
     playScan,
@@ -482,6 +600,9 @@ export function createSoundEngine() {
     playDeflect,
     playDenied,
     playWarning,
+    playShutter,
+    playThermalWarn,
+    playSlipstreamChime,
     suspend,
     resume,
     isEnabled: () => enabled,

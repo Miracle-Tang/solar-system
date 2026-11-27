@@ -1,4 +1,5 @@
 import { clamp, lerp } from '../core/math.js';
+import { computeStardustPoints } from '../core/format.js';
 import { BODIES, BODIES_BY_ID } from '../core/codexData.js';
 import { getBodyPosition3D } from './orbits.js';
 import { SHIP_CONFIG, createShipState, stepShipPhysics, computeTrajectoryPreview } from './physics.js';
@@ -47,7 +48,8 @@ function getRadialTangentBasis(pos) {
 
 function resolveOffset(anchorBodyId, offset, bodyPositions, elapsedSec) {
   const anchor = bodyPositions.get(anchorBodyId) || { x: 0, y: 0, z: 0 };
-  if (!offset) return { x: anchor.x, y: 0, z: anchor.z };
+  const anchorY = anchor.y || 0;
+  if (!offset) return { x: anchor.x, y: anchorY, z: anchor.z };
 
   // Interpolate smoothly toward another celestial body (e.g. Earth -> Moon, Uranus -> Neptune)
   if (offset.towardBodyId) {
@@ -61,7 +63,7 @@ function resolveOffset(anchorBodyId, offset, bodyPositions, elapsedSec) {
     const perp = offset.perp ?? 0;
     return {
       x: lerp(anchor.x, target.x, t) + px * perp,
-      y: 0,
+      y: lerp(anchorY, target.y || 0, t),
       z: lerp(anchor.z, target.z, t) + pz * perp,
     };
   }
@@ -72,7 +74,7 @@ function resolveOffset(anchorBodyId, offset, bodyPositions, elapsedSec) {
     const perp = offset.perp ?? 0;
     return {
       x: anchor.x + basis.ux * offset.antiSun + basis.tx * perp,
-      y: 0,
+      y: anchorY,
       z: anchor.z + basis.uz * offset.antiSun + basis.tz * perp,
     };
   }
@@ -82,7 +84,7 @@ function resolveOffset(anchorBodyId, offset, bodyPositions, elapsedSec) {
     const angle = (offset.orbitAngle ?? 0) + (offset.orbitSpeed ?? 0) * elapsedSec;
     return {
       x: anchor.x + Math.cos(angle) * offset.orbitRadius,
-      y: 0,
+      y: anchorY,
       z: anchor.z + Math.sin(angle) * offset.orbitRadius,
     };
   }
@@ -94,7 +96,7 @@ function resolveOffset(anchorBodyId, offset, bodyPositions, elapsedSec) {
     const tan = offset.tangent ?? 0;
     return {
       x: anchor.x + basis.ux * rad + basis.tx * tan,
-      y: 0,
+      y: anchorY,
       z: anchor.z + basis.uz * rad + basis.tz * tan,
     };
   }
@@ -102,15 +104,21 @@ function resolveOffset(anchorBodyId, offset, bodyPositions, elapsedSec) {
   // Direct local XZ delta
   return {
     x: anchor.x + (offset.dx ?? 0),
-    y: 0,
+    y: anchorY,
     z: anchor.z + (offset.dz ?? 0),
   };
 }
 
-export function createGameSession(level, { onEvent } = {}) {
+export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = false } = {}) {
   if (!level) {
     throw new Error('createGameSession requires a valid level configuration');
   }
+
+  const scanRadiusScale = modifiers?.scanRadiusScale || 1;
+  const magnetRadiusScale = modifiers?.magnetRadiusScale || 1;
+  const energyRegenScale = modifiers?.energyRegenScale || 1;
+  const effectiveScanDefault = SCAN_DEFAULT_RADIUS * scanRadiusScale;
+  const effectiveMagnetRadius = STARDUST_MAGNET_RADIUS * magnetRadiusScale;
 
   const emit = (type, payload = {}) => {
     if (typeof onEvent === 'function') {
@@ -139,8 +147,15 @@ export function createGameSession(level, { onEvent } = {}) {
   let probeFound = false;
   let result = null;
   let trajectory = [];
-  let scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: SCAN_DEFAULT_RADIUS, timer: 0 };
+  let scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: effectiveScanDefault, timer: 0 };
   let dockTickTimer = 0;
+  let planeY = 0;
+  let sonarRevealTimer = 0;
+  let thermalWarned = false;
+  let slipstreamChimeTimer = 0;
+  let slipstreamStep = 0;
+  let ghostSampleTimer = 0;
+  let ghostPoints = [];
   const inRangeLockIds = new Set();
 
   let bodies = [];
@@ -163,10 +178,10 @@ export function createGameSession(level, { onEvent } = {}) {
         ...def,
         type: def.kind,
         x: pos.x,
-        y: 0,
+        y: pos.y || 0,
         z: pos.z,
         radius: def.radius ?? 7.5,
-        scanRadius: def.scanRadius ?? SCAN_DEFAULT_RADIUS,
+        scanRadius: (def.scanRadius ?? SCAN_DEFAULT_RADIUS) * scanRadiusScale,
         holdDuration: def.holdDuration ?? 1.5,
         targetCount: def.targetCount ?? 0,
         completed: false,
@@ -188,7 +203,7 @@ export function createGameSession(level, { onEvent } = {}) {
       return {
         ...def,
         x: pos.x,
-        y: 0,
+        y: pos.y || 0,
         z: pos.z,
         collected: false,
         magnetized: false,
@@ -222,13 +237,13 @@ export function createGameSession(level, { onEvent } = {}) {
     return {
       ...level.hiddenProbe,
       x: pos.x,
-      y: 0,
+      y: pos.y || 0,
       z: pos.z,
       found: false,
       visible: false,
       inRange: false,
       dist: 0,
-      scanRadius: level.hiddenProbe.scanRadius ?? 15,
+      scanRadius: (level.hiddenProbe.scanRadius ?? 15) * scanRadiusScale,
     };
   }
 
@@ -236,6 +251,13 @@ export function createGameSession(level, { onEvent } = {}) {
     const world = computeWorldBodies(simTimeSec);
     bodies = world.bodies;
     bodyPositions = world.bodyPositions;
+
+    const focusPos = bodyPositions.get(level.focusBodyId);
+    const targetPlaneY = focusPos?.y || 0;
+    planeY = dt > 0 ? lerp(planeY, targetPlaneY, clamp(dt * 4, 0, 1)) : targetPlaneY;
+    if (sonarRevealTimer > 0 && dt > 0) {
+      sonarRevealTimer = Math.max(0, sonarRevealTimer - dt);
+    }
 
     // Update phase objectives
     let nextSeqIndex = Infinity;
@@ -251,7 +273,7 @@ export function createGameSession(level, { onEvent } = {}) {
         obj.vz = (pos.z - obj.z) / dt;
       }
       obj.x = pos.x;
-      obj.y = 0;
+      obj.y = pos.y || 0;
       obj.z = pos.z;
       obj.locked = obj.sequentialIndex >= 0 && obj.sequentialIndex > nextSeqIndex;
       if (ship) {
@@ -277,7 +299,7 @@ export function createGameSession(level, { onEvent } = {}) {
       if (!dust.magnetized) {
         const pos = resolveOffset(dust.anchorBodyId, dust.offset, bodyPositions, elapsedSec);
         dust.x = pos.x;
-        dust.y = 0;
+        dust.y = pos.y || 0;
         dust.z = pos.z;
       }
     }
@@ -286,7 +308,7 @@ export function createGameSession(level, { onEvent } = {}) {
     if (probe) {
       const pos = resolveOffset(probe.anchorBodyId, probe.offset, bodyPositions, elapsedSec);
       probe.x = pos.x;
-      probe.y = 0;
+      probe.y = pos.y || 0;
       probe.z = pos.z;
       probe.visible = phaseIndex >= (probe.phaseMin ?? 0);
       if (ship) {
@@ -322,8 +344,11 @@ export function createGameSession(level, { onEvent } = {}) {
       const prevX = h.x;
       const prevZ = h.z;
       h.x = hx;
-      h.y = 0;
+      h.y = basePos.y || 0;
       h.z = hz;
+      if (h.type === 'slipstream') {
+        h.anchorPos = bodyPositions.get(h.anchorBodyId) || { x: hx, y: h.y, z: hz };
+      }
       if (dt > 1e-4 && (prevX !== 0 || prevZ !== 0)) {
         h.vx = (hx - prevX) / dt;
         h.vz = (hz - prevZ) / dt;
@@ -432,12 +457,19 @@ export function createGameSession(level, { onEvent } = {}) {
     result = null;
     trajectory = [];
     dockTickTimer = 0;
+    sonarRevealTimer = 0;
+    thermalWarned = false;
+    slipstreamChimeTimer = 0;
+    slipstreamStep = 0;
+    ghostSampleTimer = 0;
+    ghostPoints = [];
     inRangeLockIds.clear();
-    scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: SCAN_DEFAULT_RADIUS, timer: 0 };
+    scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: effectiveScanDefault, timer: 0 };
 
     const world = computeWorldBodies(simTimeSec);
     bodies = world.bodies;
     bodyPositions = world.bodyPositions;
+    planeY = bodyPositions.get(level.focusBodyId)?.y || 0;
 
     stardust = buildStardust();
     objectives = buildPhaseObjectives(0);
@@ -452,7 +484,7 @@ export function createGameSession(level, { onEvent } = {}) {
         spawnAngle = Math.atan2(targetObj.z - spawnPos.z, targetObj.x - spawnPos.x);
       }
     }
-    ship = createShipState({ x: spawnPos.x, y: 0, z: spawnPos.z, angle: spawnAngle });
+    ship = createShipState({ x: spawnPos.x, y: spawnPos.y || planeY, z: spawnPos.z, angle: spawnAngle });
     updateDynamicPositions(0);
     getHudSnapshot();
   }
@@ -497,6 +529,7 @@ export function createGameSession(level, { onEvent } = {}) {
       probeFound,
       hiddenProbeId: level.hiddenProbeId || null,
       unlockIds,
+      ghostPoints: ghostPoints.slice(),
     };
     emit('victory', result);
   }
@@ -565,12 +598,15 @@ export function createGameSession(level, { onEvent } = {}) {
       return { fired: false, hits: 0, foundEgg: false };
     }
     scanCooldown = SCAN_COOLDOWN_SEC;
+    if (level.amberHaze) {
+      sonarRevealTimer = 4.5;
+    }
     scanPulse = {
       active: true,
       x: ship.x,
       z: ship.z,
       radius: 1.5,
-      maxRadius: SCAN_DEFAULT_RADIUS + 1.5,
+      maxRadius: effectiveScanDefault + 1.5,
       timer: 0,
     };
 
@@ -581,7 +617,7 @@ export function createGameSession(level, { onEvent } = {}) {
     for (const obj of objectives) {
       if (obj.completed || obj.locked) continue;
       const dist = Math.hypot(obj.x - ship.x, obj.z - ship.z);
-      if (obj.kind === 'scan' && dist <= (obj.scanRadius || SCAN_DEFAULT_RADIUS)) {
+      if (obj.kind === 'scan' && dist <= (obj.scanRadius || effectiveScanDefault)) {
         obj.completed = true;
         obj.progress = 1;
         hits += 1;
@@ -595,7 +631,7 @@ export function createGameSession(level, { onEvent } = {}) {
         });
       } else if (
         (obj.kind === 'collect_crystal' || obj.kind === 'pickup_cell') &&
-        dist <= SCAN_DEFAULT_RADIUS * 0.8
+        dist <= effectiveScanDefault * 0.8
       ) {
         obj.completed = true;
         obj.progress = 1;
@@ -622,10 +658,23 @@ export function createGameSession(level, { onEvent } = {}) {
       }
     }
 
+    // Jupiter Phase 2 Galilean Moon chain boost on successful moon scan
+    if (level.id === 6 && phaseIndex === 1 && hits > 0) {
+      const sp = Math.hypot(ship.vx, ship.vz);
+      const bx = sp > 2 ? ship.vx / sp : Math.cos(ship.angle);
+      const bz = sp > 2 ? ship.vz / sp : Math.sin(ship.angle);
+      ship.vx += bx * 14;
+      ship.vz += bz * 14;
+      ship.boostTimer = Math.max(ship.boostTimer, 1.1);
+      ship.boostMaxSpeed = Math.max(ship.boostMaxSpeed, 46);
+      ship.energy = clamp(ship.energy + 20, 0, ship.maxEnergy);
+      emit('galilean_boost', { x: ship.x, z: ship.z });
+    }
+
     // Check hidden historical probe egg!
     if (probe?.visible && !probe.found) {
       const pDist = Math.hypot(probe.x - ship.x, probe.z - ship.z);
-      if (pDist <= (probe.scanRadius || 15)) {
+      if (pDist <= (probe.scanRadius || 15 * scanRadiusScale)) {
         probe.found = true;
         probeFound = true;
         foundEgg = true;
@@ -645,14 +694,14 @@ export function createGameSession(level, { onEvent } = {}) {
     emit('scan', {
       x: ship.x,
       z: ship.z,
-      radius: SCAN_DEFAULT_RADIUS,
+      radius: effectiveScanDefault,
       hits,
       foundEgg,
       probeId: foundEgg && probe ? probe.id : null,
     });
 
     if (hits > 0) updateDynamicPositions(0);
-    checkPhaseAdvance();
+    if (!freeRoam) checkPhaseAdvance();
     return { fired: true, hits, foundEgg };
   }
 
@@ -783,19 +832,56 @@ export function createGameSession(level, { onEvent } = {}) {
     const nearbyDock = objectives.find((obj) =>
       obj.kind === 'dock' && !obj.completed && !obj.locked && obj.dist <= obj.radius + 6
     );
+    const thermalOpt = level.thermal
+      ? { ...level.thermal, anchorBody: bodyPositions.get(level.thermal.anchorBodyId) }
+      : null;
     const phys = stepShipPhysics(ship, input, safeDt, bodies, activeHazards, {
-      noDamage: level.noDamage,
+      noDamage: Boolean(level.noDamage || freeRoam),
       energyDrainPerSec: level.energyDrainPerSec || 0,
       brakeRelativeTo: nearbyDock,
+      energyRegenScale,
+      thermal: thermalOpt,
     });
+    ship.y = planeY;
     damageTaken += phys.damageTaken;
+
+    if (ship.heat >= 75 && !ship.inShadow) {
+      if (!thermalWarned) {
+        thermalWarned = true;
+        emit('thermal_warn', { heat: ship.heat, x: ship.x, z: ship.z });
+      }
+    } else if (ship.heat < 60) {
+      thermalWarned = false;
+    }
+
+    if (ship.inSlipstream) {
+      slipstreamChimeTimer += safeDt;
+      if (slipstreamChimeTimer >= 0.48) {
+        slipstreamChimeTimer -= 0.48;
+        emit('slipstream_tick', { step: slipstreamStep++ });
+      }
+    } else {
+      slipstreamChimeTimer = 0;
+    }
+
+    if (!freeRoam) {
+      ghostSampleTimer += safeDt;
+      if (ghostSampleTimer >= 0.45 && ghostPoints.length < 180) {
+        ghostSampleTimer -= 0.45;
+        const focus = bodyPositions.get(level.focusBodyId) || { x: 0, z: 0 };
+        ghostPoints.push([
+          Math.round((ship.x - focus.x) * 100) / 100,
+          Math.round((ship.z - focus.z) * 100) / 100,
+        ]);
+      }
+    }
 
     for (const ev of phys.events) {
       if (ev.type === 'damage' && ev.shield === 0) failureSource = ev.source;
       emit(ev.type, ev);
     }
 
-    if (!ship.alive) {
+    if (!ship.alive && !freeRoam) {
       finishFailure();
       return getHudSnapshot();
     }
@@ -813,7 +899,7 @@ export function createGameSession(level, { onEvent } = {}) {
         stardustCollectedCount += 1;
         combo += 1;
         comboTimer = COMBO_TIMEOUT_SEC;
-        score += 100 + Math.min(combo, 12) * 25;
+        score += computeStardustPoints(combo);
         emit('pickup', {
           kind: 'stardust',
           id: dust.id,
@@ -824,10 +910,10 @@ export function createGameSession(level, { onEvent } = {}) {
           stardustCollected: stardustCollectedCount,
           stardustTotal: stardust.length,
         });
-      } else if (dist <= STARDUST_MAGNET_RADIUS) {
+      } else if (dist <= effectiveMagnetRadius) {
         dust.magnetized = true;
         dust.pulled = true;
-        const pullSpeed = 28 + (1 - dist / STARDUST_MAGNET_RADIUS) * 26;
+        const pullSpeed = 28 + (1 - dist / effectiveMagnetRadius) * 26;
         dust.x += (dx / dist) * pullSpeed * safeDt;
         dust.z += (dz / dist) * pullSpeed * safeDt;
       }
@@ -962,11 +1048,12 @@ export function createGameSession(level, { onEvent } = {}) {
     // Update gravity / braking trajectory preview
     if (ship.gravityStrength > 0.1 || ship.braking || ship.boostTimer > 0) {
       trajectory = computeTrajectoryPreview(ship, bodies, 28, 0.065);
+      for (const pt of trajectory) pt.y = planeY;
     } else {
       trajectory = [];
     }
 
-    checkPhaseAdvance();
+    if (!freeRoam) checkPhaseAdvance();
     return getHudSnapshot();
   }
 
@@ -1091,18 +1178,6 @@ export function createGameSession(level, { onEvent } = {}) {
         });
       }
     }
-    for (const t of activeTargets) {
-      if (t.locked) continue;
-      radarBlips.push({
-        kind: 'target',
-        id: t.id,
-        label: t.label,
-        dx: t.x - ship.x,
-        dz: t.z - ship.z,
-        color: t.kind === 'dock' ? '#4ade80' : '#67e8f9',
-        size: 3,
-      });
-    }
     if (probe?.visible && !probe.found) {
       const dx = probe.x - ship.x;
       const dz = probe.z - ship.z;
@@ -1200,8 +1275,28 @@ export function createGameSession(level, { onEvent } = {}) {
       scanTargetLabel,
       scanTargetKind,
       dockingTarget,
+      planeY,
+      thermalEnabled: Boolean(level.thermal),
+      heat: ship.heat || 0,
+      inShadow: Boolean(ship.inShadow),
+      inSlipstream: Boolean(ship.inSlipstream),
+      amberHaze: Boolean(level.amberHaze),
+      sonarRevealTimer,
       result,
     };
+  }
+
+  function snapToBody(bodyId) {
+    const pos = bodyPositions.get(bodyId);
+    if (!pos || !ship) return;
+    planeY = pos.y || 0;
+    const offsetR = (pos.size || 3) * 3.4 + 8;
+    ship.x = pos.x + offsetR;
+    ship.y = planeY;
+    ship.z = pos.z + offsetR * 0.45;
+    ship.vx = 0;
+    ship.vz = 0;
+    ship.speed = 0;
   }
 
   resetInternal();
@@ -1270,6 +1365,12 @@ export function createGameSession(level, { onEvent } = {}) {
     get probeFound() {
       return probeFound;
     },
+    get planeY() {
+      return planeY;
+    },
+    get sonarRevealTimer() {
+      return sonarRevealTimer;
+    },
     get result() {
       return result;
     },
@@ -1279,6 +1380,7 @@ export function createGameSession(level, { onEvent } = {}) {
     restart,
     step,
     triggerScan,
+    snapToBody,
     getHudSnapshot,
   };
 }

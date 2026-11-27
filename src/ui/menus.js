@@ -1,6 +1,7 @@
 import { ALL_CODEX, CODEX_BY_ID, BODIES, PROBES } from '../core/codexData.js';
-import { LEVELS, getLevelById } from '../game/levels.js';
+import { LEVELS, EX_LEVEL, getLevelById } from '../game/levels.js';
 import { FLIGHT_RULESET_VERSION, getLevelRecord } from '../core/save.js';
+import { formatTime, formatScore, getOrbModifierClass } from '../core/format.js';
 
 const BODY_MAP = new Map(BODIES.map((b) => [b.id, b]));
 const CHAPTER_ROMAN = { 1: 'I', 2: 'II', 3: 'III' };
@@ -11,25 +12,9 @@ const FLIGHT_FAILURES = {
   rock: ['漂移碎石', '减速看清碎石方向，从其移动路线后方通过。'],
   asteroid: ['小行星', '提前绕开小行星，留出滑行和制动距离。'],
   ice_shard: ['漂移冰岩', '在进入冰岩密集区前减速，绕开有轮廓的冰岩。'],
+  thermal_overload: ['日照过热', '注意水星背日影廊，及时切入阴影降温。'],
   atmosphere: ['天体碰撞', '提前制动，沿天体外缘绕飞。'],
 };
-
-function formatTime(sec, withTenths = false) {
-  if (!Number.isFinite(sec) || sec < 0) return '--:--';
-  const mins = Math.floor(sec / 60);
-  const rem = sec - mins * 60;
-  const whole = Math.floor(rem);
-  const mm = String(mins).padStart(2, '0');
-  const ss = String(whole).padStart(2, '0');
-  if (!withTenths) return `${mm}:${ss}`;
-  const tenths = Math.floor((rem - whole) * 10);
-  return `${mm}:${ss}.${tenths}`;
-}
-
-function formatScore(score) {
-  const n = Math.max(0, Math.round(Number(score) || 0));
-  return n.toLocaleString('en-US');
-}
 
 function getBodyColors(bodyId, fallbackAccent = '#67e8f9') {
   const body = BODY_MAP.get(bodyId);
@@ -39,20 +24,13 @@ function getBodyColors(bodyId, fallbackAccent = '#67e8f9') {
   };
 }
 
-function getOrbModifierClass(bodyId) {
-  if (bodyId === 'saturn') return 'has-ring';
-  if (bodyId === 'uranus') return 'has-tilt-ring';
-  if (bodyId === 'titan') return 'orb-titan';
-  if (bodyId === 'enceladus') return 'orb-enceladus';
-  return '';
-}
-
 function renderDifficultyStars(difficulty = 1) {
   const count = Math.max(1, Math.min(5, Math.round(Number(difficulty) || 1)));
   return '★'.repeat(count) + '☆'.repeat(5 - count);
 }
 
 function getStageNumStr(level, index) {
+  if (level?.code) return String(level.code);
   const num = Number(level?.id) || index + 1;
   return String(num).padStart(2, '0');
 }
@@ -89,6 +67,8 @@ export function createMenus(callbacks = {}) {
   const titleCodexBadge = document.getElementById('titleCodexBadge');
   const titleHelpBtn = document.getElementById('titleHelpBtn');
   const titleSettingsBtn = document.getElementById('titleSettingsBtn');
+  const titleObservatoryBtn = document.getElementById('titleObservatoryBtn');
+  const titleHangarBtn = document.getElementById('titleHangarBtn');
   const titleStarCount = document.getElementById('titleStarCount');
   const titleProbeCount = document.getElementById('titleProbeCount');
 
@@ -96,12 +76,19 @@ export function createMenus(callbacks = {}) {
   const mapBackBtn = document.getElementById('mapBackBtn');
   const mapCodexBtn = document.getElementById('mapCodexBtn');
   const mapCodexBadge = document.getElementById('mapCodexBadge');
+  const mapHangarBtn = document.getElementById('mapHangarBtn');
   const mapSettingsBtn = document.getElementById('mapSettingsBtn');
   const mapStarTotal = document.getElementById('mapStarTotal');
   const mapStarBar = document.getElementById('mapStarBar');
   const mapChapterTabs = document.getElementById('mapChapterTabs');
   const mapPreviewNote = document.getElementById('mapPreviewNote');
   const mapLevelGrid = document.getElementById('mapLevelGrid');
+  const mapExCard = document.getElementById('mapExCard');
+  const mapExMeta = document.getElementById('mapExMeta');
+  const mapShowcaseEyebrow = document.getElementById('mapShowcaseEyebrow');
+  const mapShowcaseName = document.getElementById('mapShowcaseName');
+  const mapShowcaseDesc = document.getElementById('mapShowcaseDesc');
+  const mapPhotoBtn = document.getElementById('mapPhotoBtn');
 
   // Briefing elements
   const briefingStageNum = document.getElementById('briefingStageNum');
@@ -126,6 +113,8 @@ export function createMenus(callbacks = {}) {
   const pauseRestartBtn = document.getElementById('pauseRestartBtn');
   const pauseCodexBtn = document.getElementById('pauseCodexBtn');
   const pauseSettingsBtn = document.getElementById('pauseSettingsBtn');
+  const pausePhotoBtn = document.getElementById('pausePhotoBtn');
+  const pauseHangarBtn = document.getElementById('pauseHangarBtn');
   const pauseMapBtn = document.getElementById('pauseMapBtn');
   const pauseTitleBtn = document.getElementById('pauseTitleBtn');
 
@@ -178,10 +167,17 @@ export function createMenus(callbacks = {}) {
   bindClick(titleCodexBtn, () => callbacks.onOpenCodex?.());
   bindClick(titleHelpBtn, () => callbacks.onOpenHelp?.());
   bindClick(titleSettingsBtn, () => callbacks.onOpenSettings?.());
+  bindClick(titleObservatoryBtn, () => callbacks.onOpenObservatory?.());
+  bindClick(titleHangarBtn, () => callbacks.onOpenHangar?.());
 
   bindClick(mapBackBtn, () => callbacks.onReturnTitle?.());
   bindClick(mapCodexBtn, () => callbacks.onOpenCodex?.());
+  bindClick(mapHangarBtn, () => callbacks.onOpenHangar?.());
   bindClick(mapSettingsBtn, () => callbacks.onOpenSettings?.());
+  bindClick(mapPhotoBtn, () => callbacks.onEnterPhoto?.());
+  bindClick(mapExCard, () => callbacks.onSelectLevel?.(EX_LEVEL.id));
+  mapExCard?.addEventListener('pointerenter', () => triggerPreview(EX_LEVEL, mapExCard, true));
+  mapExCard?.addEventListener('focus', () => triggerPreview(EX_LEVEL, mapExCard, true));
 
   bindClick(briefingBackBtn, () => callbacks.onOpenMap?.());
   bindClick(briefingLaunchBtn, () => callbacks.onLaunchMission?.());
@@ -190,6 +186,8 @@ export function createMenus(callbacks = {}) {
   bindClick(pauseRestartBtn, () => callbacks.onRestart?.());
   bindClick(pauseCodexBtn, () => callbacks.onOpenCodex?.());
   bindClick(pauseSettingsBtn, () => callbacks.onOpenSettings?.());
+  bindClick(pausePhotoBtn, () => callbacks.onEnterPhoto?.());
+  bindClick(pauseHangarBtn, () => callbacks.onOpenHangar?.());
   bindClick(pauseMapBtn, () => callbacks.onOpenMap?.());
   bindClick(pauseTitleBtn, () => callbacks.onReturnTitle?.());
 
@@ -233,6 +231,15 @@ export function createMenus(callbacks = {}) {
     if (mapPreviewNote) {
       const numStr = getStageNumStr(level, Math.max(0, LEVELS.indexOf(level)));
       mapPreviewNote.textContent = `3D 预览 · ${numStr} ${level.title || level.name || ''}`;
+    }
+
+    const focusBody = BODY_MAP.get(getFocusBodyId(level));
+    if (focusBody) {
+      if (mapShowcaseEyebrow) mapShowcaseEyebrow.textContent = `${focusBody.en || 'ORBIT'} · LIVE 3D`;
+      if (mapShowcaseName) mapShowcaseName.textContent = focusBody.name;
+      if (mapShowcaseDesc) {
+        mapShowcaseDesc.textContent = [focusBody.dist, focusBody.dia ? `直径 ${focusBody.dia}` : ''].filter(Boolean).join(' · ');
+      }
     }
 
     if (previewedLevelId === level.id) return;
@@ -530,6 +537,20 @@ export function createMenus(callbacks = {}) {
       titleStartSub.textContent = `${numStr} · ${name}`;
     }
 
+    if (mapExCard) {
+      const exUnlocked = completedCount >= LEVELS.length || Boolean(currentSave?.settings?.unlockAll);
+      mapExCard.hidden = !exUnlocked;
+      if (exUnlocked && mapExMeta) {
+        const exRec = getLevelRecord(currentSave, EX_LEVEL);
+        if (exRec?.completed) {
+          const st = '★'.repeat(exRec.stars || 0) + '☆'.repeat(3 - (exRec.stars || 0));
+          mapExMeta.textContent = `${st} ${formatTime(exRec.bestTimeSec)}`;
+        } else {
+          mapExMeta.textContent = '★ 已解锁 · 待挑战';
+        }
+      }
+    }
+
     renderMapCards(currentSave);
   }
 
@@ -636,7 +657,8 @@ export function createMenus(callbacks = {}) {
       (result.levelId != null ? getLevelById(result.levelId) : null) ||
       LEVELS[0];
 
-    const idx = Math.max(0, LEVELS.findIndex((l) => l.id === level?.id));
+    const rawIdx = LEVELS.findIndex((l) => l.id === level?.id);
+    const idx = Math.max(0, rawIdx);
     const numStr = getStageNumStr(level, idx);
     const stars = victory ? Math.max(1, Math.min(3, Number(result.stars) || 1)) : 0;
     const failure = FLIGHT_FAILURES[result.failureSource?.split(':')[0]];
@@ -769,10 +791,10 @@ export function createMenus(callbacks = {}) {
 
     // Next level CTA
     if (resultNextBtn) {
-      const hasNext = victory && idx >= 0 && idx < LEVELS.length - 1;
+      const hasNext = victory && rawIdx >= 0 && rawIdx < LEVELS.length - 1;
       resultNextBtn.hidden = !hasNext;
       if (hasNext) {
-        const nextLv = LEVELS[idx + 1];
+        const nextLv = LEVELS[rawIdx + 1];
         const nextText = `下一星域 · ${nextLv.title || nextLv.name} →`;
         if (resultNextLabel) {
           resultNextLabel.textContent = nextText;

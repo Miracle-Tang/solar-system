@@ -26,7 +26,17 @@ export const DEFAULT_SETTINGS = {
   quality: 'high',
   reducedMotion: false,
   unlockAll: false,
+  showGhost: true,
 };
+
+export const DEFAULT_HANGAR = {
+  skin: 'solaris',
+  module: 'balanced',
+};
+
+const VALID_SKINS = new Set(['solaris', 'cassini', 'voyager', 'parker']);
+const VALID_MODULES = new Set(['balanced', 'scanner', 'magnet', 'warp']);
+const EXTRA_SAVE_IDS = ['heliopause-ex'];
 
 function resolveStorage(storage) {
   if (storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function') {
@@ -48,6 +58,8 @@ function createEmptySave() {
     levels: {},
     unlockedCodex: [],
     settings: { ...DEFAULT_SETTINGS },
+    hangar: { ...DEFAULT_HANGAR },
+    ghosts: {},
   };
 }
 
@@ -66,7 +78,7 @@ function normalizeSave(raw, { legacy = false } = {}) {
   if (raw.levels && typeof raw.levels === 'object') {
     const keys = legacy
       ? Object.keys(raw.levels).filter((key) => /^[1-9]\d*$/.test(key))
-      : LEVELS.map((level) => level.saveId);
+      : [...LEVELS.map((level) => level.saveId), ...EXTRA_SAVE_IDS];
     for (const key of keys) {
       const val = raw.levels[key];
       if (!val || typeof val !== 'object') continue;
@@ -108,7 +120,36 @@ function normalizeSave(raw, { legacy = false } = {}) {
       reducedMotion:
         typeof s.reducedMotion === 'boolean' ? s.reducedMotion : DEFAULT_SETTINGS.reducedMotion,
       unlockAll: typeof s.unlockAll === 'boolean' ? s.unlockAll : DEFAULT_SETTINGS.unlockAll,
+      showGhost: typeof s.showGhost === 'boolean' ? s.showGhost : DEFAULT_SETTINGS.showGhost,
     };
+  }
+
+  if (raw.hangar && typeof raw.hangar === 'object' && !legacy) {
+    base.hangar = {
+      skin: VALID_SKINS.has(raw.hangar.skin) ? raw.hangar.skin : DEFAULT_HANGAR.skin,
+      module: VALID_MODULES.has(raw.hangar.module) ? raw.hangar.module : DEFAULT_HANGAR.module,
+    };
+  }
+
+  if (raw.ghosts && typeof raw.ghosts === 'object' && !legacy) {
+    const allowedSaveIds = new Set([...LEVELS.map((l) => l.saveId), ...EXTRA_SAVE_IDS]);
+    for (const [key, entry] of Object.entries(raw.ghosts)) {
+      if (!allowedSaveIds.has(key) || !entry || typeof entry !== 'object') continue;
+      if (!Array.isArray(entry.points) || entry.points.length < 2) continue;
+      const cleanPoints = [];
+      for (let i = 0; i < entry.points.length && cleanPoints.length < 180; i++) {
+        const pt = entry.points[i];
+        if (Array.isArray(pt) && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+          cleanPoints.push([Math.round(pt[0] * 100) / 100, Math.round(pt[1] * 100) / 100]);
+        }
+      }
+      if (cleanPoints.length >= 2) {
+        base.ghosts[key] = {
+          timeSec: Number.isFinite(entry.timeSec) && entry.timeSec >= 0 ? entry.timeSec : null,
+          points: cleanPoints,
+        };
+      }
+    }
   }
 
   return base;
@@ -191,10 +232,10 @@ export function unlockCodexIds(save, ids = []) {
 export function recordLevelResult(
   save,
   levelId,
-  { stars = 1, timeSec = 0, score = 0, unlockIds = [] } = {}
+  { stars = 1, timeSec = 0, score = 0, unlockIds = [], levelOverride = null, ghostPoints = null } = {}
 ) {
   if (!save.levels || typeof save.levels !== 'object') save.levels = {};
-  const level = getLevelById(levelId);
+  const level = levelOverride || getLevelById(levelId);
   if (!level) throw new RangeError(`Unknown level: ${levelId}`);
   const key = level.saveId;
   const prev = save.levels[key] || {
@@ -211,6 +252,7 @@ export function recordLevelResult(
   const isFirstUnderRules = prev.completed && previousRuleset !== FLIGHT_RULESET_VERSION;
   const comparableTime = isFirstUnderRules ? null : prev.bestTimeSec;
   const comparableScore = isFirstUnderRules ? 0 : prev.bestScore;
+  const isNewBestTime = cleanTime !== null && (comparableTime === null || cleanTime <= comparableTime);
 
   const updatedRecord = {
     completed: true,
@@ -234,6 +276,16 @@ export function recordLevelResult(
   }
 
   save.levels[key] = updatedRecord;
+  if (isNewBestTime && Array.isArray(ghostPoints) && ghostPoints.length >= 2) {
+    if (!save.ghosts || typeof save.ghosts !== 'object') save.ghosts = {};
+    save.ghosts[key] = {
+      timeSec: cleanTime,
+      points: ghostPoints.slice(0, 180).map((pt) => [
+        Math.round(pt[0] * 100) / 100,
+        Math.round(pt[1] * 100) / 100,
+      ]),
+    };
+  }
   const newlyUnlocked = unlockCodexIds(save, unlockIds);
   return { save, levelRecord: updatedRecord, newlyUnlocked };
 }
