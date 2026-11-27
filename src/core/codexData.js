@@ -735,7 +735,7 @@ export const PROBES = [
     agency: 'ESA',
     color: '#e6a95c',
     fun: '人类迄今在太阳系最遥远天体表面完成的软着陆，降落伞下穿过 2.5 小时厚重橙色甲烷霾层最终停在冰鹅卵石河床上。',
-    hist: '2005 年 1 月 14 日脱离卡西尼号降落土卫六泰坦，在极寒 −179°C 环境下连续回传 72 分钟地面数据与风声录音。',
+    hist: '2004 年 12 月 25 日与卡西尼号分离，2005 年 1 月 14 日穿越泰坦大气并着陆。卡西尼号转发了约 72 分钟的地面数据。',
     sources: [['ESA · Huygens Mission', 'https://www.esa.int/Science_Exploration/Space_Science/Cassini-Huygens']],
   },
   {

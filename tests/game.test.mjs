@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { projectViewPoint } from '../src/render/sceneManager.js';
 import { pilotFirstMission } from './first-mission-pilot.mjs';
+import { createPlaytestRecorder } from '../src/core/playtest.js';
+import { angleDiff } from '../src/core/math.js';
 import { BODIES, BODIES_BY_ID, PROBES, ALL_CODEX, CODEX_BY_ID } from '../src/core/codexData.js';
 import {
   SAVE_KEY,
@@ -433,6 +435,23 @@ test('save: migrates both numbered campaigns without reassigning ambiguous resul
   assert.equal(storage.getItem(legacyKey), ambiguous);
 });
 
+test('save: current flight records do not erase or compete with older rulesets', () => {
+  const storage = createMemoryStorage();
+  const level = getLevelById(1);
+  storage.setItem(SAVE_KEY, JSON.stringify({
+    levels: { [level.saveId]: { completed: true, stars: 3, bestTimeSec: 4, bestScore: 9000 } },
+  }));
+  const save = loadSave(storage);
+  recordLevelResult(save, level.id, { stars: 2, timeSec: 12, score: 6000 });
+  recordLevelResult(save, level.id, { stars: 1, timeSec: 14, score: 5000 });
+  writeSave(save, storage);
+  const record = getLevelRecord(loadSave(storage), level);
+  assert.deepEqual(record.earlierRulesets[1], { stars: 3, bestTimeSec: 4, bestScore: 9000 });
+  assert.equal(record.stars, 3);
+  assert.equal(record.bestTimeSec, 12);
+  assert.equal(record.bestScore, 6000);
+});
+
 test('mission briefing leaves the same spawn and trajectory as an immediate launch', () => {
   for (const level of LEVELS) {
     const ready = createGameSession(level);
@@ -471,6 +490,11 @@ test('Jupiter and finale launch only once from each boost ring in its intended d
     }
     const ring = run.objectives.find((objective) => objective.kind === 'boost');
     const exit = run.objectives.find((objective) => objective.id === ring.boostTowardObjectiveId);
+    if (exit) {
+      Object.assign(run.ship, { x: exit.x, z: exit.z, vx: 0, vz: 0 });
+      run.step(1 / 60);
+      assert.equal(exit.completed, false, 'The finale exit requires the boost ring first');
+    }
     Object.assign(run.ship, { x: ring.x, z: ring.z, vx: 0, vz: 0, energy: 10 });
     run.step(1 / 60);
     assert.equal(boosts.length, 1);
@@ -522,16 +546,20 @@ test('gameSession: emits dash_denied on insufficient energy and populates scanTa
   session.ship.x = beacon.x;
   session.ship.z = beacon.z;
   let snap = session.step(1 / 60, {});
+  assert.equal(snap.probePos, null, 'Tutorial signal is hidden during the first phase');
   assert.equal(snap.scanHintVisible, true);
   assert.equal(snap.scanTargetLabel, beacon.label);
 
-  // Also move probe into range -> probe name takes priority in scanTargetLabel
+  // Both targets are in range: the required beacon leads the HUD.
+  session.probe.phaseMin = 0;
   session.probe.offset = origProbeOffset;
   session.step(1 / 60, {});
   session.ship.x = session.probe.x;
   session.ship.z = session.probe.z;
   snap = session.step(1 / 60, {});
-  assert.equal(snap.scanTargetLabel, session.probe.name);
+  assert.equal(snap.probePos.inRange, true);
+  assert.equal(snap.scanTargetKind, 'objective');
+  assert.equal(snap.scanTargetLabel, beacon.label);
 
   // Advance to Phase 3 (dock) and verify dockingTarget snapshot
   while (session.phaseIndex < 2) {
@@ -539,14 +567,31 @@ test('gameSession: emits dash_denied on insufficient energy and populates scanTa
     session.step(1 / 60, {});
   }
   const dockObj = session.objectives[0];
+  Object.assign(session.ship, { x: dockObj.x, z: dockObj.z, vx: 27, vz: 0 });
+  snap = session.step(1 / 60);
+  assert.equal(snap.dockingTarget.speedQualified, false);
+  assert.equal(snap.dockingTarget.progress, 0);
+
   session.ship.x = dockObj.x;
   session.ship.z = dockObj.z;
-  session.ship.vx = 0;
-  session.ship.vz = 0;
+  session.ship.vx = dockObj.vx;
+  session.ship.vz = dockObj.vz;
   snap = session.step(0.05, { brake: true });
   assert.ok(snap.dockingTarget, 'dockingTarget populated while inside dock zone');
   assert.equal(snap.dockingTarget.label, dockObj.label);
   assert.ok(snap.dockingTarget.progress > 0 && snap.dockingTarget.progress < 1);
+});
+
+test('physics: the final warp step retains protection through collision checks', () => {
+  const ship = createShipState({ vx: 64 });
+  ship.dashTimer = 0.01;
+  const wave = [{ type: 'heatwave', active: true, x: -10, z: 0, currentRadius: 10 }];
+  stepShipPhysics(ship, {}, 1 / 60, [], wave);
+  assert.equal(ship.dashTimer, 0);
+  assert.equal(ship.shield, 3);
+  ship.x = 0;
+  stepShipPhysics(ship, {}, 1 / 60, [], wave);
+  assert.equal(ship.shield, 2);
 });
 
 test('physics: computeTrajectoryPreview stays deterministic and curves smoothly under gravity', () => {
@@ -557,4 +602,92 @@ test('physics: computeTrajectoryPreview stays deterministic and curves smoothly 
   assert.deepEqual(trajA, trajB);
   assert.equal(trajA.length, 28);
   assert.ok(trajA[trajA.length - 1].z < trajA[0].z, 'Trajectory curves inward toward gravity well');
+});
+test('playtest: isolates foreground frame timing and keeps restart and victory as separate attempts', () => {
+  const recorder = createPlaytestRecorder();
+  recorder.sampleFrame(10, 14, false, 'high');
+  recorder.start(1, 20, {});
+  assert.equal(recorder.report(0).attempts.length, 0);
+  recorder.setEnabled(true, 0);
+  recorder.start(1, 100, { width: 390, height: 844 });
+  recorder.sampleFrame(105, 112, true, 'high');
+  recorder.sampleFrame(121.6, 130, true, 'high');
+  recorder.resetFrameClock();
+  recorder.sampleFrame(5010, 5019, true, 'high');
+  recorder.sampleFrame(5033, 5040, true, 'high');
+  recorder.sampleFrame(5049, 5054, true, 'standard');
+  recorder.sampleFrame(5069, 5074, true, 'standard');
+  recorder.event('phase_complete', { phaseIndex: 0 }, { elapsedSec: 1.5 });
+  recorder.event('damage', { source: 'heatwave' }, { elapsedSec: 1.7, phaseIndex: 1 });
+  recorder.finish('restart', 2);
+  recorder.start(1, 6000, {});
+  recorder.event('victory', { stars: 3 }, { elapsedSec: 8 });
+
+  const report = recorder.report(0);
+  assert.equal(report.pageFirstRenderMs, 14);
+  assert.equal(report.attempts[0].firstFlightRenderMs, 12);
+  assert.equal(report.attempts[0].outcome, 'restart');
+  assert.deepEqual(report.attempts[0].frames, [
+    { quality: 'high', samples: 2, p95Ms: 23 },
+    { quality: 'standard', samples: 1, p95Ms: 20 },
+  ]);
+  assert.deepEqual(report.attempts[0].phases, [{ phase: 1, elapsedSec: 1.5 }]);
+  assert.deepEqual(report.attempts[0].damage, [{ phase: 2, elapsedSec: 1.7, source: 'heatwave' }]);
+  assert.equal(report.attempts[1].outcome, 'victory');
+  assert.equal(report.attempts[1].stars, 3);
+});
+
+test('campaign: an input-driven baseline completes every phase of all 12 missions', () => {
+  const stepSec = 0.016;
+  const scanIntervalFrames = 12;
+  const maxFrames = Math.ceil(120 / stepSec);
+
+  for (const level of LEVELS) {
+    const completedPhases = [];
+    const run = createGameSession(level, {
+      onEvent(type, payload) {
+        if (type === 'phase_complete') completedPhases.push(payload.phaseIndex);
+      },
+    });
+    run.start();
+    let lastScanFrame = -scanIntervalFrames;
+
+    for (let frame = 0; frame < maxFrames && run.state === 'playing'; frame++) {
+      const { ship, objectives, stardust } = run;
+      const distance = (item) => Math.hypot(item.x - ship.x, item.z - ship.z);
+      const targets = objectives.filter((item) => !item.completed && !item.locked).map((item) => {
+        if (item.kind !== 'collect_stardust') return item;
+        const nearestDust = stardust.filter((dust) => !dust.collected).sort((a, b) => distance(a) - distance(b))[0];
+        return { ...nearestDust, kind: 'dust', radius: 3.9 };
+      });
+      targets.sort((a, b) => distance(a) - distance(b));
+      const target = targets[0];
+      assert.ok(target, `Stage ${level.id} has a reachable next objective`);
+
+      const heading = angleDiff(ship.angle, Math.atan2(target.z - ship.z, target.x - ship.x));
+      const brakeDistance = {
+        dock: target.radius * 0.52,
+        scan: target.scanRadius * 0.64,
+        dust: 1,
+      }[target.kind] ?? target.radius * 0.4;
+      const brake = distance(target) <= brakeDistance || (Math.abs(heading) > 0.69 && ship.speed > 8);
+      const targetInScanReach = targets.some((item) =>
+        (item.kind === 'scan' && distance(item) <= item.scanRadius - 1.2) ||
+        (['pickup_cell', 'collect_crystal'].includes(item.kind) && distance(item) <= 10.6)
+      );
+      const scanPressed = targetInScanReach && frame - lastScanFrame >= scanIntervalFrames;
+      if (scanPressed) lastScanFrame = frame;
+
+      run.step(stepSec, {
+        left: heading < -0.08,
+        right: heading > 0.08,
+        thrust: !brake && Math.abs(heading) < 0.52,
+        brake,
+        scanPressed,
+      });
+    }
+
+    assert.equal(run.state, 'victory', `Stage ${level.id} ended in phase ${run.phaseIndex + 1}`);
+    assert.deepEqual(completedPhases, level.phases.map((_, index) => index), `Stage ${level.id} completes phases in order`);
+  }
 });

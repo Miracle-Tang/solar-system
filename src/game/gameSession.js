@@ -9,6 +9,7 @@ const STARDUST_MAGNET_RADIUS = 11.5;
 const STARDUST_COLLECT_RADIUS = 3.9;
 const COMBO_TIMEOUT_SEC = 4.2;
 const DOCK_TICK_INTERVAL_SEC = 0.35;
+const DOCK_MAX_RELATIVE_SPEED = 7;
 const RADAR_MAX_RANGE = 110;
 
 function computeWorldBodies(simTimeSec) {
@@ -125,6 +126,11 @@ export function createGameSession(level, { onEvent } = {}) {
   let combo = 0;
   let comboTimer = 0;
   let damageTaken = 0;
+  let failureSource = null;
+  let dockCorrections = 0;
+  let precisionBoost = false;
+  let primaryTargetId = null;
+  let warningHazardId = null;
   let scanCooldown = 0;
   let prevScanInput = false;
   let prevDashInput = false;
@@ -165,6 +171,9 @@ export function createGameSession(level, { onEvent } = {}) {
         targetCount: def.targetCount ?? 0,
         completed: false,
         progress: 0,
+        vx: 0,
+        vz: 0,
+        speedQualified: false,
         inRange: false,
         dist: 0,
         sequentialIndex,
@@ -216,6 +225,7 @@ export function createGameSession(level, { onEvent } = {}) {
       y: 0,
       z: pos.z,
       found: false,
+      visible: false,
       inRange: false,
       dist: 0,
       scanRadius: level.hiddenProbe.scanRadius ?? 15,
@@ -236,6 +246,10 @@ export function createGameSession(level, { onEvent } = {}) {
     }
     for (const obj of objectives) {
       const pos = resolveOffset(obj.anchorBodyId, obj.offset, bodyPositions, elapsedSec);
+      if (obj.kind === 'dock' && dt > 0) {
+        obj.vx = (pos.x - obj.x) / dt;
+        obj.vz = (pos.z - obj.z) / dt;
+      }
       obj.x = pos.x;
       obj.y = 0;
       obj.z = pos.z;
@@ -247,6 +261,14 @@ export function createGameSession(level, { onEvent } = {}) {
           !obj.locked &&
           (obj.kind === 'scan' ? obj.dist <= obj.scanRadius : obj.dist <= obj.radius);
       }
+    }
+    for (const obj of objectives) {
+      if (obj.kind !== 'boost' || obj.completed) continue;
+      const exit = objectives.find((target) => target.id === obj.boostTowardObjectiveId);
+      const basis = getRadialTangentBasis(bodyPositions.get(obj.anchorBodyId));
+      obj.exitHeading = exit
+        ? Math.atan2(exit.z - obj.z, exit.x - obj.x)
+        : Math.atan2(basis.tz, basis.tx);
     }
 
     // Update stardust (anchored until magnetized toward ship)
@@ -266,9 +288,10 @@ export function createGameSession(level, { onEvent } = {}) {
       probe.x = pos.x;
       probe.y = 0;
       probe.z = pos.z;
+      probe.visible = phaseIndex >= (probe.phaseMin ?? 0);
       if (ship) {
         probe.dist = Math.hypot(probe.x - ship.x, probe.z - ship.z);
-        probe.inRange = !probe.found && probe.dist <= probe.scanRadius;
+        probe.inRange = probe.visible && !probe.found && probe.dist <= probe.scanRadius;
       }
     }
 
@@ -395,6 +418,11 @@ export function createGameSession(level, { onEvent } = {}) {
     combo = 0;
     comboTimer = 0;
     damageTaken = 0;
+    failureSource = null;
+    dockCorrections = 0;
+    precisionBoost = false;
+    primaryTargetId = null;
+    warningHazardId = null;
     scanCooldown = 0;
     prevScanInput = false;
     prevDashInput = false;
@@ -429,25 +457,19 @@ export function createGameSession(level, { onEvent } = {}) {
     getHudSnapshot();
   }
 
-  function evaluateStars() {
-    const stardustCollected = stardustCollectedCount;
-    const stardustTotal = stardust.length;
-    const withinTime = elapsedSec <= level.recommendedTimeSec;
-    const collectedThreshold = Math.ceil(stardustTotal * 0.8);
-    let stars = 1;
-    if (withinTime) {
-      stars = 2;
-      if (damageTaken === 0 || (stardustCollected >= collectedThreshold && probeFound)) {
-        stars = 3;
-      }
-    }
-    return stars;
-  }
-
   function finishVictory() {
     const stardustCollected = stardustCollectedCount;
     const stardustTotal = stardust.length;
-    const stars = evaluateStars();
+    const efficiency = elapsedSec <= level.recommendedTimeSec;
+    let mastery = { label: '全程无伤', earned: damageTaken === 0 };
+    if (level.mastery === 'dock') {
+      mastery = { label: '一次稳定停泊', earned: dockCorrections === 0 };
+    } else if (level.mastery === 'clean-dock') {
+      mastery = { label: '无伤进场并一次停泊', earned: damageTaken === 0 && dockCorrections === 0 };
+    } else if (level.mastery === 'tangent') {
+      mastery = { label: '沿出射切线高速进入助推环', earned: precisionBoost };
+    }
+    const stars = 1 + Number(efficiency) + Number(mastery.earned);
     const timeBonus = Math.max(0, Math.round((level.recommendedTimeSec - elapsedSec) * 18));
     const shieldBonus = ship.shield * 250;
     score += 1000 + timeBonus + shieldBonus;
@@ -463,6 +485,8 @@ export function createGameSession(level, { onEvent } = {}) {
       levelId: level.id,
       levelName: level.name,
       stars,
+      efficiency,
+      mastery,
       elapsedSec,
       recommendedTimeSec: level.recommendedTimeSec,
       score,
@@ -483,6 +507,8 @@ export function createGameSession(level, { onEvent } = {}) {
     state = 'failed';
     result = {
       victory: false,
+      failureSource,
+      failurePhase: level.phases[phaseIndex].title,
       levelId: level.id,
       levelName: level.name,
       stars: 0,
@@ -597,7 +623,7 @@ export function createGameSession(level, { onEvent } = {}) {
     }
 
     // Check hidden historical probe egg!
-    if (probe && !probe.found) {
+    if (probe?.visible && !probe.found) {
       const pDist = Math.hypot(probe.x - ship.x, probe.z - ship.z);
       if (pDist <= (probe.scanRadius || 15)) {
         probe.found = true;
@@ -625,6 +651,7 @@ export function createGameSession(level, { onEvent } = {}) {
       probeId: foundEgg && probe ? probe.id : null,
     });
 
+    if (hits > 0) updateDynamicPositions(0);
     checkPhaseAdvance();
     return { fired: true, hits, foundEgg };
   }
@@ -671,6 +698,23 @@ export function createGameSession(level, { onEvent } = {}) {
     }
 
     updateDynamicPositions(safeDt);
+    const warningHazard = hazards.find((hazard) => {
+      if (!hazard.warning) return false;
+      const dx = ship.x - hazard.x;
+      const dz = ship.z - hazard.z;
+      const distance = Math.hypot(dx, dz);
+      if (hazard.type === 'solar_flare') {
+        const angle = Math.atan2(dz, dx);
+        return distance < hazard.maxR + 10 && Math.abs(Math.atan2(
+          Math.sin(angle - hazard.angle), Math.cos(angle - hazard.angle)
+        )) <= hazard.arcHalfWidth + 0.14;
+      }
+      return distance <= (hazard.maxRadius ?? hazard.radius) + 12;
+    });
+    if (warningHazard && warningHazardId !== warningHazard.id) {
+      emit('hazard_warning', { type: warningHazard.type });
+    }
+    warningHazardId = warningHazard?.id ?? null;
 
     // Emit 'lock_ready' once each time ship enters scan range of an unscanned objective or probe
     for (const obj of objectives) {
@@ -736,13 +780,18 @@ export function createGameSession(level, { onEvent } = {}) {
 
     // Run ship flight physics against world bodies & active hazards
     const activeHazards = hazards.filter((h) => h.visible);
+    const nearbyDock = objectives.find((obj) =>
+      obj.kind === 'dock' && !obj.completed && !obj.locked && obj.dist <= obj.radius + 6
+    );
     const phys = stepShipPhysics(ship, input, safeDt, bodies, activeHazards, {
       noDamage: level.noDamage,
       energyDrainPerSec: level.energyDrainPerSec || 0,
+      brakeRelativeTo: nearbyDock,
     });
     damageTaken += phys.damageTaken;
 
     for (const ev of phys.events) {
+      if (ev.type === 'damage' && ev.shield === 0) failureSource = ev.source;
       emit(ev.type, ev);
     }
 
@@ -808,8 +857,10 @@ export function createGameSession(level, { onEvent } = {}) {
         }
       } else if (obj.kind === 'dock') {
         const holdDur = obj.holdDuration || 1.5;
-        if (dist <= (obj.radius || 8)) {
-          obj.inRange = true;
+        obj.inRange = dist <= obj.radius;
+        obj.speedQualified = Math.hypot(ship.vx - obj.vx, ship.vz - obj.vz) <=
+          (obj.maxRelativeSpeed ?? DOCK_MAX_RELATIVE_SPEED);
+        if (obj.inRange && obj.speedQualified) {
           obj.progress = clamp(obj.progress + safeDt / holdDur, 0, 1);
           dockTickTimer += safeDt;
           if (dockTickTimer >= DOCK_TICK_INTERVAL_SEC && obj.progress < 1) {
@@ -834,9 +885,9 @@ export function createGameSession(level, { onEvent } = {}) {
             });
           }
         } else {
-          obj.inRange = false;
           dockTickTimer = 0;
-          obj.progress = Math.max(0, obj.progress - (safeDt * 0.45) / holdDur);
+          if (obj.progress >= 0.1) dockCorrections += 1;
+          obj.progress = 0;
         }
       } else if (obj.kind === 'gate') {
         if (dist <= (obj.radius || 8)) {
@@ -857,11 +908,10 @@ export function createGameSession(level, { onEvent } = {}) {
         if (dist <= (obj.radius || 9.5)) {
           obj.completed = true;
           obj.progress = 1;
-          const exit = objectives.find((target) => target.id === obj.boostTowardObjectiveId);
-          const basis = getRadialTangentBasis(bodyPositions.get(obj.anchorBodyId));
-          const dx = exit ? exit.x - obj.x : basis.tx;
-          const dz = exit ? exit.z - obj.z : basis.tz;
-          const heading = Math.atan2(dz, dx);
+          const heading = obj.exitHeading;
+          const speed = Math.hypot(ship.vx, ship.vz);
+          const precision = speed >= 24 && (ship.vx * Math.cos(heading) + ship.vz * Math.sin(heading)) / speed >= 0.78;
+          precisionBoost ||= precision;
 
           ship.dashTimer = 0;
           ship.boostTimer = obj.boostDuration;
@@ -871,7 +921,7 @@ export function createGameSession(level, { onEvent } = {}) {
           ship.speed = obj.boostSpeed;
           ship.energy = clamp(ship.energy + 40, 0, ship.maxEnergy);
           score += 400;
-          emit('boost', { id: obj.id, x: obj.x, z: obj.z });
+          emit('boost', { id: obj.id, x: obj.x, z: obj.z, precision });
           emit('objective_complete', {
             id: obj.id,
             kind: obj.kind,
@@ -879,6 +929,7 @@ export function createGameSession(level, { onEvent } = {}) {
             x: obj.x,
             z: obj.z,
           });
+          if (obj.sequentialIndex >= 0) updateDynamicPositions(0);
         }
       } else if (obj.kind === 'pickup_cell' || obj.kind === 'collect_crystal') {
         if (dist <= (obj.radius || 6)) {
@@ -992,6 +1043,8 @@ export function createGameSession(level, { onEvent } = {}) {
           progress: obj.progress,
           completed: obj.completed,
           locked: obj.locked,
+          speedQualified: obj.speedQualified,
+          holdDuration: obj.holdDuration,
           isProbe: false,
         });
       }
@@ -1050,7 +1103,7 @@ export function createGameSession(level, { onEvent } = {}) {
         size: 3,
       });
     }
-    if (probe && !probe.found) {
+    if (probe?.visible && !probe.found) {
       const dx = probe.x - ship.x;
       const dz = probe.z - ship.z;
       const dist = Math.hypot(dx, dz);
@@ -1086,16 +1139,23 @@ export function createGameSession(level, { onEvent } = {}) {
         };
       }
     }
+    const previousPrimary = activeTargets.find((target) => target.id === primaryTargetId && !target.locked);
+    if (previousPrimary && previousPrimary.dist <= bestPrimaryDist * 1.18 + 2) primary = previousPrimary;
+    primaryTargetId = primary?.id ?? null;
 
     const inRangeScanTarget = activeTargets.find((t) => t.kind === 'scan' && t.inRange && !t.locked) || null;
     const probeInRange = Boolean(probe && !probe.found && probe.inRange);
-    const scanHintVisible = Boolean(inRangeScanTarget || probeInRange);
-    const scanTargetLabel = probeInRange
-      ? (probe.name || '历史探测器')
-      : (inRangeScanTarget?.label || null);
+    const scanTargetKind = inRangeScanTarget ? 'objective' : probeInRange ? 'probe' : null;
+    const scanHintVisible = Boolean(scanTargetKind);
+    const scanTargetLabel = inRangeScanTarget?.label ?? (probeInRange ? probe.name || '历史信号' : null);
     const activeDock = activeTargets.find((t) => t.kind === 'dock' && t.inRange && !t.locked) || null;
     const dockingTarget = activeDock
-      ? { label: activeDock.label, progress: activeDock.progress }
+      ? {
+          label: activeDock.label,
+          progress: activeDock.progress,
+          speedQualified: activeDock.speedQualified,
+          holdDuration: activeDock.holdDuration,
+        }
       : null;
 
     const comboTimer01 = combo > 0 ? clamp(comboTimer / COMBO_TIMEOUT_SEC, 0, 1) : 0;
@@ -1121,7 +1181,7 @@ export function createGameSession(level, { onEvent } = {}) {
       stardustCollected,
       stardustTotal,
       probeFound,
-      probePos: probe
+      probePos: probe?.visible
         ? {
             id: probe.id,
             name: probe.name,
@@ -1138,6 +1198,7 @@ export function createGameSession(level, { onEvent } = {}) {
       radarBlips,
       scanHintVisible,
       scanTargetLabel,
+      scanTargetKind,
       dockingTarget,
       result,
     };

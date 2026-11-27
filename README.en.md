@@ -25,12 +25,16 @@ A true 3D keyboard-piloted Solar System stage adventure built with **Three.js + 
 | `W` / `↑` | Main ion thruster |
 | `A` `D` / `←` `→` | Yaw left / right with 3D roll banking |
 | `S` / `↓` | Inertial brake (rapid stabilization) |
-| `Shift` | Warp dash (speed burst + brief hazard immunity) |
+| `Shift` | One warp dash per press, with a speed burst and brief protection from hazards |
 | `Space` | Deep-space scan pulse (beacons, samples & hidden probes) |
 | `V` | Toggle Chase / Tactical camera view |
 | `C` | Open / close Deep-Space Codex (auto-pauses gameplay) |
 | `R` | Quick restart current stage |
 | `P` / `Esc` | Pause menu / close dialog |
+
+On touch screens, use the controls along the bottom. To dock, enter the capture ring and hold the brake until your ship matches the ring's movement and the progress bar fills.
+
+The three stars reward completing the mission, meeting its flight time target, and earning its mastery objective. Historical probe discoveries are tracked separately. Earlier stars are kept, and older times and scores are archived when you set a result under the updated flight rules.
 
 ## Quick Play, Build & Tests
 

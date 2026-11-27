@@ -16,6 +16,7 @@ export const LEVELS = [
   // =========================================================================
   {
     id: 1,
+    mastery: 'dock',
     saveId: 'earth-moon',
     code: '01',
     chapter: 1,
@@ -33,8 +34,8 @@ export const LEVELS = [
     unlockBodyIds: ['earth', 'moon'],
     hiddenProbeId: 'apollo11',
     briefing:
-      '从近地轨道点火启航：先扫描两座轨道校准信标，沿地月走廊收集星尘练习惯性制动，最后平稳停泊进月球捕获绿环。',
-    tip: 'W/↑ 推进，A/D 转向，靠近目标按 Space 扫描；按住 S/↓ 可在 0.4 秒内平稳刹停。',
+      '先扫描两座近地信标，再沿地月航线收集星尘，最后减速进入月球捕获环。',
+    tip: '轻按 W 或上箭头推进。将船头对准青色信标，进入范围后按空格扫描。',
     spawn: {
       anchorBodyId: 'earth',
       offset: { radial: 12.5, tangent: -11 },
@@ -42,6 +43,7 @@ export const LEVELS = [
     },
     hiddenProbe: {
       id: 'apollo11',
+      phaseMin: 1,
       name: '阿波罗 11 号残影',
       anchorBodyId: 'moon',
       offset: { radial: 9.5, tangent: 10 },
@@ -86,13 +88,13 @@ export const LEVELS = [
       {
         id: 'l1_p2',
         title: '采集地月走廊星尘',
-        subtitle: '沿地月航道收集 8 颗蓝金星尘，善用 S 键稳速控轨',
+        subtitle: '沿地月航道收集 6 颗星尘，在弯道前轻按 S 减速。',
         objectives: [
           {
             id: 'l1_dust',
             kind: 'collect_stardust',
             label: '收集地月星尘',
-            targetCount: 8,
+            targetCount: 6,
             anchorBodyId: 'moon',
             offset: { dx: 0, dz: 0 },
           },
@@ -108,7 +110,7 @@ export const LEVELS = [
             kind: 'dock',
             label: '月球停泊捕获环',
             anchorBodyId: 'moon',
-            offset: { dx: 0, dz: 0 },
+            offset: { towardBodyId: 'earth', t: -0.65 },
             radius: 8.2,
             holdDuration: 1.5,
           },
@@ -190,7 +192,7 @@ export const LEVELS = [
       {
         id: 'l2m_p2',
         title: '影廊冷却与晨昏中继',
-        subtitle: '滑入水星背日阴影区收集 6 颗冷却星尘并扫描晨昏陨坑中继',
+        subtitle: '等热浪过去，沿背日影廊收集星尘，再穿过晨昏中继门。',
         objectives: [
           {
             id: 'l2m_dust',
@@ -202,11 +204,11 @@ export const LEVELS = [
           },
           {
             id: 'l2m_relay',
-            kind: 'scan',
-            label: '晨昏陨坑中继站',
+            kind: 'gate',
+            label: '晨昏中继门',
             anchorBodyId: 'mercury',
             offset: { radial: 22, tangent: -9 },
-            scanRadius: 14,
+            radius: 9,
           },
         ],
       },
@@ -324,22 +326,24 @@ export const LEVELS = [
       {
         id: 'l3v_p2',
         title: '穿越热浪并撤离',
-        subtitle: '用 Shift 冲刺穿越扩张热浪，扫描高空浮站后飞入撤离跃迁门',
+        subtitle: '看清顺风方向，先穿过高空浮站，再穿过热浪外缘的撤离门。',
         objectives: [
           {
             id: 'l3v_station',
-            kind: 'scan',
+            kind: 'gate',
+            sequential: true,
             label: '金星高空浮站',
             anchorBodyId: 'venus',
-            offset: { radial: 27, tangent: 12 },
-            scanRadius: 14,
+            offset: { orbitRadius: 31, orbitAngle: 2.88 },
+            radius: 10,
           },
           {
             id: 'l3v_gate',
             kind: 'gate',
+            sequential: true,
             label: '撤离跃迁门',
             anchorBodyId: 'venus',
-            offset: { radial: 37, tangent: -6 },
+            offset: { orbitRadius: 45, orbitAngle: 3.52 },
             radius: 8,
           },
         ],
@@ -458,15 +462,16 @@ export const LEVELS = [
       {
         id: 'l4m_p2',
         title: '回收火星高空气象探针',
-        subtitle: '避开轨道火卫碎石流，扫描并回收火星气象探针',
+        subtitle: '沿轨道外缘接近气象探针，减速进入回收环。',
         objectives: [
           {
             id: 'l4m_probe',
-            kind: 'scan',
+            kind: 'dock',
             label: '火星气象探针',
             anchorBodyId: 'mars',
-            offset: { radial: 26, tangent: 18 },
-            scanRadius: 14,
+            offset: { orbitRadius: 33, orbitAngle: 4.62 },
+            radius: 9.5,
+            holdDuration: 0.9,
           },
         ],
       },
@@ -477,31 +482,31 @@ export const LEVELS = [
         type: 'rock',
         phaseMin: 0,
         anchorBodyId: 'mars',
-        offset: { orbitRadius: 14, orbitAngle: 1.1, orbitSpeed: 0.34 },
-        radius: 2.6,
+        offset: { orbitRadius: 13, orbitAngle: 1.1, orbitSpeed: 0.25 },
+        radius: 2.1,
       },
       {
         id: 'l4m_rock2',
         type: 'rock',
         phaseMin: 0,
         anchorBodyId: 'mars',
-        offset: { orbitRadius: 14, orbitAngle: 4.2, orbitSpeed: 0.34 },
-        radius: 2.6,
+        offset: { orbitRadius: 11.5, orbitAngle: 4.2, orbitSpeed: 0.22 },
+        radius: 2.1,
       },
       {
         id: 'l4m_rock3',
         type: 'rock',
         phaseMin: 1,
         anchorBodyId: 'mars',
-        offset: { orbitRadius: 24, orbitAngle: 0.4, orbitSpeed: -0.28 },
-        radius: 3.1,
+        offset: { orbitRadius: 19, orbitAngle: 0.4, orbitSpeed: -0.22 },
+        radius: 2.7,
       },
       {
         id: 'l4m_rock4',
         type: 'rock',
         phaseMin: 1,
         anchorBodyId: 'mars',
-        offset: { orbitRadius: 26, orbitAngle: 2.8, orbitSpeed: -0.32 },
+        offset: { orbitRadius: 21, orbitAngle: 2.8, orbitSpeed: -0.26 },
         radius: 2.9,
       },
     ],
@@ -667,6 +672,7 @@ export const LEVELS = [
 
   {
     id: 6,
+    mastery: 'tangent',
     saveId: 'jupiter',
     code: '06',
     chapter: 2,
@@ -716,7 +722,7 @@ export const LEVELS = [
       {
         id: 'l6j_p1',
         title: '切入木星引力弹弓环',
-        subtitle: '全速穿过木星近轨金色引力弹弓加速环，获得超级速度爆发',
+        subtitle: '飞入金色助推环。高速沿切线进入可达成精通目标。',
         objectives: [
           {
             id: 'l6j_sling',
@@ -733,7 +739,7 @@ export const LEVELS = [
       {
         id: 'l6j_p2',
         title: '伽利略四大卫星联测',
-        subtitle: '依次飞掠并按 Space 扫描伊奥、欧罗巴、盖尼米德与卡里斯托',
+        subtitle: '飞掠并扫描伊奥、欧罗巴、盖尼米德与卡里斯托，顺序自选。',
         objectives: [
           {
             id: 'l6j_io',
@@ -880,14 +886,24 @@ export const LEVELS = [
       {
         id: 'l7s_p2',
         title: '扫描土卫二外环信标',
-        subtitle: '穿出环内旋转冰岩潮汐流，飞向土卫二与外缘方向释放扫描波',
+        subtitle: '沿环缝末端向外飞，经出口门离开冰岩带，再扫描土卫二方向的信标。',
         objectives: [
+          {
+            id: 'l7s_depart',
+            kind: 'gate',
+            sequential: true,
+            label: '环缝外缘出口',
+            anchorBodyId: 'saturn',
+            offset: { orbitRadius: 30, orbitAngle: 3.9 },
+            radius: 9,
+          },
           {
             id: 'l7s_outer',
             kind: 'scan',
+            sequential: true,
             label: '土卫二外环信标',
             anchorBodyId: 'saturn',
-            offset: { orbitRadius: 34, orbitAngle: 1.65 },
+            offset: { orbitRadius: 42, orbitAngle: 3.65 },
             scanRadius: 15,
           },
         ],
@@ -936,6 +952,7 @@ export const LEVELS = [
 
   {
     id: 8,
+    mastery: 'clean-dock',
     saveId: 'titan',
     code: '08',
     chapter: 2,
@@ -990,7 +1007,7 @@ export const LEVELS = [
             kind: 'collect_crystal',
             label: '冰泉羽流样本 α',
             anchorBodyId: 'enceladus',
-            offset: { radial: 7, tangent: 6 },
+            offset: { towardBodyId: 'titan', t: 0.25, perp: 6 },
             radius: 6.2,
           },
           {
@@ -998,7 +1015,7 @@ export const LEVELS = [
             kind: 'collect_crystal',
             label: '冰泉羽流样本 β',
             anchorBodyId: 'enceladus',
-            offset: { radial: -6, tangent: -7 },
+            offset: { towardBodyId: 'titan', t: 0.30, perp: -6 },
             radius: 6.2,
           },
         ],
@@ -1037,14 +1054,14 @@ export const LEVELS = [
       {
         id: 'l8t_p3',
         title: '泰坦降轨捕获停泊',
-        subtitle: '在土星光环映照下飞入泰坦停泊绿环，按 S 稳定悬停 1.5 秒',
+        subtitle: '进入绿色捕获环，保持与捕获环相近的速度 1.5 秒。',
         objectives: [
           {
             id: 'l8t_dock',
             kind: 'dock',
             label: '泰坦轨道停泊环',
             anchorBodyId: 'titan',
-            offset: { dx: 0, dz: 0 },
+            offset: { towardBodyId: 'saturn', t: -0.32 },
             radius: 8.6,
             holdDuration: 1.5,
           },
@@ -1262,7 +1279,7 @@ export const LEVELS = [
     },
     hiddenProbe: {
       id: 'voyager1',
-      name: '旅行者 1 号星际信标',
+      name: '档案回波 · 旅行者 1 号',
       anchorBodyId: 'neptune',
       offset: { radial: 27, tangent: -26 },
       scanRadius: 16,
@@ -1342,7 +1359,7 @@ export const LEVELS = [
             label: '远日跃迁门 III',
             sequential: true,
             anchorBodyId: 'neptune',
-            offset: { orbitRadius: 22, orbitAngle: 2.95 },
+            offset: { orbitRadius: 26, orbitAngle: 2.85 },
             radius: 8.5,
           },
         ],
@@ -1406,7 +1423,7 @@ export const LEVELS = [
     unlockBodyIds: ['pluto'],
     hiddenProbeId: 'newhorizons',
     briefing:
-      '抵达距太阳近 40 天文单位的柯伊伯带边疆！在漂流冰岩间校准 3 座深空信号浮标，再掠过冥王星标志性的汤博区心形冰原扫描冰火山，最终停泊柯伊伯边疆门。',
+      '沿冰岩带外缘校准信号浮标，然后扫描冥王星的汤博区心形冰原，最后在边疆捕获环停泊。',
     tip: '冥王星引力极弱、漂移感更明显，靠近浮标与停泊门时请善用 S 键精准制动！',
     spawn: {
       anchorBodyId: 'pluto',
@@ -1436,14 +1453,14 @@ export const LEVELS = [
       {
         id: 'l11p_p1',
         title: '校准柯伊伯带信号浮标',
-        subtitle: '闪避漂流柯伊伯冰岩，飞近并按 Space 校准 3 座深空信号浮标',
+        subtitle: '沿外缘航线接近两座浮标，进入范围后扫描。',
         objectives: [
           {
             id: 'l11p_b1',
             kind: 'scan',
             label: '柯伊伯浮标 α',
             anchorBodyId: 'pluto',
-            offset: { radial: -12, tangent: 10 },
+            offset: { radial: -19, tangent: 7 },
             scanRadius: 14,
           },
           {
@@ -1451,38 +1468,32 @@ export const LEVELS = [
             kind: 'scan',
             label: '柯伊伯浮标 β',
             anchorBodyId: 'pluto',
-            offset: { radial: 18, tangent: 15 },
-            scanRadius: 14,
-          },
-          {
-            id: 'l11p_b3',
-            kind: 'scan',
-            label: '柯伊伯浮标 γ',
-            anchorBodyId: 'pluto',
-            offset: { radial: 14, tangent: -16 },
+            offset: { radial: -12, tangent: 24 },
             scanRadius: 14,
           },
         ],
       },
       {
         id: 'l11p_p2',
-        title: '汤博区冰火山扫描与边疆停泊',
-        subtitle: '掠过心形冰原扫描冥王星冰火山，再稳稳停泊进柯伊伯边疆门',
+        title: '汤博区地貌扫描与边疆停泊',
+        subtitle: '扫描心形冰原，从外缘航道接近边疆捕获环并减速停泊。',
         objectives: [
           {
             id: 'l11p_volcano',
             kind: 'scan',
-            label: '汤博区心形冰火山',
+            sequential: true,
+            label: '汤博区心形冰原',
             anchorBodyId: 'pluto',
-            offset: { radial: -6, tangent: 2 },
+            offset: { radial: -14, tangent: 10 },
             scanRadius: 14,
           },
           {
             id: 'l11p_dock',
             kind: 'dock',
+            sequential: true,
             label: '柯伊伯边疆停泊门',
             anchorBodyId: 'pluto',
-            offset: { radial: 31, tangent: 16 },
+            offset: { radial: -28, tangent: 22 },
             radius: 8.5,
             holdDuration: 1.3,
           },
@@ -1615,11 +1626,12 @@ export const LEVELS = [
       {
         id: 'l12c_p3',
         title: '近日点弹弓脱离 · 返航跃迁',
-        subtitle: '穿过近日点金色弹弓环甩开太阳耀斑，全速冲入返航跃迁门',
+        subtitle: '先过金色逃逸环，再顺着出射航线进入返航跃迁门。',
         objectives: [
           {
             id: 'l12c_boost',
             kind: 'boost',
+            sequential: true,
             label: '近日点逃逸弹弓环',
             anchorBodyId: 'comet',
             offset: { radial: 18, tangent: 12 },
@@ -1631,6 +1643,7 @@ export const LEVELS = [
           {
             id: 'l12c_home',
             kind: 'gate',
+            sequential: true,
             label: '返航深空跃迁门',
             anchorBodyId: 'comet',
             offset: { radial: 40, tangent: 24 },

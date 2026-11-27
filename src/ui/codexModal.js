@@ -116,11 +116,15 @@ export function createCodexAndModals(callbacks = {}) {
   const qualityButtons = settingsDialog ? Array.from(settingsDialog.querySelectorAll('[data-quality]')) : [];
   const setReducedMotion = document.getElementById('setReducedMotion');
   const setUnlockAll = document.getElementById('setUnlockAll');
+  const setPlaytest = document.getElementById('setPlaytest');
+  const exportPlaytest = document.getElementById('exportPlaytest');
+  const playtestExportStatus = document.getElementById('playtestExportStatus');
   const setResetBtn = document.getElementById('setResetBtn');
 
   let unlockedSet = new Set();
   let activeTab = 'all';
-  let selectedId = ALL_CODEX[0]?.id || null;
+  let selectedId = null;
+  let latestUnlockedId = null;
   let resetConfirming = false;
   let resetTimer = null;
 
@@ -257,8 +261,8 @@ export function createCodexAndModals(callbacks = {}) {
 
       const card = document.createElement('button');
       card.type = 'button';
-      card.setAttribute('role', 'listitem');
       card.className = `codex-card${unlocked ? '' : ' is-locked'}${item.id === selectedId ? ' is-selected' : ''}`;
+      card.setAttribute('aria-current', String(item.id === selectedId));
       card.dataset.codexId = item.id;
 
       const top = document.createElement('div');
@@ -298,12 +302,17 @@ export function createCodexAndModals(callbacks = {}) {
         clickSfx();
         selectedId = item.id;
         codexGrid.querySelectorAll('.codex-card').forEach((el) => {
-          el.classList.toggle('is-selected', el.dataset.codexId === selectedId);
+          const selected = el.dataset.codexId === selectedId;
+          el.classList.toggle('is-selected', selected);
+          el.setAttribute('aria-current', String(selected));
         });
         renderCodexDetail();
       });
 
-      codexGrid.appendChild(card);
+      const listItem = document.createElement('div');
+      listItem.setAttribute('role', 'listitem');
+      listItem.appendChild(card);
+      codexGrid.appendChild(listItem);
     });
   }
 
@@ -516,6 +525,14 @@ export function createCodexAndModals(callbacks = {}) {
     callbacks.onUpdateSetting?.('unlockAll', Boolean(setUnlockAll.checked));
   });
 
+  setPlaytest?.addEventListener('change', () => callbacks.onTogglePlaytest?.(setPlaytest.checked));
+  exportPlaytest?.addEventListener('click', () => {
+    const exported = callbacks.onExportPlaytest?.();
+    if (playtestExportStatus) {
+      playtestExportStatus.textContent = exported ? '已请求下载。' : '暂无记录，请先开启试玩记录并起飞。';
+    }
+  });
+
   setResetBtn?.addEventListener('click', () => {
     clickSfx();
     if (!resetConfirming) {
@@ -534,7 +551,11 @@ export function createCodexAndModals(callbacks = {}) {
   }
 
   function updateCodex(unlockedIds = []) {
-    unlockedSet = new Set(Array.isArray(unlockedIds) ? unlockedIds : Array.from(unlockedIds || []));
+    const entries = Array.from(unlockedIds || []);
+    const newlyUnlocked = entries.filter((id) => CODEX_BY_ID.has(id) && !unlockedSet.has(id));
+    if (newlyUnlocked.length) latestUnlockedId = newlyUnlocked.at(-1);
+    unlockedSet = new Set(entries);
+    if (!unlockedSet.has(latestUnlockedId)) latestUnlockedId = null;
     renderCodexProgress();
     if (codexDialog?.open) {
       renderCodexGrid();
@@ -544,8 +565,10 @@ export function createCodexAndModals(callbacks = {}) {
 
   function openCodex(focusId) {
     closeAll();
-    if (focusId && CODEX_BY_ID.has(focusId)) {
-      selectedId = focusId;
+    const preferredId = CODEX_BY_ID.has(focusId) ? focusId : latestUnlockedId;
+    if (preferredId) {
+      selectedId = preferredId;
+      latestUnlockedId = null;
       activeTab = 'all';
       codexTabButtons.forEach((b) => {
         const isAll = b.dataset.codexTab === 'all';
@@ -568,7 +591,7 @@ export function createCodexAndModals(callbacks = {}) {
     }
   }
 
-  function openSettings(settings = {}) {
+  function openSettings(settings = {}, playtestEnabled = false) {
     closeAll();
     clearResetConfirm();
 
@@ -584,6 +607,7 @@ export function createCodexAndModals(callbacks = {}) {
     if (setReducedMotion) setReducedMotion.checked = rm;
 
     if (setUnlockAll) setUnlockAll.checked = Boolean(settings.unlockAll);
+    if (setPlaytest) setPlaytest.checked = playtestEnabled;
 
     safeOpenDialog(settingsDialog);
   }

@@ -1,9 +1,18 @@
 import { ALL_CODEX, CODEX_BY_ID, BODIES, PROBES } from '../core/codexData.js';
 import { LEVELS, getLevelById } from '../game/levels.js';
-import { getLevelRecord } from '../core/save.js';
+import { FLIGHT_RULESET_VERSION, getLevelRecord } from '../core/save.js';
 
 const BODY_MAP = new Map(BODIES.map((b) => [b.id, b]));
 const CHAPTER_ROMAN = { 1: 'I', 2: 'II', 3: 'III' };
+const FLIGHT_FAILURES = {
+  heatwave: ['热浪', '等热浪通过，再沿亮边后方穿过。'],
+  plume: ['冰泉喷流', '看到预警环时先绕开，等喷流消退后接近。'],
+  solar_flare: ['太阳喷发', '看到扇形预警后，先向扇区外侧撤离。'],
+  rock: ['漂移碎石', '减速看清碎石方向，从其移动路线后方通过。'],
+  asteroid: ['小行星', '提前绕开小行星，留出滑行和制动距离。'],
+  ice_shard: ['漂移冰岩', '在进入冰岩密集区前减速，绕开有轮廓的冰岩。'],
+  atmosphere: ['天体碰撞', '提前制动，沿天体外缘绕飞。'],
+};
 
 function formatTime(sec, withTenths = false) {
   if (!Number.isFinite(sec) || sec < 0) return '--:--';
@@ -349,7 +358,6 @@ export function createMenus(callbacks = {}) {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = `stage-card${unlocked ? '' : ' is-locked'}${isNext ? ' is-next' : ''}`;
-      card.setAttribute('role', 'listitem');
       card.dataset.levelId = String(level.id);
       card.dataset.chapter = String(chapter);
       card.disabled = !unlocked;
@@ -418,7 +426,8 @@ export function createMenus(callbacks = {}) {
         timeSpan.className = 'num';
         timeSpan.textContent =
           rec?.bestTimeSec != null ? formatTime(rec.bestTimeSec) : formatTime(level.recommendedTimeSec);
-        timeSpan.title = rec?.bestTimeSec != null ? '最佳用时' : '推荐时限';
+        timeSpan.title = rec?.bestTimeSec == null ? '航行目标' :
+          rec.ruleset === FLIGHT_RULESET_VERSION ? '本版最佳用时' : '旧版最佳用时';
 
         const foundProbe = unlockedIds.has(level.hiddenProbeId);
         const relic = document.createElement('span');
@@ -443,7 +452,10 @@ export function createMenus(callbacks = {}) {
       }
 
       card.append(head, body, footer);
-      mapLevelGrid.appendChild(card);
+      const item = document.createElement('div');
+      item.setAttribute('role', 'listitem');
+      item.appendChild(card);
+      mapLevelGrid.appendChild(item);
     });
   }
 
@@ -587,7 +599,8 @@ export function createMenus(callbacks = {}) {
     if (briefingBestRecord) {
       if (rec?.completed) {
         const st = '★'.repeat(rec.stars || 0) + '☆'.repeat(3 - (rec.stars || 0));
-        briefingBestRecord.textContent = `${st} ${formatTime(rec.bestTimeSec)}`;
+        const versionNote = rec.ruleset !== FLIGHT_RULESET_VERSION ? ' · 旧航迹' : '';
+        briefingBestRecord.textContent = `${st} ${formatTime(rec.bestTimeSec)}${versionNote}`;
       } else {
         briefingBestRecord.textContent = '尚未通关';
       }
@@ -626,12 +639,14 @@ export function createMenus(callbacks = {}) {
     const idx = Math.max(0, LEVELS.findIndex((l) => l.id === level?.id));
     const numStr = getStageNumStr(level, idx);
     const stars = victory ? Math.max(1, Math.min(3, Number(result.stars) || 1)) : 0;
+    const failure = FLIGHT_FAILURES[result.failureSource?.split(':')[0]];
 
     if (resultCard) resultCard.classList.toggle('is-failed', !victory);
     if (resultEyebrow) resultEyebrow.textContent = victory ? 'MISSION COMPLETE' : 'HULL SHIELD DEPLETED';
     if (resultTitle) resultTitle.textContent = victory ? '星域测绘完成' : '护盾耗尽 · 紧急返航';
     if (resultStageSub) {
-      resultStageSub.textContent = `${numStr} · ${level?.title || level?.name || ''}`;
+      const phase = !victory && result.failurePhase ? ` · ${result.failurePhase}` : '';
+      resultStageSub.textContent = `${numStr} · ${level?.title || level?.name || ''}${phase}`;
     }
 
     // Animated 3-star reveal cascade
@@ -649,13 +664,16 @@ export function createMenus(callbacks = {}) {
 
     if (resultStarHint) {
       if (!victory) {
-        resultStarHint.textContent = '小贴士：善用 S 键惯性制动与 Shift 曲速冲刺穿越危险区';
+        resultStarHint.textContent = failure
+          ? `${failure[0]}击穿了护盾。${failure[1]}`
+          : '重飞时留意危险边界，接近障碍前先制动。';
       } else if (stars >= 3) {
-        resultStarHint.textContent = '完美领航 · 达成三星卓越评价！';
-      } else if (stars === 2) {
-        resultStarHint.textContent = '无伤通关，或收集 ≥80% 星尘并扫描隐藏探测器可获三星';
+        resultStarHint.textContent = `三星 · 完成任务、达到航行目标、${result.mastery?.label || '达成精通'}`;
       } else {
-        resultStarHint.textContent = `在推荐时限 ${formatTime(level?.recommendedTimeSec)} 内完赛可晋升二星`;
+        const goals = [];
+        if (!result.efficiency) goals.push(`在 ${formatTime(level?.recommendedTimeSec)} 内完赛`);
+        if (result.mastery && !result.mastery.earned) goals.push(result.mastery.label);
+        resultStarHint.textContent = goals.length ? `下一颗星 · ${goals.join('／')}` : '继续挑战航行表现';
       }
     }
 
@@ -725,8 +743,6 @@ export function createMenus(callbacks = {}) {
     // Campaign / Codex 100% Milestone celebration
     if (resultMilestone) {
       const unlockedSet = new Set(currentSave?.unlockedCodex || []);
-      const allCleared =
-        victory && LEVELS.every((lv) => lv.id === level?.id || getLevelRecord(currentSave, lv)?.completed);
       const totalStars = LEVELS.reduce(
         (acc, lv) => acc + Math.max(lv.id === level?.id ? stars : 0, Number(getLevelRecord(currentSave, lv)?.stars) || 0),
         0
@@ -743,7 +759,7 @@ export function createMenus(callbacks = {}) {
       } else if (allStars) {
         resultMilestone.hidden = false;
         resultMilestone.textContent = `★ 辉煌成就！全 ${LEVELS.length} 大星域 ${LEVELS.length * 3} 星满星通关！`;
-      } else if (allCleared && idx === LEVELS.length - 1) {
+      } else if (victory && result.campaignCompletedNow) {
         resultMilestone.hidden = false;
         resultMilestone.textContent = `✦ 全太阳系 ${LEVELS.length} 大星域征程达成！继续收集隐藏探测器解锁完整图鉴吧`;
       } else {

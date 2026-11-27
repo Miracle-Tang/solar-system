@@ -14,6 +14,15 @@ import { createSceneManager } from './render/sceneManager.js';
 import { createMenus } from './ui/menus.js';
 import { createHud } from './ui/hud.js';
 import { createCodexAndModals } from './ui/codexModal.js';
+import { createPlaytestRecorder } from './core/playtest.js';
+
+const FLIGHT_STEP_SEC = 0.016;
+const MAX_CATCHUP_SEC = FLIGHT_STEP_SEC * 8;
+const HAZARD_WARNINGS = {
+  heatwave: '热浪即将扩张 · 留出穿越空间',
+  plume: '冰泉即将喷发 · 先绕开预警环',
+  solar_flare: '太阳喷发预警 · 离开亮起的扇区',
+};
 
 function getNextUnfinishedLevel(save) {
   for (const lv of LEVELS) {
@@ -30,6 +39,7 @@ function initApp() {
   const titleScreenEl = document.getElementById('titleScreen');
 
   let save = loadSave();
+  const playtest = createPlaytestRecorder();
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   const reducedMotionEnabled = () => save.settings.reducedMotion || motionPreference.matches;
   document.body.classList.toggle('reduced-motion', reducedMotionEnabled());
@@ -57,6 +67,7 @@ function initApp() {
   let titleSimTime = 0;
   let newlyUnlockedInRun = new Set();
   let lastResultVictory = false;
+  let resultEffectsRemaining = 0;
 
   const keysDown = new Set();
   const touchKeys = new Map();
@@ -64,6 +75,8 @@ function initApp() {
   let dashPressed = false;
   let rafId = 0;
   let lastFrameTime = 0;
+  let firstRenderPending = true;
+  let flightTimePending = 0;
   let lastBounceFeedbackMs = 0;
   let lastDeflectFeedbackMs = 0;
 
@@ -89,6 +102,23 @@ function initApp() {
   window.addEventListener('keydown', unlockAudioOnGesture, { passive: true });
 
   const modals = createCodexAndModals({
+    onTogglePlaytest(enabled) {
+      playtest.setEnabled(enabled, session?.elapsedSec ?? 0);
+    },
+    onExportPlaytest() {
+      const report = playtest.report(session?.elapsedSec ?? 0);
+      if (!report.attempts.length) return false;
+      const file = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'solaris-playtest.json';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return true;
+    },
     onUpdateSetting(key, val) {
       save.settings[key] = val;
       writeSave(save);
@@ -236,6 +266,7 @@ function initApp() {
         if (session && session.state === 'paused') {
           session.resume();
           appState = 'playing';
+          canvas.focus({ preventScroll: true });
           startLoop();
         }
       }
@@ -251,6 +282,8 @@ function initApp() {
   }
 
   function clearSession() {
+    playtest.finish('left-mission', session?.elapsedSec ?? 0);
+    resultEffectsRemaining = 0;
     sound.setThrust(0);
     clearFlightInput();
     if (session) {
@@ -290,10 +323,19 @@ function initApp() {
   }
 
   function handleSessionEvent(type, payload = {}) {
+    if (playtest.enabled && type === 'phase_start' && payload.phaseIndex === 0) {
+      playtest.start(currentLevel.id, performance.now(), {
+        width: canvas.clientWidth,
+        height: canvas.clientHeight,
+        pixelRatio: window.devicePixelRatio,
+        reducedMotion: reducedMotionEnabled(),
+      });
+    }
+    playtest.event(type, payload, session);
     if (!session) return;
 
     if (type === 'phase_start') {
-      const label = `PHASE ${(payload.phaseIndex ?? 0) + 1} / ${payload.totalPhases ?? 1}`;
+      const label = `阶段 ${(payload.phaseIndex ?? 0) + 1} / ${payload.totalPhases ?? 1}`;
       hud.showPhaseBanner(payload.title || '', label);
     } else if (type === 'phase_complete') {
       sound.playPhaseComplete();
@@ -318,7 +360,7 @@ function initApp() {
           return Math.hypot(obj.x - ship.x, obj.z - ship.z) <= r * 2.2;
         });
         const nearProbe =
-          session.probe &&
+          session.probe?.visible &&
           !session.probe.found &&
           Math.hypot(session.probe.x - ship.x, session.probe.z - ship.z) <= (session.probe.scanRadius || 15) * 2.2;
         if (nearObj || nearProbe) {
@@ -362,12 +404,15 @@ function initApp() {
       sound.playSlingshot();
       scene.emitVfx('boost', payload);
       spawnWorldCallout(payload.x, payload.z, '⚡ 超级加速!', 'gold');
-      hud.showToast('✦ 引力弹弓超级加速！');
+      hud.showToast(payload.precision ? '精准切入 · 助推路线达成' : '已进入助推航线');
     } else if (type === 'slingshot') {
       sound.playSlingshot();
       scene.emitVfx('slingshot', payload);
       spawnWorldCallout(payload.x, payload.z, '⚡ 引力弹弓!', 'gold');
       hud.showToast(`⚡ 借助${payload.bodyName || '行星'}引力弹弓加速！`);
+    } else if (type === 'hazard_warning') {
+      sound.playWarning();
+      hud.showToast(HAZARD_WARNINGS[payload.type]);
     } else if (type === 'damage') {
       sound.playDamage();
       scene.emitVfx('damage', payload);
@@ -400,9 +445,11 @@ function initApp() {
       sound.setThrust(0);
       sound.playVictory();
       scene.emitVfx('victory', { x: session.ship.x, z: session.ship.z });
+      resultEffectsRemaining = reducedMotionEnabled() ? 0 : 0.72;
       clearFlightInput();
       lastResultVictory = true;
 
+      const campaignWasComplete = LEVELS.every((level) => getLevelRecord(save, level)?.completed);
       const res = recordLevelResult(save, currentLevel.id, {
         stars: payload.stars,
         timeSec: payload.elapsedSec,
@@ -420,7 +467,9 @@ function initApp() {
 
       appState = 'result';
       hud.setVisible(false);
-      menus.showResult({ ...payload, level: currentLevel }, unlockedItems);
+      const campaignCompletedNow = !campaignWasComplete &&
+        LEVELS.every((level) => getLevelRecord(save, level)?.completed);
+      menus.showResult({ ...payload, level: currentLevel, campaignCompletedNow }, unlockedItems);
     } else if (type === 'failed') {
       sound.setThrust(0);
       sound.playFail();
@@ -438,9 +487,11 @@ function initApp() {
   }
 
   function openLevelBriefing(levelId) {
+    playtest.finish('left-mission', session?.elapsedSec ?? 0);
     const level = getLevelById(levelId) || LEVELS[0];
     currentLevel = level;
     pausedByDialog = false;
+    resultEffectsRemaining = 0;
     newlyUnlockedInRun = new Set();
     clearFlightInput();
     sound.setThrust(0);
@@ -496,7 +547,9 @@ function initApp() {
 
   function restartMission() {
     if (!currentLevel) return;
+    playtest.finish('restart', session?.elapsedSec ?? 0);
     pausedByDialog = false;
+    resultEffectsRemaining = 0;
     newlyUnlockedInRun = new Set();
     clearFlightInput();
     sound.setThrust(0);
@@ -539,7 +592,7 @@ function initApp() {
 
   function openSettingsModal() {
     pauseIfPlayingForDialog();
-    modals.openSettings(save.settings);
+    modals.openSettings(save.settings, playtest.enabled);
   }
 
   function openHelpModal() {
@@ -576,6 +629,7 @@ function initApp() {
     touchKeys.clear();
     scanPressed = false;
     dashPressed = false;
+    flightTimePending = 0;
     hud.clearTouchControls();
   }
 
@@ -731,7 +785,7 @@ function initApp() {
       brake: isFlightKeyHeld('KeyS') || isFlightKeyHeld('ArrowDown'),
       left: isFlightKeyHeld('KeyA') || isFlightKeyHeld('ArrowLeft'),
       right: isFlightKeyHeld('KeyD') || isFlightKeyHeld('ArrowRight'),
-      dash: dashPressed || isFlightKeyHeld('ShiftLeft') || isFlightKeyHeld('ShiftRight'),
+      dash: dashPressed,
       scanPressed,
     };
     scanPressed = false;
@@ -740,35 +794,46 @@ function initApp() {
   }
 
   function isSceneFrozen() {
-    return appState === 'paused' || appState === 'result' || pausedByDialog;
+    return appState === 'paused' || (appState === 'result' && resultEffectsRemaining <= 0) || pausedByDialog;
   }
 
   function tick(now) {
     rafId = 0;
     if (document.hidden) return;
 
-    const dt = lastFrameTime ? Math.min(0.05, Math.max(0, (now - lastFrameTime) / 1000)) : 0.016;
+    const elapsed = lastFrameTime ? Math.max(0, (now - lastFrameTime) / 1000) : FLIGHT_STEP_SEC;
+    const dt = Math.min(0.05, elapsed);
     lastFrameTime = now;
 
+    let flightSnapshot = null;
     if (session) {
       if (appState === 'playing' && !pausedByDialog) {
-        const snapshot = session.step(dt, readFlightInput());
-        sound.setThrust(appState === 'playing' ? session.ship.thrustLevel : 0);
-        scene.syncSession(session, dt, snapshot.activePrimaryTarget);
-        if (appState === 'playing') {
-          hud.update(snapshot, scene.projectToScreen, save.settings.sound, cameraViewMode);
+        flightTimePending = Math.min(MAX_CATCHUP_SEC, flightTimePending + elapsed);
+        while (flightTimePending + 1e-9 >= FLIGHT_STEP_SEC && appState === 'playing') {
+          flightTimePending -= FLIGHT_STEP_SEC;
+          flightSnapshot = session.step(FLIGHT_STEP_SEC, readFlightInput());
         }
+        sound.setThrust(appState === 'playing' ? session.ship.thrustLevel : 0);
+        if (flightSnapshot) scene.syncSession(session, dt, flightSnapshot.activePrimaryTarget);
       } else if (appState === 'briefing') {
         scene.syncSession(session, dt);
       }
     } else {
-      titleSimTime += dt * 0.65;
+      if (!reducedMotionEnabled()) titleSimTime += dt * 0.65;
       scene.syncSolarSystem(titleSimTime, dt);
     }
 
     const frozen = isSceneFrozen();
     scene.render(frozen ? 0 : dt);
-    if (!frozen) requestFrame();
+    if (flightSnapshot && appState === 'playing') {
+      hud.update(flightSnapshot, scene.projectToScreen, save.settings.sound, cameraViewMode);
+    }
+    if (playtest.enabled || firstRenderPending) {
+      playtest.sampleFrame(now, performance.now(), appState === 'playing' && !pausedByDialog, save.settings.quality);
+      firstRenderPending = false;
+    }
+    if (appState === 'result') resultEffectsRemaining = Math.max(0, resultEffectsRemaining - dt);
+    if (!isSceneFrozen()) requestFrame();
   }
 
   function requestFrame() {
@@ -777,6 +842,7 @@ function initApp() {
 
   function startLoop() {
     lastFrameTime = 0;
+    playtest.resetFrameClock();
     requestFrame();
   }
 

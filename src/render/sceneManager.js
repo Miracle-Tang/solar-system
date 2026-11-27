@@ -298,6 +298,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   }
 
   function setCameraMode(mode, nextFocusBodyId = null) {
+    const startingFlight = cameraMode === 'briefing' || cameraMode === 'preview' || cameraMode === 'title';
     cameraMode = mode || 'title';
     if (nextFocusBodyId) {
       focusBodyId = nextFocusBodyId;
@@ -325,6 +326,10 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     }
     // Snap cleanly closer when entering chase/tactical from a distant star region
     if ((cameraMode === 'chase' || cameraMode === 'tactical') && lastShip) {
+      if (startingFlight) {
+        updateCamera(0, true);
+        return;
+      }
       const dist = Math.hypot(camPos.x - lastShip.x, camPos.z - lastShip.z);
       if (dist > 140) {
         const fx = lastShip.forwardX ?? Math.cos(lastShip.angle || 0);
@@ -424,7 +429,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     }
 
     // Sync mission objectives, stardust, hidden probe & hazards
-    sessionProps.sync(session, safeDt, vfx);
+    sessionProps.sync(session, safeDt, vfx, isReducedMotion, primaryTarget?.id);
   }
 
   function emitVfx(type, payload = {}) {
@@ -440,7 +445,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     }
   }
 
-  function updateCamera(dt) {
+  function updateCamera(dt, snap = false) {
     cameraTime += dt;
     let targetFov = 52;
     let lerpRate = 4.5;
@@ -483,17 +488,21 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       const isBoost = (lastShip.boostTimer || 0) > 0;
 
       // Blend oblique south-trailing offset with behind-ship framing for effortless XZ plane piloting
-      const backDist = 23 + clamp(speed * 0.14, 0, 7);
-      const heightOff = 24 + clamp(speed * 0.08, 0, 5);
+      const narrow = camera.aspect < 0.85;
+      const backDist = 23 + clamp(speed * 0.14, 0, 7) + (narrow ? 6 : 0);
+      const heightOff = 24 + clamp(speed * 0.08, 0, 5) + (narrow ? 13 : 0);
+      const headingLead = narrow ? 2.5 : 5.5;
+      const velocityLead = narrow ? 0.09 : 0.19;
+      const headingFollow = isReducedMotion ? 0.35 : 0.53;
       desiredPos.set(
-        lastShip.x - fx * backDist * 0.62,
+        lastShip.x - fx * backDist * headingFollow,
         heightOff,
-        lastShip.z - fz * backDist * 0.62 + 16.5
+        lastShip.z - fz * backDist * headingFollow + 16.5
       );
       desiredTarget.set(
-        lastShip.x + fx * 6.5 + vx * 0.22,
+        lastShip.x + fx * headingLead + vx * velocityLead,
         0,
-        lastShip.z + fz * 6.5 + vz * 0.22
+        lastShip.z + fz * headingLead + vz * velocityLead
       );
       lerpRate = 6.2;
 
@@ -514,6 +523,11 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     camTarget.z = damp(camTarget.z, desiredTarget.z, lerpRate * 1.15, dt);
 
     currentFov = damp(currentFov, targetFov, 7.5, dt);
+    if (snap) {
+      camPos.copy(desiredPos);
+      camTarget.copy(desiredTarget);
+      currentFov = targetFov;
+    }
     if (Math.abs(camera.fov - currentFov) > 0.02) {
       camera.fov = currentFov;
       camera.updateProjectionMatrix();
@@ -522,6 +536,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     vfx.getShakeOffset(shakeVec, isReducedMotion);
     camera.position.copy(camPos).add(shakeVec);
     camera.lookAt(camTarget);
+    camera.updateMatrixWorld();
   }
 
   function projectToScreen(x, y = 0, z = 0) {

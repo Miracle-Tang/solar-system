@@ -205,7 +205,7 @@
 
       <div class="briefing-meta-row">
         <div class="briefing-meta-item">
-          <span class="eyebrow">推荐时限</span>
+          <span class="eyebrow">航行目标</span>
           <strong class="num" id="briefingRecTime">01:05</strong>
         </div>
         <div class="briefing-meta-item">
@@ -253,13 +253,13 @@
     <div class="hud-cluster hud-top-right">
       <div class="hud-telemetry glass-panel">
         <div class="hud-metric">
-          <span class="hud-metric-label">TIME</span>
+          <span class="hud-metric-label">用时</span>
           <strong class="hud-metric-val num" id="hudTimer">00:00.0</strong>
           <span class="hud-metric-sub num" id="hudRecTime">/ 01:05</span>
         </div>
         <div class="hud-metric-sep" aria-hidden="true"></div>
         <div class="hud-metric">
-          <span class="hud-metric-label">SCORE</span>
+          <span class="hud-metric-label">得分</span>
           <strong class="hud-metric-val num" id="hudScore">0</strong>
           <span class="hud-combo-wrap" id="hudComboWrap" hidden>
             <span class="hud-combo-badge num" id="hudCombo">×2</span>
@@ -297,7 +297,7 @@
       <div class="hud-gauges">
         <div class="gauge-row">
           <div class="gauge-header">
-            <span class="gauge-label">SHIELD</span>
+            <span class="gauge-label">护盾</span>
             <span class="gauge-flight-state" id="hudFlightState" hidden></span>
             <span class="gauge-val num" id="hudShieldVal">3/3</span>
           </div>
@@ -310,7 +310,7 @@
 
         <div class="gauge-row">
           <div class="gauge-header">
-            <span class="gauge-label">WARP <kbd class="kbd-micro">Shift</kbd></span>
+            <span class="gauge-label">曲速 <kbd class="kbd-micro">Shift</kbd></span>
             <span class="gauge-val num" id="hudEnergyVal">100%</span>
           </div>
           <div class="energy-track" id="hudEnergyTrack">
@@ -548,6 +548,22 @@
           <input type="checkbox" id="setUnlockAll" class="space-switch">
         </label>
 
+        <label class="setting-row">
+          <div class="setting-info">
+            <strong id="playtestLabel">本地试玩记录</strong>
+            <span id="playtestHint">从下一次起飞开始记录。关闭页面前可下载航行与帧时间数据。</span>
+          </div>
+          <input type="checkbox" id="setPlaytest" class="space-switch" aria-labelledby="playtestLabel" aria-describedby="playtestHint">
+        </label>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>试玩记录导出</strong>
+            <span id="playtestExportStatus" role="status">数据保存在当前页面内。</span>
+          </div>
+          <button type="button" id="exportPlaytest" class="btn btn-glass btn-sm">下载 JSON</button>
+        </div>
+
         <div class="setting-danger-zone">
           <div class="setting-info">
             <strong>重置本地航行存档</strong>
@@ -574,7 +590,7 @@
           <div class="help-item"><div class="help-keys"><kbd>W</kbd> / <kbd>↑</kbd></div><div><strong>离子主推</strong><p>沿船头方向平滑加速推进</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>A</kbd> <kbd>D</kbd> / <kbd>←</kbd> <kbd>→</kbd></div><div><strong>左右转向</strong><p>灵巧偏航并伴随 3D 机身侧倾</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>S</kbd> / <kbd>↓</kbd></div><div><strong>惯性制动</strong><p>约 0.4 秒内稳速急刹，告别太空漂移</p></div></div>
-          <div class="help-item"><div class="help-keys"><kbd>Shift</kbd></div><div><strong>曲速冲刺</strong><p>爆发加速并短时穿透热浪与碎石边缘</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>Shift</kbd></div><div><strong>曲速冲刺</strong><p>每按一次消耗能量冲刺，短时穿透热浪与碎石边缘</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>Space</kbd></div><div><strong>深空扫描脉冲</strong><p>激活信标、采样点与隐藏历史探测器</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>V</kbd></div><div><strong>双视角切换</strong><p>在近距追踪与高空战术俯瞰间平滑切换</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>C</kbd></div><div><strong>深空档案</strong><p>随时翻阅已解锁的 NASA 天体与彩蛋</p></div></div>

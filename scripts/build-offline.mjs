@@ -90,6 +90,15 @@ async function main() {
     .replace(cssLinkPattern, () => `<style>\n${css}\n  </style>`)
     .replace(moduleScriptPattern, () => `<script>\n${js}\n  </script>`);
 
+  if (process.argv.includes('--check')) {
+    const savedHtml = await fs.readFile(OUT_PATH, 'utf8');
+    if (savedHtml.replaceAll('\r\n', '\n') !== offlineHtml.replaceAll('\r\n', '\n')) {
+      throw new Error('play.html differs from the source. Run npm run build:offline.');
+    }
+    console.log('Standalone play.html matches the source.');
+    return;
+  }
+
   await fs.writeFile(OUT_PATH, offlineHtml, 'utf8');
   const stats = await fs.stat(OUT_PATH);
   const sizeKb = (stats.size / 1024).toFixed(1);

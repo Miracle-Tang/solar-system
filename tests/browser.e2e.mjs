@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium, devices, webkit } from 'playwright';
 import { SAVE_KEY } from '../src/core/save.js';
 import { LEVELS } from '../src/game/levels.js';
 import { createGameSession } from '../src/game/gameSession.js';
@@ -26,11 +26,15 @@ const ALL_30_CODEX_IDS = [
   'cassini', 'huygens', 'voyager2', 'voyager1', 'newhorizons', 'parker',
 ];
 
-async function waitForServer(url, timeoutMs = 15000) {
+async function waitForServer(url, server, timeoutMs = 15000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    if (server.launchError) throw server.launchError;
+    if (server.exitCode !== null || server.signalCode !== null) {
+      throw new Error(`Vite preview exited before it was ready: ${server.exitCode ?? server.signalCode}`);
+    }
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: AbortSignal.timeout(1000) });
       if (res.ok) return;
     } catch {
       // Server not ready yet
@@ -41,16 +45,19 @@ async function waitForServer(url, timeoutMs = 15000) {
 }
 
 function startVitePreview() {
-  const viteBin = path.join(ROOT_DIR, 'node_modules', '.bin', 'vite');
+  const viteBin = fileURLToPath(import.meta.resolve('vite/package.json'));
   assert.ok(fs.existsSync(DIST_DIR), `dist/ not found at ${DIST_DIR}. Run "npm run build" first.`);
-  return spawn(viteBin, ['preview', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
+  const server = spawn(process.execPath, [path.join(path.dirname(viteBin), 'bin', 'vite.js'),
+    'preview', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
     cwd: ROOT_DIR,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'ignore', 'inherit'],
   });
+  server.on('error', (error) => { server.launchError = error; });
+  return server;
 }
 
 async function stopChildProcess(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   await new Promise((resolve) => {
     const timer = setTimeout(() => {
       try {
@@ -196,6 +203,7 @@ async function checkFirstMission(browser, pageErrors) {
     mission.start();
     const segments = [];
     const frameMs = 16;
+    let previousDash = false;
     for (let frame = 0; frame < 55_000 / frameMs && mission.state === 'playing'; frame++) {
       const input = pilotFirstMission(mission);
       const keys = Object.keys(FLIGHT_KEYS).filter((action) => input[action]).map((action) => FLIGHT_KEYS[action]);
@@ -205,7 +213,8 @@ async function checkFirstMission(browser, pageErrors) {
       } else {
         segments.push({ keys, ms: frameMs });
       }
-      mission.step(frameMs / 1000, input);
+      mission.step(frameMs / 1000, { ...input, dash: input.dash && !previousDash });
+      previousDash = input.dash;
     }
     assert.equal(mission.state, 'victory', 'Keyboard replay must complete the reference flight');
 
@@ -250,13 +259,11 @@ async function checkMobileFlight(context, page) {
   const dash = await point('#touchControls [data-key="ShiftLeft"]', 4);
   const sendTouch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
   try {
-    // Apollo 11 is in scanning range at the start of the first mission.
-    await page.waitForFunction(() => document.querySelector('#hudScanPrompt.is-relic:not([hidden])'));
+    await sendTouch('touchStart', [thrust]);
+    await page.waitForFunction(() => document.querySelector('#hudScanPrompt:not(.is-relic):not([hidden])'));
+    await sendTouch('touchEnd');
     await page.touchscreen.tap(scan.x, scan.y);
-    await page.waitForFunction((key) => {
-      const saved = JSON.parse(localStorage.getItem(key));
-      return saved?.unlockedCodex.includes('apollo11');
-    }, SAVE_KEY);
+    await page.waitForFunction(() => document.querySelector('#hudPhaseProgress')?.textContent === '1/2');
 
     const steeringButton = page.locator('#touchControls [data-key="KeyD"]');
     await steeringButton.evaluate((button) => {
@@ -278,10 +285,87 @@ async function checkMobileFlight(context, page) {
 
     await page.touchscreen.tap(dash.x, dash.y);
     await page.waitForFunction(() => parseInt(document.querySelector('#hudEnergyVal').textContent, 10) < 100);
-    console.log('✓ Mobile touch: Apollo 11 scan, held thrust + steering, independent release and tap dash');
+    console.log('✓ Mobile touch: required beacon scan, held thrust + steering, independent release and tap dash');
   } finally {
     await sendTouch('touchCancel').catch(() => {});
     await cdp.detach();
+  }
+}
+
+async function checkLandscapeFlight(browser) {
+  const context = await browser.newContext({
+    viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true,
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(BASE_URL);
+    await page.click('#titleStartBtn');
+    await page.click('#briefingLaunchBtn');
+    await page.hover('#touchControls [data-key="KeyW"]');
+    await page.mouse.down();
+    try {
+      await page.waitForSelector('#hudScanPrompt:not([hidden])');
+    } finally {
+      await page.mouse.up();
+    }
+    const overlap = await page.evaluate(() => {
+      const prompt = document.querySelector('#hudScanPrompt').getBoundingClientRect();
+      return ['.hud-bottom-left', '#touchControls'].filter((selector) => {
+        const r = document.querySelector(selector).getBoundingClientRect();
+        return prompt.left < r.right && prompt.right > r.left && prompt.top < r.bottom && prompt.bottom > r.top;
+      });
+    });
+    assert.deepEqual(overlap, [], 'Landscape scan prompt must not cover instruments or touch controls');
+    await saveShot(page, '20_mobile_landscape.png');
+    console.log('✓ Mobile 844x390 landscape: scan prompt clears instruments and touch controls');
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkOfflineFlight(browser, pageErrors, contextOptions) {
+  const page = await browser.newPage(contextOptions);
+  try {
+    page.on('pageerror', (error) => pageErrors.push(`[offline] ${error.message}`));
+    const externalRequests = [];
+    page.on('request', (request) => {
+      if (/^https?:/.test(request.url())) externalRequests.push(request.url());
+    });
+    await page.goto(pathToFileURL(path.join(ROOT_DIR, 'play.html')).href);
+    await page.click('#titleSettingsBtn');
+    await page.check('#setPlaytest');
+    await page.click('#settingsDialog [data-close-dialog]');
+    await page.click('#titleStartBtn');
+    await page.click('#briefingLaunchBtn');
+    await checkNoHorizontalOverflow(page, 'offline flight');
+    await checkVisibleRectsInViewport(page, ['#hudPauseBtn', '.hud-bottom-left'], 'offline flight instruments');
+    await page.keyboard.down('KeyW');
+    try {
+      await page.waitForSelector('#hudScanPrompt:not([hidden])');
+    } finally {
+      await page.keyboard.up('KeyW');
+    }
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => document.querySelector('#hudPhaseProgress')?.textContent === '1/2');
+    await page.keyboard.press('KeyP');
+    assert.ok(await page.isVisible('#pauseScreen'), 'Offline mission can scan and pause');
+    await page.click('#pauseSettingsBtn');
+    const pendingDownload = page.waitForEvent('download');
+    await page.click('#exportPlaytest');
+    const download = await pendingDownload;
+    assert.equal(download.suggestedFilename(), 'solaris-playtest.json');
+    const report = JSON.parse(await fs.promises.readFile(await download.path(), 'utf8'));
+    assert.equal(report.attempts.length, 1);
+    const [attempt] = report.attempts;
+    assert.equal(attempt.levelId, 1);
+    assert.equal(attempt.outcome, 'in-progress');
+    assert.ok(report.pageFirstRenderMs > 0);
+    assert.ok(attempt.firstFlightRenderMs >= 0 && attempt.elapsedSec > 0);
+    assert.ok(attempt.frames.some(({ samples, p95Ms }) => samples > 0 && p95Ms > 0));
+    assert.deepEqual(externalRequests, [], 'Offline play makes no HTTP requests');
+    console.log('✓ Offline file:// launch, required beacon scan, pause, local playtest export and zero HTTP requests');
+  } finally {
+    await page.close();
   }
 }
 
@@ -334,6 +418,17 @@ async function checkMigratedSaveAndRenderer(browser, pageErrors) {
 }
 
 async function run() {
+  if (process.argv.includes('--webkit-offline')) {
+    const browser = await webkit.launch({ headless: true });
+    const pageErrors = [];
+    try {
+      await checkOfflineFlight(browser, pageErrors, devices['iPhone 13']);
+      assert.deepEqual(pageErrors, [], 'WebKit offline flight has no page errors');
+    } finally {
+      await browser.close();
+    }
+    return;
+  }
   const server = startVitePreview();
   let browser = null;
 
@@ -341,7 +436,7 @@ async function run() {
   const consoleErrors = [];
 
   try {
-    await waitForServer(BASE_URL);
+    await waitForServer(BASE_URL, server);
 
     const useSwiftShader = process.env.USE_SWIFTSHADER === '1';
     const launchOpts = {
@@ -355,10 +450,8 @@ async function run() {
       ],
     };
 
-    const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-    if (fs.existsSync(chromePath)) {
-      launchOpts.channel = 'chrome';
-    }
+    if (process.env.E2E_BROWSER_CHANNEL) launchOpts.channel = process.env.E2E_BROWSER_CHANNEL;
+    else if (!fs.existsSync(chromium.executablePath())) launchOpts.channel = 'chrome';
 
     browser = await chromium.launch(launchOpts);
 
@@ -481,7 +574,7 @@ async function run() {
     await page.keyboard.press('KeyV');
     await page.waitForTimeout(500);
     assert.equal((await page.textContent('#hudViewLabel'))?.trim(), '追踪', 'V switches camera view');
-    console.log(`✓ Stage 01 controls verified (thrust=${speedWhileThrusting} km/s, brake=${speedAfterBrake} km/s, energy=${energyAfterDash}%)`);
+    console.log(`✓ Stage 01 controls verified (thrust=${speedWhileThrusting}, brake=${speedAfterBrake}, energy=${energyAfterDash}%)`);
 
     // 1d. Pause -> Settings (Unlock All 12) -> Codex (0/30 locked, 18 bodies + 12 probes)
     await page.keyboard.press('Escape');
@@ -685,6 +778,8 @@ async function run() {
 
     await checkFirstMission(browser, pageErrors);
     await checkMigratedSaveAndRenderer(browser, pageErrors);
+    await checkLandscapeFlight(browser);
+    await checkOfflineFlight(browser, pageErrors);
 
     assert.equal(pageErrors.length, 0, `Uncaught pageerrors:\n${pageErrors.join('\n')}`);
     assert.equal(consoleErrors.length, 0, `Console errors:\n${consoleErrors.join('\n')}`);

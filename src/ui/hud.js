@@ -675,6 +675,7 @@ export function createHud(callbacks = {}) {
         coords: c,
         label: t.label || t.name || '目标',
         kind: t.kind || t.type || 'objective',
+        primary: t.id === snapshot.activePrimaryTarget?.id,
       });
     }
 
@@ -693,8 +694,9 @@ export function createHud(callbacks = {}) {
       }
     }
 
+    items.sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary)));
     let used = 0;
-    const maxPointers = 5;
+    const maxPointers = isCompact ? 2 : 3;
     const placed = [];
 
     for (const item of items) {
@@ -735,8 +737,8 @@ export function createHud(callbacks = {}) {
 
       const node = ensurePointerNode(used);
       const worldDist = Math.hypot(item.coords.x - shipX, item.coords.z - shipZ);
-      const distText = `${Math.round(worldDist * 12)} km`;
-      const nextClass = `target-pointer kind-${item.kind}`;
+      const distText = `${Math.round(worldDist)} 航距`;
+      const nextClass = `target-pointer kind-${item.kind}${item.primary ? ' is-primary' : ''}`;
 
       if (node.el.hidden) node.el.hidden = false;
       if (node.lastClass !== nextClass) {
@@ -842,9 +844,9 @@ export function createHud(callbacks = {}) {
 
     // Scan-ready / Docking prompt pill
     if (scanPromptEl) {
-      const showScan = Boolean(snapshot.scanHintVisible);
-      const dockInfo = !showScan ? snapshot.dockingTarget : null;
-      const relicInRange = Boolean(snapshot.probePos && !snapshot.probeFound && snapshot.probePos.inRange);
+      const dockInfo = snapshot.dockingTarget;
+      const showScan = snapshot.scanHintVisible && !dockInfo;
+      const relicInRange = snapshot.scanTargetKind === 'probe';
 
       const isCoarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
 
@@ -858,15 +860,15 @@ export function createHud(callbacks = {}) {
           scanPromptEl.classList.remove('is-dock');
           if (dockBarEl) dockBarEl.hidden = true;
           if (scanPromptTextEl) {
-            const actionCue = isCoarse ? '点击「扫描」' : '按 <kbd>Space</kbd> 扫描';
-            scanPromptTextEl.innerHTML = relicInRange
+            const actionCue = isCoarse ? '点击「扫描」' : '按空格扫描';
+            scanPromptTextEl.textContent = relicInRange
               ? `◆ ${label} 已锁定 · ${actionCue}`
               : `${label} 已进入范围 · ${actionCue}`;
           }
         }
       } else if (dockInfo) {
         const pct = Math.max(0, Math.min(100, Math.round((dockInfo.progress || 0) * 100)));
-        const scanKey = `dock:${dockInfo.label || ''}:${isCoarse ? 't' : 'k'}`;
+        const scanKey = `dock:${dockInfo.label || ''}:${dockInfo.speedQualified}:${isCoarse ? 't' : 'k'}`;
         if (scanKey !== lastScanKey || pct !== lastDockPct) {
           lastScanKey = scanKey;
           lastDockPct = pct;
@@ -876,8 +878,10 @@ export function createHud(callbacks = {}) {
           if (dockBarEl) dockBarEl.hidden = false;
           if (dockFillEl) dockFillEl.style.width = `${pct}%`;
           if (scanPromptTextEl) {
-            const holdCue = isCoarse ? '稳速悬停' : '按 S 悬停';
-            scanPromptTextEl.textContent = `◎ 正在停泊 · ${dockInfo.label || '捕获环'} ${pct}% · ${holdCue}`;
+            const brakeCue = isCoarse ? '按住下箭头减速' : '按住 S 减速';
+            scanPromptTextEl.textContent = dockInfo.speedQualified
+              ? `◎ 保持低速 ${dockInfo.holdDuration} 秒 · ${pct}%`
+              : `◎ 速度过高 · ${brakeCue}`;
           }
         }
       } else if (lastScanKey !== 'none') {
@@ -983,7 +987,7 @@ export function createHud(callbacks = {}) {
     const speed = Number.isFinite(ship.speed)
       ? ship.speed
       : Math.hypot(Number(ship.vx) || 0, Number(ship.vz) || 0);
-    const nextSpeedText = `${(speed * 1.8).toFixed(0)} km/s`;
+    const nextSpeedText = `${speed.toFixed(0)} 航速`;
     const isBoosting = isDashing || (Number(ship.boostTimer) || 0) > 0 || Boolean(snapshot.slingshotActive);
     const nextSpeedTone = isBoosting ? 'boost' : ship.braking ? 'brake' : 'norm';
     if (speedValEl) {

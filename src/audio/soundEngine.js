@@ -440,6 +440,12 @@ export function createSoundEngine() {
     tone(200, 160, 0.11, 0.05, 'triangle', 0.08);
   }
 
+  function playWarning() {
+    if (!enabled || !ensureContext()) return;
+    tone(330, 380, 0.13, 0.055, 'triangle', 0);
+    tone(330, 440, 0.17, 0.055, 'triangle', 0.18);
+  }
+
   function suspend() {
     setThrust(0);
     if (ctx && ctx.state === 'running') {
@@ -475,6 +481,7 @@ export function createSoundEngine() {
     playBounce,
     playDeflect,
     playDenied,
+    playWarning,
     suspend,
     resume,
     isEnabled: () => enabled,

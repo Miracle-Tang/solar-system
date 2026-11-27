@@ -307,7 +307,6 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
 
   // Forward propulsion / Dash / Braking / Gentle coasting drag
   if (ship.dashTimer > 0) {
-    ship.dashTimer = Math.max(0, ship.dashTimer - safeDt);
     ship.vx = damp(ship.vx, ship.forwardX * SHIP_CONFIG.dashSpeed, 9, safeDt);
     ship.vz = damp(ship.vz, ship.forwardZ * SHIP_CONFIG.dashSpeed, 9, safeDt);
     ship.thrustLevel = 1;
@@ -331,12 +330,13 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
     if (brakePressed) {
       ship.braking = true;
       const brakeFactor = Math.exp(-SHIP_CONFIG.brakeDamping * safeDt);
-      ship.vx *= brakeFactor;
-      ship.vz *= brakeFactor;
-      if (Math.hypot(ship.vx, ship.vz) < 0.35) {
-        ship.vx = 0;
-        ship.vz = 0;
-      }
+      const refVx = options.brakeRelativeTo?.vx ?? 0;
+      const refVz = options.brakeRelativeTo?.vz ?? 0;
+      const vx = (ship.vx - refVx) * brakeFactor;
+      const vz = (ship.vz - refVz) * brakeFactor;
+      const settled = Math.hypot(vx, vz) < 0.35;
+      ship.vx = refVx + (settled ? 0 : vx);
+      ship.vz = refVz + (settled ? 0 : vz);
     } else {
       ship.braking = false;
       const dragFactor = Math.exp(-SHIP_CONFIG.linearDrag * safeDt);
@@ -522,6 +522,8 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
     }
   }
 
+  // The last step that uses warp movement also uses warp collision rules.
+  ship.dashTimer = Math.max(0, ship.dashTimer - safeDt);
   ship.speed = Math.hypot(ship.vx, ship.vz);
 
   return {

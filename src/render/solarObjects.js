@@ -19,7 +19,7 @@ const ASTEROID_BELT_COUNT = 760;
 const KUIPER_BELT_COUNT = 420;
 const SATURN_PEBBLE_COUNT = 540;
 const MAX_STARDUST_INSTANCES = 64;
-const EAGER_TEXTURE_BODIES = new Set(['earth', 'moon', 'mercury', 'venus', 'mars', 'jupiter', 'saturn']);
+const EAGER_TEXTURE_BODIES = new Set(['earth', 'moon', 'saturn']);
 
 /**
  * Helper to build a radial-UV flat ring geometry where uv.x runs 0 (inner) -> 1 (outer).
@@ -526,10 +526,10 @@ export function createSolarSystem(scene) {
         const oLine = new THREE.Line(oGeo, oMat);
         if (body.parentId) {
           // Moon orbit will follow parent root group
-          orbitLines.push({ line: oLine, parentId: body.parentId });
+          orbitLines.push({ line: oLine, parentId: body.parentId, baseOpacity: oMat.opacity });
         } else {
           root.add(oLine);
-          orbitLines.push({ line: oLine, parentId: null });
+          orbitLines.push({ line: oLine, parentId: null, baseOpacity: oMat.opacity });
         }
       }
     }
@@ -664,6 +664,8 @@ export function createSolarSystem(scene) {
   let lastSaturnPebbleUpdate = -Infinity;
   let lastBeltUpdate = -Infinity;
   let lastKuiperUpdate = -Infinity;
+  let lastTextureUpdate = -Infinity;
+  let lastOrbitOpacity = 1;
 
   function update(
     simTimeSec,
@@ -678,9 +680,16 @@ export function createSolarSystem(scene) {
     const jumped = lastSimTime === null || Math.abs(simTimeSec - lastSimTime) > 8;
     lastSimTime = simTimeSec;
 
-    // Progressively hydrate one remaining outer-system texture per frame
-    if (pendingTextureIds.length > 0 && !jumped) {
+    // Fill in distant bodies while browsing. Flight loads only its featured bodies.
+    if (!bodiesSnapshot && pendingTextureIds.length && !jumped && animTime - lastTextureUpdate >= 0.12) {
+      lastTextureUpdate = animTime;
       hydrateBody(pendingTextureIds.shift());
+    }
+
+    const orbitOpacity = bodiesSnapshot ? 0.44 : 1;
+    if (orbitOpacity !== lastOrbitOpacity) {
+      lastOrbitOpacity = orbitOpacity;
+      for (const { line, baseOpacity } of orbitLines) line.material.opacity = baseOpacity * orbitOpacity;
     }
 
     // Update shaders time
@@ -976,7 +985,21 @@ function buildObjectiveMesh(obj) {
     gateBeam.position.y = 7.5;
     group.add(gateBeam);
 
-    meta.refs = { torus, torusMat, innerTorus, disc, discMat, gateBeamMat };
+    let exitMark;
+    if (isBoost) {
+      const length = obj.radius * 1.7;
+      const material = new THREE.MeshBasicMaterial({ color: 0xffd27a });
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(length, 0.12, 0.22), material);
+      shaft.position.x = length / 2;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(1, 3, 3), material);
+      tip.rotation.z = -Math.PI / 2;
+      tip.position.x = length + 1.2;
+      exitMark = new THREE.Group();
+      exitMark.position.y = 0.65;
+      exitMark.add(shaft, tip);
+      group.add(exitMark);
+    }
+    meta.refs = { torus, torusMat, innerTorus, disc, discMat, gateBeamMat, exitMark };
   } else if (kind === 'collect_crystal' || kind === 'pickup_cell') {
     const isCell = kind === 'pickup_cell';
     const core = new THREE.Group();
@@ -1430,8 +1453,8 @@ export function createSessionPropsManager(scene) {
   const tmpColor = new THREE.Color();
   let elapsed = 0;
 
-  function sync(session, dt = 0.016, vfx = null) {
-    elapsed += dt;
+  function sync(session, dt = 0.016, vfx = null, reducedMotion = false, primaryTargetId = null) {
+    if (!reducedMotion) elapsed += dt;
     if (!session) {
       root.visible = false;
       return;
@@ -1468,10 +1491,14 @@ export function createSessionPropsManager(scene) {
         fillMat.opacity = 0.16 + p * 0.42;
       } else if (entry.kind === 'gate' || entry.kind === 'boost') {
         const isBoost = entry.kind === 'boost';
-        const { torus, torusMat, innerTorus, discMat, gateBeamMat } = entry.refs;
+        const { torus, torusMat, innerTorus, discMat, gateBeamMat, exitMark } = entry.refs;
         torus.rotation.y = elapsed * (obj.locked ? 0.2 : 0.85);
         innerTorus.rotation.z = -elapsed * 2.1;
         innerTorus.rotation.y = elapsed * 0.85;
+        if (exitMark) {
+          exitMark.visible = !obj.locked;
+          exitMark.rotation.y = -obj.exitHeading;
+        }
         if (obj.locked) {
           torusMat.color.setHex(0x64748b);
           torusMat.emissiveIntensity = 0.18;
@@ -1497,11 +1524,12 @@ export function createSessionPropsManager(scene) {
         ring1.rotation.y = elapsed * 0.9;
         ring2.rotation.y = -elapsed * 1.2;
         ring2.rotation.z = elapsed * 0.7;
-        const inRangeScale = obj.inRange ? 1.18 + 0.08 * Math.sin(elapsed * 8) : 1.0;
-        rangeRing.scale.setScalar(inRangeScale);
-        rangeMat.opacity = obj.inRange ? 0.82 : 0.28 * pulse;
+        const primary = obj.id === primaryTargetId;
+        rangeRing.scale.setScalar(obj.scanRadius / 4.65);
+        rangeRing.visible = obj.inRange || primary;
+        rangeMat.opacity = obj.inRange ? 0.56 : 0.16;
         if (beamMat) {
-          beamMat.opacity = obj.inRange ? 0.28 : 0.14 * pulse;
+          beamMat.opacity = obj.inRange ? 0.16 : primary ? 0.10 : 0.035;
           beamMat.color.setHex(obj.inRange ? 0xffd288 : 0x6ce5ff);
         }
         if (bracketGroup && bracketMat) {
@@ -1553,7 +1581,7 @@ export function createSessionPropsManager(scene) {
 
     // 3. Sync Hidden Historical Probe Relic
     const probe = session.probe;
-    if (probe && !probe.found) {
+    if (probe?.visible && !probe.found) {
       if (!probeMesh) {
         probeMesh = buildProbeMesh();
         root.add(probeMesh.group);
@@ -1610,7 +1638,7 @@ export function createSessionPropsManager(scene) {
           ring.visible = true;
           ring.scale.setScalar(h.minRadius || 8);
           ringMat.color.setHex(0xffc966);
-          ringMat.opacity = 0.35 + 0.35 * Math.sin(elapsed * 18);
+          ringMat.opacity = 0.32 + 0.30 * h.warningProgress;
         } else {
           ring.visible = false;
         }
@@ -1627,7 +1655,7 @@ export function createSessionPropsManager(scene) {
         } else if (h.warning) {
           entry.group.visible = true;
           discMat.color.setHex(0xffd266);
-          discMat.opacity = 0.25 + 0.35 * Math.sin(elapsed * 16);
+          discMat.opacity = 0.26 + 0.31 * h.warningProgress;
           cone.visible = false;
         } else {
           entry.group.visible = false;
@@ -1639,16 +1667,16 @@ export function createSessionPropsManager(scene) {
           flareRoot.visible = true;
           wedge.visible = true;
           wedgeMat.color.setHex(0xff5e24);
-          wedgeMat.opacity = 0.58 + 0.16 * Math.sin(elapsed * 22);
+          wedgeMat.opacity = 0.62;
           chargeWedge.visible = true;
           chargeWedge.scale.setScalar(maxR);
           chargeMat.color.setHex(0xffe09e);
-          chargeMat.opacity = 0.34 + 0.12 * Math.sin(elapsed * 28);
+          chargeMat.opacity = 0.38;
         } else if (h.warning) {
           flareRoot.visible = true;
           wedge.visible = true;
           wedgeMat.color.setHex(0xffb84d);
-          wedgeMat.opacity = 0.1 + 0.08 * Math.sin(elapsed * 12);
+          wedgeMat.opacity = 0.18;
           // Smooth radial charge-up fill from minR -> maxR before eruption
           const wp = clamp(h.warningProgress || 0, 0, 1);
           chargeWedge.visible = true;

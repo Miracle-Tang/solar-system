@@ -1,6 +1,7 @@
 import { LEVELS, getLevelById } from '../game/levels.js';
 
 export const SAVE_KEY = 'solaris-odyssey-save-v2';
+export const FLIGHT_RULESET_VERSION = 2;
 const LEGACY_SAVE_KEY = 'solaris-odyssey-save-v1';
 
 // The two campaigns both wrote v1 with numbered slots. Each completed
@@ -50,6 +51,14 @@ function createEmptySave() {
   };
 }
 
+function normalizeFlightRecord(value) {
+  return {
+    stars: Math.max(0, Math.min(3, Math.floor(Number(value.stars) || 0))),
+    bestTimeSec: Number.isFinite(value.bestTimeSec) && value.bestTimeSec >= 0 ? value.bestTimeSec : null,
+    bestScore: Number.isFinite(value.bestScore) ? Math.max(0, Math.floor(value.bestScore)) : 0,
+  };
+}
+
 function normalizeSave(raw, { legacy = false } = {}) {
   const base = createEmptySave();
   if (!raw || typeof raw !== 'object') return base;
@@ -63,10 +72,19 @@ function normalizeSave(raw, { legacy = false } = {}) {
       if (!val || typeof val !== 'object') continue;
       base.levels[key] = {
         completed: Boolean(val.completed),
-        stars: Math.max(0, Math.min(3, Math.floor(Number(val.stars) || 0))),
-        bestTimeSec: Number.isFinite(val.bestTimeSec) ? val.bestTimeSec : null,
-        bestScore: Number.isFinite(val.bestScore) ? Math.max(0, Math.floor(val.bestScore)) : 0,
+        ...normalizeFlightRecord(val),
       };
+      if (Number.isInteger(val.ruleset) && val.ruleset > 0) base.levels[key].ruleset = val.ruleset;
+      if (val.earlierRulesets && !legacy) {
+        const earlier = Object.entries(val.earlierRulesets).filter(([version, entry]) =>
+          /^[1-9]\d*$/.test(version) && entry && typeof entry === 'object'
+        );
+        if (earlier.length) {
+          base.levels[key].earlierRulesets = Object.fromEntries(
+            earlier.map(([version, entry]) => [version, normalizeFlightRecord(entry)])
+          );
+        }
+      }
       if (legacy) base.levels[key].probeFound = Boolean(val.probeFound);
     }
   }
@@ -189,18 +207,31 @@ export function recordLevelResult(
   const clampedStars = Math.max(0, Math.min(3, Math.floor(Number(stars) || 0)));
   const cleanScore = Math.max(0, Math.floor(Number(score) || 0));
   const cleanTime = Number.isFinite(timeSec) && timeSec >= 0 ? timeSec : null;
+  const previousRuleset = prev.ruleset ?? 1;
+  const isFirstUnderRules = prev.completed && previousRuleset !== FLIGHT_RULESET_VERSION;
+  const comparableTime = isFirstUnderRules ? null : prev.bestTimeSec;
+  const comparableScore = isFirstUnderRules ? 0 : prev.bestScore;
 
   const updatedRecord = {
     completed: true,
+    ruleset: FLIGHT_RULESET_VERSION,
     stars: Math.max(prev.stars, clampedStars),
     bestTimeSec:
       cleanTime === null
-        ? prev.bestTimeSec
-        : prev.bestTimeSec === null
+        ? comparableTime
+        : comparableTime === null
           ? cleanTime
-          : Math.min(prev.bestTimeSec, cleanTime),
-    bestScore: Math.max(prev.bestScore, cleanScore),
+          : Math.min(comparableTime, cleanTime),
+    bestScore: Math.max(comparableScore, cleanScore),
   };
+  if (isFirstUnderRules) {
+    updatedRecord.earlierRulesets = {
+      ...prev.earlierRulesets,
+      [previousRuleset]: normalizeFlightRecord(prev),
+    };
+  } else if (prev.earlierRulesets) {
+    updatedRecord.earlierRulesets = prev.earlierRulesets;
+  }
 
   save.levels[key] = updatedRecord;
   const newlyUnlocked = unlockCodexIds(save, unlockIds);
