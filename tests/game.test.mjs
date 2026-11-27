@@ -7,6 +7,7 @@ import { pilotFirstMission } from './first-mission-pilot.mjs';
 import { createPlaytestRecorder } from '../src/core/playtest.js';
 import { angleDiff, mulberry32, TAU } from '../src/core/math.js';
 import { createDebrisOrbits } from '../src/render/solarObjects.js';
+import { findClearMarker } from '../src/render/sessionProps.js';
 import { BODIES, BODIES_BY_ID, PROBES, ALL_CODEX, CODEX_BY_ID } from '../src/core/codexData.js';
 import {
   SAVE_KEY,
@@ -700,6 +701,69 @@ test('playtest: isolates foreground frame timing and keeps restart and victory a
   assert.deepEqual(report.attempts[0].damage, [{ phase: 2, elapsedSec: 1.7, source: 'heatwave' }]);
   assert.equal(report.attempts[1].outcome, 'victory');
   assert.equal(report.attempts[1].stars, 3);
+});
+
+test('mission markers stay clear of surfaces, foreground debris and adjacent markers', () => {
+  const candidate = new Vector3();
+  const view = {
+    eye: new Vector3(0, 0, 18),
+    offsetDirections: [new Vector3(0, 1, 0), new Vector3(1, 0, 0), new Vector3(-1, 0, 0)],
+  };
+  const origin = new Vector3();
+  assert.equal(findClearMarker(origin, 3.6, [], view, candidate), 'full');
+
+  const blockers = [{ x: 0, y: 0, z: 0, radius: 1.8 }, { x: 0, y: 0, z: 9, radius: 2.6 }];
+  assert.equal(findClearMarker(origin, 3.6, blockers, view, candidate), 'compact');
+  assert.ok(candidate.y > 5);
+  blockers.push({ x: candidate.x, y: candidate.y, z: candidate.z, radius: 1.35 });
+  const previousMarker = candidate.clone();
+  assert.equal(findClearMarker(origin, 3.6, blockers, view, candidate), 'compact');
+  assert.ok(candidate.distanceTo(previousMarker) > 2.7);
+  assert.equal(findClearMarker(origin, 3.6, [{ x: 0, y: 0, z: 0, radius: 100 }], view, candidate), 'hidden');
+  assert.deepEqual(origin, new Vector3(), 'Display layout preserves the gameplay anchor');
+});
+
+test('mission markers resolve intersecting scene geometry across the campaign', () => {
+  const sizes = new Map([['scan', 3.6], ['collect_crystal', 1.7], ['pickup_cell', 1.7]]);
+  const rockTypes = new Set(['rock', 'asteroid', 'ice_shard']);
+  const candidate = new Vector3();
+  const anchor = new Vector3();
+  const camera = new PerspectiveCamera();
+  const view = { eye: camera.position, offsetDirections: [new Vector3(), new Vector3(), new Vector3(), new Vector3()] };
+  for (const level of [...LEVELS, EX_LEVEL]) {
+    for (const [phaseIndex, phase] of level.phases.entries()) {
+      const hazards = level.hazards.filter((hazard) => (hazard.phaseMin ?? 0) <= phaseIndex && rockTypes.has(hazard.type))
+        .map((hazard) => ({ ...hazard, phaseMin: 0 }));
+      const hiddenProbe = level.hiddenProbe && (level.hiddenProbe.phaseMin ?? 0) <= phaseIndex
+        ? { ...level.hiddenProbe, phaseMin: 0 }
+        : null;
+      const run = createGameSession({ ...level, phases: [phase], hazards, hiddenProbe }, { freeRoam: true });
+      run.start();
+      for (let sample = 0; sample < 20; sample++) {
+        const blockers = [...run.bodyPositions.values()];
+        blockers.push(...run.hazards);
+        const focus = run.bodyPositions.get(level.focusBodyId);
+        camera.position.set(focus.x + 16, focus.y + 22, focus.z + 28);
+        camera.lookAt(focus.x, focus.y, focus.z);
+        camera.updateMatrixWorld(true);
+        view.offsetDirections[0].setFromMatrixColumn(camera.matrixWorld, 1);
+        view.offsetDirections[1].setFromMatrixColumn(camera.matrixWorld, 0);
+        view.offsetDirections[2].copy(view.offsetDirections[1]).negate();
+        view.offsetDirections[3].copy(view.offsetDirections[0]).negate();
+        const markers = run.probe ? [...run.objectives, { ...run.probe, kind: 'probe' }] : run.objectives;
+        for (const obj of markers) {
+          if (obj.kind === 'collect_stardust') continue;
+          anchor.set(obj.x, obj.y, obj.z);
+          const radius = obj.kind === 'probe' ? 3.3 : (sizes.get(obj.kind) ?? obj.radius + 0.3);
+          const style = findClearMarker(anchor, radius, blockers, view, candidate);
+          assert.notEqual(style, 'hidden', `Stage ${level.id}, phase ${phaseIndex + 1}, ${obj.id}`);
+          const position = style === 'full' ? anchor : candidate;
+          blockers.push({ x: position.x, y: position.y, z: position.z, radius: style === 'full' ? radius : 1.35 });
+        }
+        for (let step = 0; step < 120; step++) run.step(0.05, {});
+      }
+    }
+  }
 });
 
 test('debris: background orbits keep a minimum separation and the sparse prefix spans each track', () => {

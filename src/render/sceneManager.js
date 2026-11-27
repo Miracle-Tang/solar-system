@@ -518,7 +518,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       }
     }
 
-    const ship = session.ship;
+    const inBriefing = session.state === 'briefing';
+    const ship = inBriefing ? null : session.ship;
     lastShip = ship;
     lastGravityInfo = ship?.nearestGravityBody || null;
 
@@ -571,7 +572,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     }
 
     // Sync mission objectives, stardust, hidden probe & hazards
-    sessionProps.sync(session, safeDt, vfx, isReducedMotion, primaryTarget?.id, ghostPoints);
+    sessionProps.sync(inBriefing ? null : session, safeDt, vfx, isReducedMotion, primaryTarget?.id, ghostPoints, camera);
   }
 
   function emitVfx(type, payload = {}) {

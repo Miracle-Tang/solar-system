@@ -27,6 +27,8 @@ A true 3D keyboard-piloted Solar System stage adventure built with **Three.js + 
 
 **Debris and rings**: Background debris follows spaced orbits. Marked mission hazards follow separate routes, and their meshes fit within their collision bounds. Near Saturn or Uranus, the ring fades along the line of sight to the ship so the hull stays visible.
 
+**Briefings and flight markers**: Briefings pair planetary views with the mission outline. Objectives and hazards appear after launch. When a beacon, gate, or probe is obscured by a celestial body, debris, or another marker, a compact icon with a tether points back to the original location. Scanning, pickups, docking, and gate triggers still use that location.
+
 ## Controls
 
 | Key | Action |

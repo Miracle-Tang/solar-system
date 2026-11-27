@@ -5,6 +5,102 @@ import { createHologramBeamMaterial } from './shaders.js';
 
 const MAX_STARDUST_INSTANCES = 64;
 const MAX_GHOST_POINTS = 180;
+const SOLID_DEBRIS = new Set(['asteroid', 'rock', 'ice_shard']);
+const COMPACT_MARKER_RADIUS = 1.35;
+const MARKER_MARGIN = 0.45;
+const MARKER_OFFSETS = [4, 7, 11, 16, 23, 32, 44];
+
+function markerIsClear(position, radius, blockers, eye) {
+  const vx = position.x - eye.x;
+  const vy = position.y - eye.y;
+  const vz = position.z - eye.z;
+  const rayLengthSq = vx * vx + vy * vy + vz * vz;
+  for (const blocker of blockers) {
+    const blockerRadius = blocker.radius ?? blocker.size;
+    const separation = radius + blockerRadius + MARKER_MARGIN;
+    const dx = position.x - blocker.x;
+    const dy = position.y - blocker.y;
+    const dz = position.z - blocker.z;
+    if (dx * dx + dy * dy + dz * dz < separation * separation) return false;
+    if (!rayLengthSq) continue;
+
+    const bx = blocker.x - eye.x;
+    const by = blocker.y - eye.y;
+    const bz = blocker.z - eye.z;
+    const depth = (bx * vx + by * vy + bz * vz) / rayLengthSq;
+    if (depth <= 0 || depth >= 1) continue;
+    const gapX = bx - vx * depth;
+    const gapY = by - vy * depth;
+    const gapZ = bz - vz * depth;
+    const sightlineRadius = blockerRadius + radius * depth + MARKER_MARGIN;
+    if (gapX * gapX + gapY * gapY + gapZ * gapZ < sightlineRadius * sightlineRadius) return false;
+  }
+  return true;
+}
+
+export function findClearMarker(origin, radius, blockers, view, candidate) {
+  if (markerIsClear(origin, radius, blockers, view.eye)) return 'full';
+  // Try above the target first, then its sides. Derive directions from the camera
+  // so this also works from the tactical camera and while orbiting in photo mode.
+  for (const offset of MARKER_OFFSETS) {
+    for (const direction of view.offsetDirections) {
+      candidate.copy(origin).addScaledVector(direction, offset);
+      if (markerIsClear(candidate, COMPACT_MARKER_RADIUS, blockers, view.eye)) return 'compact';
+    }
+  }
+  return 'hidden';
+}
+
+function getMarkerRadius(obj) {
+  if (obj.kind === 'dock') return (obj.radius || 8.5) + 0.3;
+  if (obj.kind === 'gate' || obj.kind === 'boost') return (obj.radius || 8.5) * 0.8 + 0.35;
+  if (obj.kind === 'collect_crystal' || obj.kind === 'pickup_cell') return 1.7;
+  return 3.6;
+}
+
+function makeCompactMarker(entry, color) {
+  const full = new THREE.Group();
+  for (const child of [...entry.group.children]) full.add(child);
+  entry.group.add(full);
+
+  const compact = new THREE.Group();
+  const diamondGeometry = new THREE.OctahedronGeometry(0.9);
+  const outline = new THREE.EdgesGeometry(diamondGeometry);
+  diamondGeometry.dispose();
+  const outlineMaterial = new THREE.LineBasicMaterial({ color });
+  const diamond = new THREE.LineSegments(outline, outlineMaterial);
+  const tetherGeometry = new THREE.BufferGeometry();
+  const tetherPositions = new Float32Array(6);
+  tetherGeometry.setAttribute('position', new THREE.BufferAttribute(tetherPositions, 3));
+  const tether = new THREE.Line(tetherGeometry, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.52 }));
+  tether.frustumCulled = false;
+  compact.add(diamond, tether);
+  entry.group.add(compact);
+  return { full, compact, diamond, tetherGeometry, tetherPositions };
+}
+
+function placeMissionMarker(entry, origin, radius, blockers, view, candidate, color) {
+  const style = view ? findClearMarker(origin, radius, blockers, view, candidate) : 'full';
+  entry.group.visible = style !== 'hidden';
+  entry.group.position.copy(origin);
+  if (style === 'hidden') return;
+  if (style === 'compact') {
+    entry.presentation ??= makeCompactMarker(entry, color);
+    const { diamond, tetherGeometry, tetherPositions } = entry.presentation;
+    diamond.position.copy(candidate).sub(origin);
+    tetherPositions[3] = diamond.position.x;
+    tetherPositions[4] = diamond.position.y;
+    tetherPositions[5] = diamond.position.z;
+    tetherGeometry.getAttribute('position').needsUpdate = true;
+    blockers.push({ x: candidate.x, y: candidate.y, z: candidate.z, radius: COMPACT_MARKER_RADIUS });
+  } else {
+    blockers.push({ x: origin.x, y: origin.y, z: origin.z, radius });
+  }
+  if (entry.presentation) {
+    entry.presentation.full.visible = style === 'full';
+    entry.presentation.compact.visible = style === 'compact';
+  }
+}
 
 export function createIrregularRockGeometry(radius, detail = 1, seed = 42, roughness = 0.28) {
   const geo = new THREE.IcosahedronGeometry(radius, detail);
@@ -692,8 +788,16 @@ export function createSessionPropsManager(scene) {
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
   let elapsed = 0;
+  const markerOrigin = new THREE.Vector3();
+  const markerCandidate = new THREE.Vector3();
+  const markerUp = new THREE.Vector3();
+  const markerRight = new THREE.Vector3();
+  const markerLeft = new THREE.Vector3();
+  const markerDown = new THREE.Vector3();
+  const markerView = { eye: null, offsetDirections: [markerUp, markerRight, markerLeft, markerDown] };
+  const markerBlockers = [];
 
-  function sync(session, dt = 0.016, vfx = null, reducedMotion = false, primaryTargetId = null, ghostPoints = null) {
+  function sync(session, dt = 0.016, vfx = null, reducedMotion = false, primaryTargetId = null, ghostPoints = null, camera = null) {
     if (!reducedMotion) elapsed += dt;
     if (!session) {
       root.visible = false;
@@ -701,9 +805,26 @@ export function createSessionPropsManager(scene) {
     }
     root.visible = true;
     const planeY = session.planeY || 0;
+    markerBlockers.length = 0;
+    for (const body of session.bodyPositions.values()) markerBlockers.push(body);
+    for (const hazard of session.hazards || []) {
+      if (hazard.visible && SOLID_DEBRIS.has(hazard.type)) markerBlockers.push(hazard);
+    }
+    if (camera) {
+      markerView.eye = camera.position;
+      markerRight.setFromMatrixColumn(camera.matrixWorld, 0);
+      markerUp.setFromMatrixColumn(camera.matrixWorld, 1);
+      markerLeft.copy(markerRight).negate();
+      markerDown.copy(markerUp).negate();
+    }
 
-    // 1. Sync phase objectives
-    const objs = session.objectives || [];
+    // Place the flight target first so nearby secondary markers yield to it.
+    let objs = session.objectives || [];
+    const primaryIndex = objs.findIndex((obj) => obj.id === primaryTargetId);
+    if (primaryIndex > 0) {
+      objs = objs.slice();
+      objs.unshift(objs.splice(primaryIndex, 1)[0]);
+    }
     const activeObjIds = new Set();
     for (const obj of objs) {
       if (obj.kind === 'collect_stardust') continue;
@@ -719,8 +840,10 @@ export function createSessionPropsManager(scene) {
         entry.group.visible = false;
         continue;
       }
-      entry.group.visible = true;
-      entry.group.position.set(obj.x, obj.y ?? planeY, obj.z);
+      markerOrigin.set(obj.x, obj.y ?? planeY, obj.z);
+      const color = obj.kind === 'boost' ? 0xffd27a :
+        (obj.kind === 'dock' || obj.kind === 'pickup_cell') ? 0x86efac : 0x6ce5ff;
+      placeMissionMarker(entry, markerOrigin, getMarkerRadius(obj), markerBlockers, camera && markerView, markerCandidate, color);
 
       const pulse = 0.85 + 0.15 * Math.sin(elapsed * 4.5);
       if (entry.kind === 'dock') {
@@ -831,8 +954,8 @@ export function createSessionPropsManager(scene) {
         probeMesh = buildProbeMesh();
         root.add(probeMesh.group);
       }
-      probeMesh.group.visible = true;
-      probeMesh.group.position.set(probe.x, probe.y ?? planeY, probe.z);
+      markerOrigin.set(probe.x, probe.y ?? planeY, probe.z);
+      placeMissionMarker(probeMesh, markerOrigin, 3.3, markerBlockers, camera && markerView, markerCandidate, 0xc49bff);
       probeMesh.craft.rotation.y = elapsed * 0.55;
       probeMesh.craft.rotation.z = Math.sin(elapsed * 1.4) * 0.12;
       probeMesh.craft.position.y = 1.35 + Math.sin(elapsed * 2.4) * 0.25;
