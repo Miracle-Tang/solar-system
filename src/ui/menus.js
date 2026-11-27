@@ -317,8 +317,9 @@ export function createMenus(callbacks = {}) {
         el.removeAttribute('aria-hidden');
         el.hidden = false;
       } else if (!el.hidden) {
-        if (reduced) {
+        if (reduced || normalized === 'none') {
           el.classList.remove('is-leaving');
+          el.removeAttribute('aria-hidden');
           el.hidden = true;
         } else {
           el.classList.add('is-leaving');
