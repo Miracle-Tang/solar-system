@@ -622,9 +622,29 @@ async function run() {
     await page.keyboard.press('KeyH');
     await page.waitForTimeout(300);
     assert.ok(await page.isVisible('#photoScreen'), 'Photo mode should open via H');
+    assert.ok(await page.locator('[data-photo-speed="0"]').evaluate((button) => button.classList.contains('active')));
+    const photoSample = { x: 460, y: 220, width: 320, height: 200 };
+    const beforeOrbit = await page.screenshot({ clip: photoSample });
+    await page.mouse.move(520, 260);
+    await page.mouse.down();
+    await page.mouse.move(720, 310, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    assert.ok(!beforeOrbit.equals(await page.screenshot({ clip: photoSample })), 'Camera orbits while scene time is frozen');
+
     await page.click('#photoCinemaBtn');
-    assert.ok(await page.isVisible('#photoLetterboxTop'), 'Cinema letterbox should toggle on');
+    assert.ok(await page.isVisible('#photoFrame'), 'Cinema framing should toggle on');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('#photoSaveBtn'),
+    ]);
+    const png = fs.readFileSync(await download.path());
+    assert.equal(png.toString('ascii', 1, 4), 'PNG');
+    assert.equal(png.readUInt32BE(16), 1280);
+    assert.equal(png.readUInt32BE(20), Math.round(1280 / 2.39));
     await saveShot(page, '20_photo_mode.png');
+
+    await page.focus('#photoFovInput');
     await page.keyboard.press('KeyH');
     await page.waitForTimeout(250);
     assert.ok(await page.isVisible('#mapScreen'), 'Exiting Photo mode returns to Star Map');

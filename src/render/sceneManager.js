@@ -37,6 +37,18 @@ function createUnsupportedFallback() {
   };
 }
 
+export function getWallpaperFrame(width, height, cinema) {
+  const aspect = 2.39;
+  const cropWidth = cinema ? Math.min(width, Math.max(1, Math.round(height * aspect))) : width;
+  const cropHeight = cinema ? Math.min(height, Math.max(1, Math.round(width / aspect))) : height;
+  return {
+    x: Math.floor((width - cropWidth) / 2),
+    y: Math.floor((height - cropHeight) / 2),
+    width: cropWidth,
+    height: cropHeight,
+  };
+}
+
 export function projectViewPoint(point, camera, width, height) {
   const depth = -point.z;
   const projection = camera.projectionMatrix.elements;
@@ -628,7 +640,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
 
   let passiveSimTime = 0;
 
-  function render(dt = 0.016) {
+  function render(dt = 0.016, cameraDt = dt) {
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.05);
 
     // When on Title / Map screen without external sync, keep the 3D Solar System gracefully alive
@@ -655,7 +667,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       reducedMotion: isReducedMotion,
     });
 
-    updateCamera(safeDt);
+    updateCamera(clamp(cameraDt, 0, 0.05));
 
     const targetWarp = !isReducedMotion && lastShip && ((lastShip.dashTimer || 0) > 0 || (lastShip.boostTimer || 0) > 0 || lastShip.slingshotActive)
       ? ((lastShip.dashTimer || 0) > 0 ? 1.0 : 0.55)
@@ -665,6 +677,10 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       finishPass.uniforms.uWarpAmount.value = warpAmount;
     }
 
+    drawFrame();
+  }
+
+  function drawFrame() {
     if (currentQuality === 'high' && composer) {
       composer.render();
     } else {
@@ -672,10 +688,18 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     }
   }
 
-  function captureWallpaperDataUrl() {
-    render(0);
+  function captureWallpaperDataUrl(cinema = false) {
+    drawFrame();
     try {
-      return canvas.toDataURL('image/png');
+      if (!cinema) return canvas.toDataURL('image/png');
+      const frame = getWallpaperFrame(canvas.width, canvas.height, cinema);
+      const image = document.createElement('canvas');
+      image.width = frame.width;
+      image.height = frame.height;
+      const context = image.getContext('2d');
+      if (!context) return null;
+      context.drawImage(canvas, frame.x, frame.y, frame.width, frame.height, 0, 0, image.width, image.height);
+      return image.toDataURL('image/png');
     } catch {
       return null;
     }

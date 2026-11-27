@@ -436,18 +436,52 @@ test('save: migrates both numbered campaigns without reassigning ambiguous resul
   assert.equal(storage.getItem(legacyKey), ambiguous);
 });
 
+test('save: migrates pre-Ceres progress and restores records skipped by the previous release', () => {
+  const storage = createMemoryStorage();
+  const legacyKey = 'solaris-odyssey-save-v1';
+  const record = { completed: true, stars: 3, bestTimeSec: 37 };
+  const original = JSON.stringify({
+    version: 1,
+    levels: { 1: record, 2: record, 5: record },
+    unlockedCodex: ['earth', 'moon', 'mercury'],
+  });
+  storage.setItem(legacyKey, original);
+  const migrated = loadSave(storage);
+  assert.equal(getLevelRecord(migrated, getLevelById(5)).bestTimeSec, 37);
+  assert.equal(getLevelRecord(migrated, getLevelById(2)).stars, 3);
+
+  storage.setItem(SAVE_KEY, JSON.stringify({
+    levels: { 'earth-moon': { ...record, bestTimeSec: 20 } },
+  }));
+  const recovered = loadSave(storage);
+  assert.equal(getLevelRecord(recovered, getLevelById(1)).bestTimeSec, 20);
+  assert.equal(getLevelRecord(recovered, getLevelById(2)).bestTimeSec, 37);
+  assert.equal(getLevelRecord(recovered, getLevelById(5)).bestTimeSec, 37);
+  assert.deepEqual(loadSave(storage), recovered);
+  assert.equal(storage.getItem(legacyKey), original);
+});
+
 test('save: current flight records do not erase or compete with older rulesets', () => {
   const storage = createMemoryStorage();
   const level = getLevelById(1);
   storage.setItem(SAVE_KEY, JSON.stringify({
-    levels: { [level.saveId]: { completed: true, stars: 3, bestTimeSec: 4, bestScore: 9000 } },
+    levels: {
+      [level.saveId]: {
+        completed: true, ruleset: 2, stars: 3, bestTimeSec: 4, bestScore: 9000,
+        earlierRulesets: { 1: { stars: 2, bestTimeSec: 8, bestScore: 7000 } },
+      },
+    },
   }));
   const save = loadSave(storage);
-  recordLevelResult(save, level.id, { stars: 2, timeSec: 12, score: 6000 });
+  const ghostPoints = [[1, 2], [3, 4]];
+  recordLevelResult(save, level.id, { stars: 2, timeSec: 12, score: 6000, ghostPoints });
   recordLevelResult(save, level.id, { stars: 1, timeSec: 14, score: 5000 });
   writeSave(save, storage);
-  const record = getLevelRecord(loadSave(storage), level);
-  assert.deepEqual(record.earlierRulesets[1], { stars: 3, bestTimeSec: 4, bestScore: 9000 });
+  const latest = loadSave(storage);
+  const record = getLevelRecord(latest, level);
+  assert.deepEqual(record.earlierRulesets[1], { stars: 2, bestTimeSec: 8, bestScore: 7000 });
+  assert.deepEqual(record.earlierRulesets[2], { stars: 3, bestTimeSec: 4, bestScore: 9000 });
+  assert.deepEqual(latest.ghosts[level.saveId], { timeSec: 12, points: ghostPoints });
   assert.equal(record.stars, 3);
   assert.equal(record.bestTimeSec, 12);
   assert.equal(record.bestScore, 6000);
@@ -638,12 +672,12 @@ test('playtest: isolates foreground frame timing and keeps restart and victory a
   assert.equal(report.attempts[1].stars, 3);
 });
 
-test('campaign: an input-driven baseline completes every phase of all 12 missions', () => {
+test('campaign: an input-driven baseline completes all 12 missions and the EX challenge', () => {
   const stepSec = 0.016;
   const scanIntervalFrames = 12;
   const maxFrames = Math.ceil(120 / stepSec);
 
-  for (const level of LEVELS) {
+  for (const level of [...LEVELS, EX_LEVEL]) {
     const completedPhases = [];
     const run = createGameSession(level, {
       onEvent(type, payload) {
@@ -691,6 +725,66 @@ test('campaign: an input-driven baseline completes every phase of all 12 mission
     assert.equal(run.state, 'victory', `Stage ${level.id} ended in phase ${run.phaseIndex + 1}`);
     assert.deepEqual(completedPhases, level.phases.map((_, index) => index), `Stage ${level.id} completes phases in order`);
   }
+});
+
+test('EX Saturn boost aims at the Neptune objective in the next phase', () => {
+  const run = createGameSession(EX_LEVEL);
+  const origin = run.objectives.find(({ id }) => id === 'l13_sat_boost');
+  const destinationPhase = createGameSession({ ...EX_LEVEL, phases: [EX_LEVEL.phases[1]] });
+  const target = destinationPhase.objectives.find(({ id }) => id === 'l13_nep_scan');
+  const expected = Math.atan2(target.z - origin.z, target.x - origin.x);
+  assert.ok(Math.abs(angleDiff(origin.exitHeading, expected)) < 1e-9);
+});
+
+test('ghost spans a long flight through to victory at a bounded sample count', () => {
+  const level = {
+    ...EX_LEVEL,
+    focusBodyId: 'sun',
+    noDamage: true,
+    spawn: { anchorBodyId: 'sun', offset: { dx: 130 } },
+    hazards: [],
+    stardust: [],
+    phases: [{
+      id: 'long-run',
+      objectives: [{
+        id: 'finish', kind: 'gate', anchorBodyId: 'sun', offset: { dx: 220 }, radius: 5,
+      }],
+    }],
+  };
+  let runResult;
+  const run = createGameSession(level, {
+    onEvent(type, payload) {
+      if (type === 'victory') runResult = payload;
+    },
+  });
+  run.start();
+  for (let frame = 0; frame < 2500; frame++) run.step(0.05, { brake: true });
+  run.ship.x = 220;
+  run.ship.z = 0;
+  run.step(0.05, { brake: true });
+
+  assert.ok(runResult.elapsedSec > 120);
+  assert.ok(runResult.ghostPoints.length >= 100 && runResult.ghostPoints.length <= 180);
+  assert.deepEqual(runResult.ghostPoints[0], [130, 0]);
+  assert.deepEqual(runResult.ghostPoints.at(-1), [run.ship.x, run.ship.z]);
+});
+
+test('observatory orbit speed is independent of the flight controls', () => {
+  const rates = [0, 1, 10, 50];
+  const runs = rates.map(() => {
+    const run = createGameSession({ ...EX_LEVEL, hazards: [] }, { freeRoam: true });
+    run.start();
+    return run;
+  });
+  const startSimTime = runs[0].simTimeSec;
+  for (const [index, run] of runs.entries()) {
+    run.step(0.016, { thrust: true, right: true }, rates[index]);
+    assert.equal(run.elapsedSec, 0.016);
+    assert.equal(run.simTimeSec, startSimTime + 0.016 * rates[index]);
+    assert.equal(run.ship.angle, runs[0].ship.angle);
+    assert.equal(run.ship.thrustLevel, runs[0].ship.thrustLevel);
+  }
+  assert.notEqual(runs[3].bodyPositions.get('neptune').x, runs[0].bodyPositions.get('neptune').x);
 });
 
 test('signature mechanics: Mercury thermal shadow, Saturn slipstream, Titan sonar reveal, EX_LEVEL & save', () => {

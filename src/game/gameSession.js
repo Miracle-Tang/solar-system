@@ -12,6 +12,8 @@ const COMBO_TIMEOUT_SEC = 4.2;
 const DOCK_TICK_INTERVAL_SEC = 0.35;
 const DOCK_MAX_RELATIVE_SPEED = 7;
 const RADAR_MAX_RANGE = 110;
+const GHOST_SAMPLE_INTERVAL_SEC = 0.45;
+const MAX_GHOST_POINTS = 180;
 
 function computeWorldBodies(simTimeSec) {
   const bodyPositions = new Map();
@@ -119,6 +121,9 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
   const energyRegenScale = modifiers?.energyRegenScale || 1;
   const effectiveScanDefault = SCAN_DEFAULT_RADIUS * scanRadiusScale;
   const effectiveMagnetRadius = STARDUST_MAGNET_RADIUS * magnetRadiusScale;
+  const objectivesById = new Map(level.phases.flatMap(({ objectives }) =>
+    objectives.map((objective) => [objective.id, objective])
+  ));
 
   const emit = (type, payload = {}) => {
     if (typeof onEvent === 'function') {
@@ -150,11 +155,13 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
   let scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: effectiveScanDefault, timer: 0 };
   let dockTickTimer = 0;
   let planeY = 0;
+  let planeFocusBodyId = level.focusBodyId;
   let sonarRevealTimer = 0;
   let thermalWarned = false;
   let slipstreamChimeTimer = 0;
   let slipstreamStep = 0;
-  let ghostSampleTimer = 0;
+  let ghostSampleIntervalSec = GHOST_SAMPLE_INTERVAL_SEC;
+  let nextGhostSampleSec = ghostSampleIntervalSec;
   let ghostPoints = [];
   const inRangeLockIds = new Set();
 
@@ -252,7 +259,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     bodies = world.bodies;
     bodyPositions = world.bodyPositions;
 
-    const focusPos = bodyPositions.get(level.focusBodyId);
+    const focusPos = bodyPositions.get(planeFocusBodyId);
     const targetPlaneY = focusPos?.y || 0;
     planeY = dt > 0 ? lerp(planeY, targetPlaneY, clamp(dt * 4, 0, 1)) : targetPlaneY;
     if (sonarRevealTimer > 0 && dt > 0) {
@@ -286,11 +293,14 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     }
     for (const obj of objectives) {
       if (obj.kind !== 'boost' || obj.completed) continue;
-      const exit = objectives.find((target) => target.id === obj.boostTowardObjectiveId);
-      const basis = getRadialTangentBasis(bodyPositions.get(obj.anchorBodyId));
-      obj.exitHeading = exit
-        ? Math.atan2(exit.z - obj.z, exit.x - obj.x)
-        : Math.atan2(basis.tz, basis.tx);
+      const target = objectivesById.get(obj.boostTowardObjectiveId);
+      if (target) {
+        const exit = resolveOffset(target.anchorBodyId, target.offset, bodyPositions, elapsedSec);
+        obj.exitHeading = Math.atan2(exit.z - obj.z, exit.x - obj.x);
+      } else {
+        const basis = getRadialTangentBasis(bodyPositions.get(obj.anchorBodyId));
+        obj.exitHeading = Math.atan2(basis.tz, basis.tx);
+      }
     }
 
     // Update stardust (anchored until magnetized toward ship)
@@ -461,8 +471,10 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     thermalWarned = false;
     slipstreamChimeTimer = 0;
     slipstreamStep = 0;
-    ghostSampleTimer = 0;
+    ghostSampleIntervalSec = GHOST_SAMPLE_INTERVAL_SEC;
+    nextGhostSampleSec = ghostSampleIntervalSec;
     ghostPoints = [];
+    planeFocusBodyId = level.focusBodyId;
     inRangeLockIds.clear();
     scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: effectiveScanDefault, timer: 0 };
 
@@ -486,7 +498,13 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     }
     ship = createShipState({ x: spawnPos.x, y: spawnPos.y || planeY, z: spawnPos.z, angle: spawnAngle });
     updateDynamicPositions(0);
+    if (!freeRoam) ghostPoints.push(getGhostPoint());
     getHudSnapshot();
+  }
+
+  function getGhostPoint() {
+    const anchor = bodyPositions.get(level.focusBodyId);
+    return [ship.x - (anchor?.x ?? 0), ship.z - (anchor?.z ?? 0)];
   }
 
   function finishVictory() {
@@ -529,7 +547,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       probeFound,
       hiddenProbeId: level.hiddenProbeId || null,
       unlockIds,
-      ghostPoints: ghostPoints.slice(),
+      ghostPoints: [...ghostPoints, getGhostPoint()],
     };
     emit('victory', result);
   }
@@ -730,14 +748,14 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     if (autoStart) start();
   }
 
-  function step(dt = 0.016, input = {}) {
+  function step(dt = 0.016, input = {}, orbitRate = 1) {
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.05);
 
     if (state !== 'playing') {
       return getHudSnapshot();
     }
 
-    simTimeSec += safeDt;
+    simTimeSec += safeDt * (freeRoam ? orbitRate : 1);
     elapsedSec += safeDt;
     if (scanCooldown > 0) scanCooldown = Math.max(0, scanCooldown - safeDt);
     if (dashDeniedCooldown > 0) dashDeniedCooldown = Math.max(0, dashDeniedCooldown - safeDt);
@@ -864,16 +882,14 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       slipstreamChimeTimer = 0;
     }
 
-    if (!freeRoam) {
-      ghostSampleTimer += safeDt;
-      if (ghostSampleTimer >= 0.45 && ghostPoints.length < 180) {
-        ghostSampleTimer -= 0.45;
-        const focus = bodyPositions.get(level.focusBodyId) || { x: 0, z: 0 };
-        ghostPoints.push([
-          Math.round((ship.x - focus.x) * 100) / 100,
-          Math.round((ship.z - focus.z) * 100) / 100,
-        ]);
+    if (!freeRoam && elapsedSec >= nextGhostSampleSec) {
+      ghostPoints.push(getGhostPoint());
+      // Keep the whole run at a coarser interval and reserve a point for the finish.
+      if (ghostPoints.length >= MAX_GHOST_POINTS) {
+        ghostPoints = ghostPoints.filter((_, index) => index % 2 === 0);
+        ghostSampleIntervalSec *= 2;
       }
+      nextGhostSampleSec = ghostPoints.length * ghostSampleIntervalSec;
     }
 
     for (const ev of phys.events) {
@@ -1289,6 +1305,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
   function snapToBody(bodyId) {
     const pos = bodyPositions.get(bodyId);
     if (!pos || !ship) return;
+    if (freeRoam) planeFocusBodyId = bodyId;
     planeY = pos.y || 0;
     const offsetR = (pos.size || 3) * 3.4 + 8;
     ship.x = pos.x + offsetR;

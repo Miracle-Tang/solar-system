@@ -1,7 +1,7 @@
 import { LEVELS, getLevelById } from '../game/levels.js';
 
 export const SAVE_KEY = 'solaris-odyssey-save-v2';
-export const FLIGHT_RULESET_VERSION = 2;
+export const FLIGHT_RULESET_VERSION = 3;
 const LEGACY_SAVE_KEY = 'solaris-odyssey-save-v1';
 
 // The two campaigns both wrote v1 with numbered slots. Each completed
@@ -16,9 +16,20 @@ const EIGHT_STAGE_CAMPAIGN = [
   [null, 'voyager2', ['uranus', 'neptune']],
   [null, 'parker', ['comet', 'sun', 'pluto']],
 ];
-const TWELVE_STAGE_CAMPAIGN = LEVELS.map((level) => [
-  level.saveId, level.hiddenProbeId, level.unlockBodyIds,
-]);
+const TWELVE_STAGE_CAMPAIGN = [
+  ['earth-moon', 'apollo11', ['earth', 'moon']],
+  ['mercury', 'bepicolombo', ['mercury']],
+  ['venus', 'magellan', ['venus']],
+  ['mars', 'ingenuity', ['mars']],
+  ['asteroid-belt', 'dawn', []],
+  ['jupiter', 'juno', ['jupiter', 'io', 'europa', 'ganymede', 'callisto']],
+  ['saturn', 'cassini', ['saturn', 'enceladus']],
+  ['titan', 'huygens', ['titan']],
+  ['uranus', 'voyager2', ['uranus']],
+  ['neptune', 'voyager1', ['neptune']],
+  ['pluto', 'newhorizons', ['pluto']],
+  ['comet-finale', 'parker', ['comet', 'sun']],
+];
 
 export const DEFAULT_SETTINGS = {
   sound: true,
@@ -190,11 +201,28 @@ export function loadSave(storage) {
   if (!target) return createEmptySave();
   try {
     const raw = target.getItem(SAVE_KEY);
-    if (raw) return normalizeSave(JSON.parse(raw));
     const legacy = target.getItem(LEGACY_SAVE_KEY);
-    if (!legacy) return createEmptySave();
-    // Keep the original as a backup, including scores for redesigned or ambiguous stages.
-    return writeSave(migrateLegacySave(JSON.parse(legacy)), target);
+    if (!raw) {
+      if (!legacy) return createEmptySave();
+      // Keep the original as a backup, including scores for redesigned or ambiguous stages.
+      return writeSave(migrateLegacySave(JSON.parse(legacy)), target);
+    }
+
+    const save = normalizeSave(JSON.parse(raw));
+    if (!legacy) return save;
+    let backup;
+    try {
+      backup = migrateLegacySave(JSON.parse(legacy));
+    } catch {
+      return save;
+    }
+
+    // Recover progress skipped by the release that required Ceres in pre-Ceres saves.
+    if (!backup.levels['asteroid-belt']?.completed || backup.unlockedCodex.includes('ceres')) return save;
+    const missing = Object.entries(backup.levels).filter(([id]) => !save.levels[id]);
+    if (!missing.length) return save;
+    Object.assign(save.levels, Object.fromEntries(missing));
+    return writeSave(save, target);
   } catch {
     return createEmptySave();
   }

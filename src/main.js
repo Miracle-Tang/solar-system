@@ -11,7 +11,7 @@ import {
 import { createSoundEngine } from './audio/soundEngine.js';
 import { LEVELS, EX_LEVEL, getLevelById } from './game/levels.js';
 import { createGameSession } from './game/gameSession.js';
-import { createSceneManager } from './render/sceneManager.js';
+import { createSceneManager, getWallpaperFrame } from './render/sceneManager.js';
 import { createMenus } from './ui/menus.js';
 import { createHud } from './ui/hud.js';
 import { createCodexAndModals } from './ui/codexModal.js';
@@ -730,8 +730,7 @@ function initApp() {
   const photoScreenEl = document.getElementById('photoScreen');
   const photoToolbarEl = document.getElementById('photoToolbar');
   const photoRevealUiBtn = document.getElementById('photoRevealUiBtn');
-  const photoLetterboxTop = document.getElementById('photoLetterboxTop');
-  const photoLetterboxBottom = document.getElementById('photoLetterboxBottom');
+  const photoFrameEl = document.getElementById('photoFrame');
   const photoFovInput = document.getElementById('photoFovInput');
   const photoCinemaBtn = document.getElementById('photoCinemaBtn');
   const photoHideUiBtn = document.getElementById('photoHideUiBtn');
@@ -749,11 +748,23 @@ function initApp() {
   const obsStripEl = document.getElementById('observatoryBodyStrip');
   const obsSpeedButtons = observatoryScreenEl ? Array.from(observatoryScreenEl.querySelectorAll('[data-obs-speed]')) : [];
 
+  function syncPhotoFrame() {
+    photoFrameEl.hidden = !photoCinema;
+    if (!photoCinema) return;
+    const { width, height } = canvas;
+    const frame = getWallpaperFrame(width, height, true);
+    const left = 100 * frame.x / width;
+    const top = 100 * frame.y / height;
+    const right = 100 * (width - frame.x - frame.width) / width;
+    const bottom = 100 * (height - frame.y - frame.height) / height;
+    photoFrameEl.style.inset = `${top}% ${right}% ${bottom}% ${left}%`;
+  }
+
   function syncPhotoUi() {
     if (photoToolbarEl) photoToolbarEl.hidden = photoUiHidden;
     if (photoRevealUiBtn) photoRevealUiBtn.hidden = !photoUiHidden;
-    if (photoLetterboxTop) photoLetterboxTop.hidden = !photoCinema;
-    if (photoLetterboxBottom) photoLetterboxBottom.hidden = !photoCinema;
+    syncPhotoFrame();
+    photoCinemaBtn?.setAttribute('aria-pressed', String(photoCinema));
     photoCinemaBtn?.classList.toggle('active', photoCinema);
     photoHideUiBtn?.classList.toggle('active', photoUiHidden);
     photoSpeedButtons.forEach((b) => b.classList.toggle('active', Number(b.dataset.photoSpeed) === photoTimeScale));
@@ -856,7 +867,7 @@ function initApp() {
 
   photoSaveBtn?.addEventListener('click', () => {
     sound.playShutter();
-    const dataUrl = scene.captureWallpaperDataUrl();
+    const dataUrl = scene.captureWallpaperDataUrl(photoCinema);
     if (dataUrl) {
       const link = document.createElement('a');
       link.href = dataUrl;
@@ -932,6 +943,7 @@ function initApp() {
         obsBodyId = body.id;
         if (obsFreePilot && session) {
           session.snapToBody(body.id);
+          scene.setCameraMode('chase', body.id);
         } else {
           scene.setCameraMode('observatory', body.id);
         }
@@ -947,7 +959,7 @@ function initApp() {
     clearSession();
     pausedByDialog = false;
     obsBodyId = BODIES_BY_ID.has(bodyId) ? bodyId : 'saturn';
-    obsTimeScale = 1;
+    obsTimeScale = reducedMotionEnabled() ? 0 : 1;
     obsFreePilot = false;
     appState = 'observatory';
     syncAtmosphereForState();
@@ -963,7 +975,7 @@ function initApp() {
   obsSpeedButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       sound.playClick();
-      obsTimeScale = Number(btn.dataset.obsSpeed) ?? 1;
+      obsTimeScale = Number(btn.dataset.obsSpeed);
       updateObservatoryInfo();
     });
   });
@@ -1052,7 +1064,8 @@ function initApp() {
     const activatesButton =
       (code === 'Space' || code === 'Enter') && e.target?.closest?.('button, a[href], [role="button"]');
 
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isEditableTarget(e.target)) return;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isEditableTarget(e.target) && !(photoMode && (code === 'KeyH' || code === 'Escape'))) return;
 
     // When native <dialog> is open, let native Escape close it; allow C to toggle Codex
     if (modals.isOpen()) {
@@ -1089,7 +1102,7 @@ function initApp() {
         enterTitle();
         return;
       }
-      if (obsFreePilot && FLIGHT_CODES.has(code)) {
+      if (obsFreePilot && !activatesButton && FLIGHT_CODES.has(code)) {
         if (PREVENT_SCROLL_CODES.has(code)) e.preventDefault();
         if (!e.repeat) queueFlightPress(code);
         keysDown.add(code);
@@ -1213,6 +1226,7 @@ function initApp() {
   // ---------------- Resize & M4 Thermal Visibility Pause ----------------
   window.addEventListener('resize', () => {
     scene.resize();
+    if (photoMode) syncPhotoFrame();
     requestFrame();
   });
 
@@ -1265,13 +1279,13 @@ function initApp() {
         flightTimePending = Math.min(MAX_CATCHUP_SEC, flightTimePending + elapsed);
         while (flightTimePending + 1e-9 >= FLIGHT_STEP_SEC) {
           flightTimePending -= FLIGHT_STEP_SEC;
-          session.step(FLIGHT_STEP_SEC * Math.max(0.25, obsTimeScale === 0 ? 0.001 : 1), readFlightInput());
+          session.step(FLIGHT_STEP_SEC, readFlightInput(), obsTimeScale);
         }
         sound.setThrust(session.ship.thrustLevel);
         titleSimTime = session.simTimeSec;
         scene.syncSession(session, dt);
       } else {
-        if (!reducedMotionEnabled()) titleSimTime += dt * obsTimeScale * 0.65;
+        titleSimTime += dt * obsTimeScale;
         scene.syncSolarSystem(titleSimTime, dt);
       }
     } else if (session) {
@@ -1294,7 +1308,8 @@ function initApp() {
     }
 
     const frozen = isSceneFrozen();
-    scene.render(frozen ? 0 : photoMode ? dt * photoTimeScale : dt);
+    const viewDt = frozen ? 0 : dt;
+    scene.render(photoMode ? viewDt * photoTimeScale : viewDt, viewDt);
     if (flightSnapshot && appState === 'playing' && !photoMode) {
       hud.update(flightSnapshot, scene.projectToScreen, save.settings.sound, cameraViewMode);
     }

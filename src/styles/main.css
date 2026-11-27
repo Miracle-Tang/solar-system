@@ -3222,22 +3222,11 @@ input[type="range"] {
   display: none !important;
 }
 
-.photo-letterbox {
-  position: fixed;
-  left: 0;
-  right: 0;
-  height: clamp(44px, 11vh, 96px);
-  background: #020308;
+.photo-frame {
+  position: absolute;
+  box-shadow: 0 0 0 150vmax #020308;
   z-index: 1;
   pointer-events: none;
-}
-
-.photo-letterbox-top {
-  top: 0;
-}
-
-.photo-letterbox-bottom {
-  bottom: 0;
 }
 
 .photo-toolbar {

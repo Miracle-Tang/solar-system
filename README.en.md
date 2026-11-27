@@ -14,11 +14,11 @@ A true 3D keyboard-piloted Solar System stage adventure built with **Three.js + 
   - **Chapter I · Inner Solar System**: `01 Earth–Moon Launch` → `02 Mercury Solar Scorch` → `03 Venus Golden Storm` → `04 Mars Relay Corridor`
   - **Chapter II · Gas Giant Corridor**: `05 Ceres & Asteroid Belt` → `06 Jupiter Gravity Slingshot` → `07 Saturn Ring Waltz` → `08 Titan Haze Descent`
   - **Chapter III · Deep-Space Frontier**: `09 Uranus Tilted Labyrinth` → `10 Neptune Supersonic Gale` → `11 Pluto Heart Frontier` → `12 Parker Corona & Comet Finale`
-  - **EX · Grand Tour**: Clear the campaign (or toggle Unlock All) to unlock `13 Grand Tour · Heliopause EX`, alongside Best-Run Ghost Trail replays.
+  - **EX · Grand Tour**: Clear the campaign or toggle Unlock All to enter `13 Grand Tour · Heliopause EX`. The Jupiter and Saturn boost gates line up the next leg of the flight. The Saturn gate aims at the Neptune survey objective in the next phase.
   - The redesigned left-docked Star Map keeps the right viewport open for live 3D planet inspection with a floating telemetry showcase card and chapter/arrow-key navigation.
 - **Wallpaper Photo Mode (`H`), Free-Roam Observatory & Ship Hangar**:
-  - **Photo / Wallpaper Mode (`H`)**: Orbit with mouse drag, zoom with scroll wheel, adjust `28–72°` FOV, set `0x / 0.25x / 1x` time scale, toggle `2.39:1` cinema letterbox bars, hide UI, and export crisp PNG wallpapers directly.
-  - **Solar Observatory Free Roam**: Warp between all **19 Solar System bodies** with `0x / 1x / 10x / 50x` time acceleration or toggle free-flight exploration.
+  - **Photo / Wallpaper Mode (`H`)**: Drag to orbit, scroll to zoom, and adjust the `28–72°` field of view even when scene time is frozen at `0x`. Scene time can also run at `0.25x` or `1x`. The `2.39:1` setting applies the same crop to the preview and the exported PNG.
+  - **Solar Observatory Free Roam**: Warp between all **19 Solar System bodies** and switch to free flight. The `0x / 1x / 10x / 50x` controls change orbital motion while the ship responds at normal speed.
   - **Ship Hangar**: Unlock **4 hull liveries & thruster palettes** (SOLARIS / CASSINI / VOYAGER / PARKER) plus **4 lightweight flight modules** (Scanner / Magnet / Warp / Balanced).
 - **Unlockable Deep-Space Codex (31 Entries)**: Complete stages to unlock NASA JPL dossiers for 19 celestial bodies (including dwarf planet Ceres, Enceladus & Titan), and discover 12 hidden historical spacecraft relics (Apollo 11, BepiColombo, Magellan, Ingenuity, Dawn, Juno, Cassini–Huygens, Huygens Lander, Voyager 2, Voyager 1, New Horizons, Parker Solar Probe) by scanning their violet-gold signals with `Space`.
 - **Zero-Asset Web Audio & Thermal Hygiene**: Dynamic chapter-specific ambient soundscapes paired with velocity-linked thruster audio, thermal alerts, slipstream chimes, camera shutter clicks, and pentatonic stardust combos. Automatically pauses `requestAnimationFrame` and suspends `AudioContext` when backgrounded, with High (Bloom + Cinematic Finish) / Standard quality presets and full `prefers-reduced-motion` support.
@@ -40,13 +40,13 @@ A true 3D keyboard-piloted Solar System stage adventure built with **Three.js + 
 
 On touch screens, use the controls along the bottom. To dock, enter the capture ring and hold the brake until your ship matches the ring's movement and the progress bar fills.
 
-The three stars reward completing the mission, meeting its flight time target, and earning its mastery objective. Historical probe discoveries are tracked separately. Earlier stars are kept, and older times and scores are archived when you set a result under the updated flight rules.
+The three stars reward completing the mission, meeting its flight time target, and earning its mastery objective. Historical probe discoveries are tracked separately. Earlier stars are kept, and older times and scores are archived on your first finish under the updated flight rules. When replaying a mission, you can show your best-run ghost trail. Longer runs use fewer samples per second and keep both endpoints.
 
 ## Quick Play, Build & Tests
 
 ### Option 1: Double-Click Offline (`play.html`)
 
-Open [`play.html`](play.html) directly in any modern browser (`file://`) to play all 12 3D stages offline with zero terminal commands or local servers required.
+Open [`play.html`](play.html) directly in any modern browser (`file://`) to play the 12 main 3D stages and the EX challenge offline with zero terminal commands or local servers required.
 
 ### Option 2: Local Dev, Build & GitHub Pages
 
@@ -59,6 +59,7 @@ npm run dev
 
 # Rebuild standalone offline play.html
 npm run build:offline
+npm run check:offline
 
 # Build static production bundle into dist/ (relative base './' for GitHub Pages / static hosting)
 npm run build
@@ -74,7 +75,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The game migrates identifiable mission records on first load and keeps unlocked dossiers and settings. The original browser save keeps records for redesigned missions and any results whose mission cannot be identified reliably.
+The game migrates identifiable mission records on first load and keeps unlocked dossiers and settings. If the previous release skipped records from before Ceres was added, the game restores the missing records from the original browser save when it is still available and keeps existing results. The original save also holds records for redesigned missions and any results whose mission cannot be identified reliably.
 
 > **GitHub Pages Auto-Deploy**: `.github/workflows/deploy-pages.yml` automatically tests, builds `dist/`, and deploys to GitHub Pages on every push to `main` (set `Settings → Pages → Build and deployment → Source` to **GitHub Actions**).
 

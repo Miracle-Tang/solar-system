@@ -666,8 +666,7 @@
        8. PHOTO / WALLPAPER MODE OVERLAY
        ========================================================= -->
   <section id="photoScreen" class="photo-overlay" hidden aria-label="摄影壁纸模式">
-    <div id="photoLetterboxTop" class="photo-letterbox photo-letterbox-top" hidden aria-hidden="true"></div>
-    <div id="photoLetterboxBottom" class="photo-letterbox photo-letterbox-bottom" hidden aria-hidden="true"></div>
+    <div id="photoFrame" class="photo-frame" hidden aria-hidden="true"></div>
 
     <div id="photoToolbar" class="photo-toolbar glass-panel">
       <div class="photo-group">
@@ -687,7 +686,7 @@
       </label>
 
       <div class="photo-group">
-        <button type="button" id="photoCinemaBtn" class="photo-chip">2.39:1 画幅</button>
+        <button type="button" id="photoCinemaBtn" class="photo-chip" aria-pressed="false">2.39:1 画幅</button>
         <button type="button" id="photoHideUiBtn" class="photo-chip">纯净画面</button>
         <button type="button" id="photoResetBtn" class="photo-chip">重置机位</button>
         <button type="button" id="photoSaveBtn" class="btn btn-primary btn-sm">导出高清壁纸 PNG</button>
@@ -710,7 +709,8 @@
         <span id="obsBodyMeta">1.00 AU · 直径 12,742 km</span>
       </div>
       <div class="obs-controls">
-        <div class="obs-speed-pills" role="group" aria-label="天文台时间流速">
+        <div class="obs-speed-pills" role="group" aria-label="公转倍率">
+          <span>公转</span>
           <button type="button" class="photo-chip" data-obs-speed="0">0x</button>
           <button type="button" class="photo-chip active" data-obs-speed="1">1x</button>
           <button type="button" class="photo-chip" data-obs-speed="10">10x</button>
