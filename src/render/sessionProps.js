@@ -588,9 +588,14 @@ function buildHazardMesh(h) {
       metalness: isIce ? 0.22 : 0.1,
     });
     const rock = new THREE.Mesh(rockGeo, rockMat);
-    if (isIce) {
-      rock.scale.set(1.25, 0.78, 0.82);
+    if (isIce) rock.scale.set(1.25, 0.78, 0.82);
+    const positions = rockGeo.getAttribute('position');
+    const point = new THREE.Vector3();
+    let maxRadius = 0;
+    for (let i = 0; i < positions.count; i++) {
+      maxRadius = Math.max(maxRadius, point.fromBufferAttribute(positions, i).multiply(rock.scale).length());
     }
+    if (maxRadius > r) rock.scale.multiplyScalar(r / maxRadius);
     group.add(rock);
 
     // Delicate danger perimeter hint (subtle, never plastic solid neon ring)
@@ -638,6 +643,7 @@ export function createSessionPropsManager(scene) {
   const ghostPositions = new Float32Array(MAX_GHOST_POINTS * 3);
   const ghostGeo = new THREE.BufferGeometry();
   ghostGeo.setAttribute('position', new THREE.BufferAttribute(ghostPositions, 3));
+  ghostGeo.setAttribute('lineDistance', new THREE.BufferAttribute(new Float32Array(MAX_GHOST_POINTS), 1));
   ghostGeo.setDrawRange(0, 0);
   const ghostMat = new THREE.LineDashedMaterial({
     color: 0xc4b5fd,
@@ -651,6 +657,7 @@ export function createSessionPropsManager(scene) {
   ghostLine.frustumCulled = false;
   ghostLine.visible = false;
   root.add(ghostLine);
+  let cachedGhostPoints = null;
 
   // Mercury Shadow Cooling Corridor Overlay
   const shadowGeo = new THREE.PlaneGeometry(14, 34);
@@ -930,6 +937,9 @@ export function createSessionPropsManager(scene) {
           const ang = c.baseAngle + elapsed * 0.48 * dir;
           c.mesh.position.set(Math.cos(ang) * orbitR, 0.24, Math.sin(ang) * orbitR);
           c.mesh.rotation.y = -ang + (dir > 0 ? -Math.PI / 2 : Math.PI / 2);
+          const dx = h.x + c.mesh.position.x - (ship?.x ?? Infinity);
+          const dz = h.z + c.mesh.position.z - (ship?.z ?? Infinity);
+          c.mesh.visible = dx * dx + dz * dz > 16;
         }
         if (bandMat) bandMat.opacity = ship?.inSlipstream ? 0.28 : 0.13;
         if (chevMat) chevMat.opacity = ship?.inSlipstream ? 0.85 : 0.45;
@@ -991,17 +1001,25 @@ export function createSessionPropsManager(scene) {
     // 7. Sync Saved Best-Run Ghost Trail
     const anchor = session.bodyPositions?.get(session.level?.focusBodyId);
     if (Array.isArray(ghostPoints) && ghostPoints.length >= 2 && anchor) {
-      const count = Math.min(ghostPoints.length, MAX_GHOST_POINTS);
-      const attr = ghostGeo.getAttribute('position');
-      const arr = attr.array;
-      for (let i = 0; i < count; i++) {
-        arr[i * 3] = anchor.x + ghostPoints[i][0];
-        arr[i * 3 + 1] = planeY + 0.28;
-        arr[i * 3 + 2] = anchor.z + ghostPoints[i][1];
+      if (ghostPoints !== cachedGhostPoints) {
+        cachedGhostPoints = ghostPoints;
+        const count = Math.min(ghostPoints.length, MAX_GHOST_POINTS);
+        for (let i = 0; i < count; i++) {
+          ghostPositions[i * 3] = ghostPoints[i][0];
+          ghostPositions[i * 3 + 2] = ghostPoints[i][1];
+        }
+        ghostGeo.getAttribute('position').needsUpdate = true;
+        ghostGeo.setDrawRange(0, count);
+        const distances = ghostGeo.getAttribute('lineDistance');
+        distances.array[0] = 0;
+        for (let i = 1; i < count; i++) {
+          const dx = ghostPositions[i * 3] - ghostPositions[(i - 1) * 3];
+          const dz = ghostPositions[i * 3 + 2] - ghostPositions[(i - 1) * 3 + 2];
+          distances.array[i] = distances.array[i - 1] + Math.hypot(dx, dz);
+        }
+        distances.needsUpdate = true;
       }
-      attr.needsUpdate = true;
-      ghostGeo.setDrawRange(0, count);
-      ghostLine.computeLineDistances();
+      ghostLine.position.set(anchor.x, planeY + 0.28, anchor.z);
       ghostLine.visible = true;
     } else {
       ghostLine.visible = false;

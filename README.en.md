@@ -23,6 +23,10 @@ A true 3D keyboard-piloted Solar System stage adventure built with **Three.js + 
 - **Unlockable Deep-Space Codex (31 Entries)**: Complete stages to unlock NASA JPL dossiers for 19 celestial bodies (including dwarf planet Ceres, Enceladus & Titan), and discover 12 hidden historical spacecraft relics (Apollo 11, BepiColombo, Magellan, Ingenuity, Dawn, Juno, Cassini–Huygens, Huygens Lander, Voyager 2, Voyager 1, New Horizons, Parker Solar Probe) by scanning their violet-gold signals with `Space`.
 - **Zero-Asset Web Audio & Thermal Hygiene**: Dynamic chapter-specific ambient soundscapes paired with velocity-linked thruster audio, thermal alerts, slipstream chimes, camera shutter clicks, and pentatonic stardust combos. Automatically pauses `requestAnimationFrame` and suspends `AudioContext` when backgrounded, with High (Bloom + Cinematic Finish) / Standard quality presets and full `prefers-reduced-motion` support.
 
+**Performance First (Auto)** is the default and recommended for integrated graphics. In a 1080p window, for example, the 3D buffer starts at 1280×720 and scales down if frame drops persist. This mode also simplifies nebulae, debris, and panel blur. Wallpaper export renders separately at a display-based resolution. Switch to High Quality in Settings for the full effects. Older saves using the previous high-quality default move to Performance First. Graphics choices made after this update are saved.
+
+**Debris and rings**: Background debris follows spaced orbits. Marked mission hazards follow separate routes, and their meshes fit within their collision bounds. Near Saturn or Uranus, the ring fades along the line of sight to the ship so the hull stays visible.
+
 ## Controls
 
 | Key | Action |

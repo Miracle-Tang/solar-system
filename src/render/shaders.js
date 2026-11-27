@@ -66,7 +66,7 @@ float sunFbm(vec3 p) {
 export function createNebulaSkyMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uTime: { value: 0 },
+      uPerformanceMode: { value: true },
     },
     side: THREE.BackSide,
     depthWrite: false,
@@ -81,10 +81,18 @@ export function createNebulaSkyMaterial() {
     `,
     fragmentShader: /* glsl */ `
       varying vec3 vDir;
+      uniform bool uPerformanceMode;
       ${SIMPLEX_3D_GLSL}
 
-      void main() {
-        vec3 d = normalize(vDir);
+      vec3 nebulaColor(vec3 d) {
+        if (uPerformanceMode) {
+          float band = d.y * 0.76 + d.x * 0.46 - d.z * 0.45;
+          float clouds = 0.55 + 0.45 * snoise(d * 4.2);
+          float glow = exp(-6.5 * band * band) * clouds;
+          float warmth = smoothstep(-0.7, 0.8, d.x * 0.6 + d.z * 0.8);
+          return vec3(0.011, 0.017, 0.042) +
+            mix(vec3(0.038, 0.05, 0.12), vec3(0.075, 0.045, 0.085), warmth) * glow;
+        }
 
         // Tilted galactic plane & subtle warp
         float galCoord = d.y * 0.76 + d.x * 0.46 - d.z * 0.45;
@@ -121,8 +129,11 @@ export function createNebulaSkyMaterial() {
         // Fine unresolved starlight shimmer inside the Milky Way band
         float starDust = pow(smoothstep(0.55, 0.94, fine), 2.0) * band * (1.0 - dustRift * 0.75);
         col += vec3(0.18, 0.21, 0.28) * starDust * 0.45;
+        return col;
+      }
 
-        gl_FragColor = vec4(col, 1.0);
+      void main() {
+        gl_FragColor = vec4(nebulaColor(normalize(vDir)), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -529,6 +540,8 @@ export function createPlanetaryRingMaterial(
       uShadowTint: { value: new THREE.Color(shadowTint) },
       uPhaseBright: { value: phaseBright },
       uOpacityScale: { value: opacityScale },
+      uShipPosition: { value: new THREE.Vector3() },
+      uClearAroundShip: { value: false },
     },
     transparent: true,
     depthWrite: false,
@@ -552,6 +565,8 @@ export function createPlanetaryRingMaterial(
       uniform vec3 uShadowTint;
       uniform float uPhaseBright;
       uniform float uOpacityScale;
+      uniform vec3 uShipPosition;
+      uniform bool uClearAroundShip;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
@@ -559,6 +574,13 @@ export function createPlanetaryRingMaterial(
       void main() {
         vec4 tex = texture2D(uRingMap, vec2(vUv.x, 0.5));
         float alpha = tex.a * uOpacityScale;
+        if (uClearAroundShip) {
+          vec3 shipRay = uShipPosition - cameraPosition;
+          vec3 fragmentRay = vWorldPos - cameraPosition;
+          float depth = clamp(dot(fragmentRay, shipRay) / max(dot(shipRay, shipRay), 0.0001), 0.05, 1.0);
+          vec3 fromShipSightline = (fragmentRay - shipRay * depth) / depth;
+          alpha *= smoothstep(9.0, 36.0, dot(fromShipSightline, fromShipSightline));
+        }
         if (alpha < 0.008) discard;
 
         // Ray-cylinder shadow cast by planet sphere away from Sun

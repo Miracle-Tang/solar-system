@@ -3222,6 +3222,11 @@ input[type="range"] {
   display: none !important;
 }
 
+.performance-mode :is(.glass-panel, .btn-glass, .title-telemetry-bar, .stage-card, .touch-btn, .target-pointer, .phase-banner-inner, #toast, .screen-modal) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 .photo-frame {
   position: absolute;
   box-shadow: 0 0 0 150vmax #020308;

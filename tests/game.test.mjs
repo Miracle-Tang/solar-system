@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { PerspectiveCamera, Vector3 } from 'three';
-import { projectViewPoint } from '../src/render/sceneManager.js';
+import { createFrameBudget, projectViewPoint } from '../src/render/sceneManager.js';
 import { pilotFirstMission } from './first-mission-pilot.mjs';
 import { createPlaytestRecorder } from '../src/core/playtest.js';
-import { angleDiff } from '../src/core/math.js';
+import { angleDiff, mulberry32, TAU } from '../src/core/math.js';
+import { createDebrisOrbits } from '../src/render/solarObjects.js';
 import { BODIES, BODIES_BY_ID, PROBES, ALL_CODEX, CODEX_BY_ID } from '../src/core/codexData.js';
 import {
   SAVE_KEY,
@@ -41,6 +42,35 @@ function createMemoryStorage() {
     },
   };
 }
+
+test('graphics: defaults existing and new saves to performance mode until high is explicitly selected', () => {
+  const storage = createMemoryStorage();
+  assert.equal(loadSave(storage).settings.quality, 'standard');
+  storage.setItem(SAVE_KEY, JSON.stringify({ settings: { quality: 'high' } }));
+  const save = loadSave(storage);
+  assert.equal(save.settings.quality, 'standard');
+  save.settings.quality = 'high';
+  save.settings.qualitySelected = true;
+  writeSave(save, storage);
+  assert.equal(loadSave(storage).settings.quality, 'high');
+});
+
+test('graphics: scales down on sustained drops and recovers after a longer stable stretch', () => {
+  const budget = createFrameBudget();
+  for (let frame = 0; frame < 35; frame++) {
+    assert.equal(budget.sample(frame === 0 ? 0.4 : 0.016), false);
+  }
+  assert.equal(budget.sample(0.016), false);
+  assert.equal(budget.scale, 1);
+  for (let frame = 0; frame < 35; frame++) assert.equal(budget.sample(0.028), false);
+  assert.equal(budget.sample(0.028), true);
+  assert.equal(budget.scale, 0.85);
+  for (let frame = 0; frame < 179; frame++) assert.equal(budget.sample(0.016), false);
+  assert.equal(budget.sample(0.016), true);
+  assert.equal(budget.scale, 1);
+  for (let frame = 0; frame < 36 * 12; frame++) budget.sample(0.09);
+  assert.equal(budget.scale, 0.5);
+});
 
 test('orbits: deterministic 3D positions, Earth/Saturn moon hierarchies (Titan & Enceladus), and comet ellipse', () => {
   const sun = BODIES_BY_ID.get('sun');
@@ -670,6 +700,63 @@ test('playtest: isolates foreground frame timing and keeps restart and victory a
   assert.deepEqual(report.attempts[0].damage, [{ phase: 2, elapsedSec: 1.7, source: 'heatwave' }]);
   assert.equal(report.attempts[1].outcome, 'victory');
   assert.equal(report.attempts[1].stars, 3);
+});
+
+test('debris: background orbits keep a minimum separation and the sparse prefix spans each track', () => {
+  const saturn = BODIES_BY_ID.get('saturn');
+  const saturnRadii = [0.05, 0.14, 0.23, 0.32, 0.41, 0.49, 0.69, 0.77, 0.86, 0.95]
+    .map((fraction) => saturn.size * (saturn.ring.inner + fraction * (saturn.ring.outer - saturn.ring.inner)));
+  const layouts = [
+    { count: 760, radii: [167, 174, 181, 188, 195], heights: [-6, 0, 6], clearance: 4.4 },
+    { count: 420, radii: [436, 446, 456, 466, 476, 486], heights: [-9, 0, 9], clearance: 6.7 },
+    { count: 540, radii: saturnRadii, heights: [-0.25, 0.25], clearance: 0.38 },
+  ];
+  for (const { count, radii, heights, clearance } of layouts) {
+    const debris = createDebrisOrbits(count, radii, heights, mulberry32(901));
+    assert.equal(debris.length, count);
+    for (const [i, first] of debris.entries()) {
+      for (let j = i + 1; j < debris.length; j++) {
+        const second = debris[j];
+        const trackGap = Math.hypot(first.r - second.r, first.y - second.y);
+        const distance = trackGap || 2 * first.r * Math.abs(Math.sin((first.angle - second.angle) / 2));
+        assert.ok(distance > clearance);
+      }
+    }
+    const sparse = debris.slice(0, Math.ceil(count / 3));
+    for (const r of radii) {
+      for (const y of heights) {
+        const angles = sparse.filter((rock) => rock.r === r && rock.y === y)
+          .map((rock) => (rock.angle + TAU) % TAU).sort((a, b) => a - b);
+        assert.ok(angles.length > 1);
+        for (const [index, angle] of angles.entries()) {
+          const next = angles[index + 1] ?? angles[0] + TAU;
+          assert.ok(next - angle < Math.PI * 0.55, 'Performance mode should cover the whole ring');
+        }
+      }
+    }
+  }
+});
+
+test('debris: collidable rocks and ice have clearance even after later phases activate', () => {
+  const debrisTypes = new Set(['asteroid', 'rock', 'ice_shard']);
+  for (const level of [...LEVELS, EX_LEVEL]) {
+    const hazards = level.hazards.filter((hazard) => debrisTypes.has(hazard.type))
+      .map((hazard) => ({ ...hazard, phaseMin: 0 }));
+    if (hazards.length < 2) continue;
+    const run = createGameSession({ ...level, hazards }, { freeRoam: true });
+    run.start();
+    for (let frame = 0; frame < 6000; frame++) {
+      const rocks = run.hazards;
+      for (const [i, first] of rocks.entries()) {
+        for (let j = i + 1; j < rocks.length; j++) {
+          const second = rocks[j];
+          const gap = Math.hypot(first.x - second.x, first.z - second.z) - first.radius - second.radius;
+          assert.ok(gap >= 0.3, `${first.id} and ${second.id} have ${gap.toFixed(2)} clearance at ${run.elapsedSec.toFixed(2)}s`);
+        }
+      }
+      run.step(0.05, {});
+    }
+  }
 });
 
 test('campaign: an input-driven baseline completes all 12 missions and the EX challenge', () => {

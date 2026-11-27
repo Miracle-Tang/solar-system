@@ -12,10 +12,59 @@ import { createShipMesh } from './shipMesh.js';
 import { createVfxSystem } from './vfx.js';
 import { CinematicFinishShader } from './shaders.js';
 
+const PERFORMANCE_PIXEL_BUDGET = 1280 * 720;
+const PERFORMANCE_SCALES = [1, 0.85, 0.7, 0.6, 0.5];
+const FRAME_SAMPLE_COUNT = 36;
+
+export function createFrameBudget() {
+  let qualityStep = 0;
+  let frames = 0;
+  let slowFrames = 0;
+  let fastFrames = 0;
+  let fastWindows = 0;
+
+  function resetSamples() {
+    frames = 0;
+    slowFrames = 0;
+    fastFrames = 0;
+    fastWindows = 0;
+  }
+
+  return {
+    get scale() {
+      return PERFORMANCE_SCALES[qualityStep];
+    },
+    resetSamples,
+    sample(elapsedSec) {
+      frames++;
+      if (elapsedSec > 0.022) slowFrames++;
+      if (elapsedSec <= 0.019) fastFrames++;
+      if (frames < FRAME_SAMPLE_COUNT) return false;
+
+      const previousStep = qualityStep;
+      if (slowFrames >= FRAME_SAMPLE_COUNT * 2 / 3) {
+        qualityStep = Math.min(qualityStep + 1, PERFORMANCE_SCALES.length - 1);
+      }
+      fastWindows = fastFrames >= FRAME_SAMPLE_COUNT * 0.9 ? fastWindows + 1 : 0;
+      if (fastWindows >= 5) {
+        qualityStep = Math.max(0, qualityStep - 1);
+        fastWindows = 0;
+      }
+
+      frames = 0;
+      slowFrames = 0;
+      fastFrames = 0;
+      return qualityStep !== previousStep;
+    },
+  };
+}
+
 function createUnsupportedFallback() {
   return {
     supported: false,
     resize() {},
+    adaptResolution() {},
+    resetFrameBudget() {},
     setQuality() {},
     setReducedMotion() {},
     setCameraMode() {},
@@ -68,7 +117,7 @@ export function projectViewPoint(point, camera, width, height) {
  * dynamic camera modes ('title' | 'briefing' | 'chase' | 'tactical'),
  * 3D solar system sync, gameplay session props, spacecraft & VFX, and strict M4 thermal hygiene.
  */
-export function createSceneManager(canvas, { quality = 'high', reducedMotion = false } = {}) {
+export function createSceneManager(canvas, { quality = 'standard', reducedMotion = false } = {}) {
   if (!canvas) {
     return createUnsupportedFallback();
   }
@@ -77,7 +126,7 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   try {
     renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: false,
       powerPreference: 'high-performance',
       alpha: false,
     });
@@ -89,10 +138,10 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   let isReducedMotion = Boolean(reducedMotion);
   let width = Math.max(1, canvas.clientWidth || window.innerWidth || 1280);
   let height = Math.max(1, canvas.clientHeight || window.innerHeight || 800);
-  let dpr = Math.min(window.devicePixelRatio || 1, currentQuality === 'standard' ? 1.25 : 2);
+  const frameBudget = createFrameBudget();
+  let dpr = getPlaybackDpr();
 
-  renderer.setPixelRatio(dpr);
-  renderer.setSize(width, height, false);
+  renderer.setDrawingBufferSize(width, height, dpr);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
@@ -314,18 +363,21 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   }
 
   // Initialize solar system to an iconic default formation right away
-  solarSystem.update(0, 0, null, null, isReducedMotion);
+  solarSystem.update(0, 0, null, null, isReducedMotion, currentQuality === 'standard');
 
-  function resize() {
-    width = Math.max(1, canvas.clientWidth || window.innerWidth || 1280);
-    height = Math.max(1, canvas.clientHeight || window.innerHeight || 800);
-    dpr = Math.min(window.devicePixelRatio || 1, currentQuality === 'standard' ? 1.25 : 2);
+  function getPhotoDpr() {
+    return Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(3840 * 2160 / (width * height)));
+  }
 
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+  function getPlaybackDpr() {
+    if (currentQuality === 'high') return getPhotoDpr();
+    const cappedDpr = Math.min(window.devicePixelRatio || 1, 1, Math.sqrt(PERFORMANCE_PIXEL_BUDGET / (width * height)));
+    return cappedDpr * frameBudget.scale;
+  }
 
-    renderer.setPixelRatio(dpr);
-    renderer.setSize(width, height, false);
+  function updateDrawBuffer() {
+    dpr = getPlaybackDpr();
+    renderer.setDrawingBufferSize(width, height, dpr);
 
     if (composer) {
       composer.setPixelRatio(dpr);
@@ -333,6 +385,19 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
     }
     solarSystem.setPixelRatio(dpr);
     vfx.setPixelRatio(dpr);
+  }
+
+  function resize() {
+    width = Math.max(1, canvas.clientWidth || window.innerWidth || 1280);
+    height = Math.max(1, canvas.clientHeight || window.innerHeight || 800);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    frameBudget.resetSamples();
+    updateDrawBuffer();
+  }
+
+  function adaptResolution(elapsedSec) {
+    if (currentQuality === 'standard' && frameBudget.sample(elapsedSec)) updateDrawBuffer();
   }
 
   function setQuality(q) {
@@ -465,7 +530,8 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       lastGravityInfo,
       isReducedMotion,
       currentQuality === 'standard',
-      camera.position
+      camera.position,
+      session.freeRoamOrbitOnly ? null : ship
     );
 
     if (cameraMode === 'briefing') {
@@ -689,8 +755,15 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   }
 
   function captureWallpaperDataUrl(cinema = false) {
-    drawFrame();
+    const exportDpr = getPhotoDpr();
+    const resizeForExport = exportDpr !== dpr;
+    if (resizeForExport) {
+      renderer.setDrawingBufferSize(width, height, exportDpr);
+      solarSystem.setPixelRatio(exportDpr);
+      vfx.setPixelRatio(exportDpr);
+    }
     try {
+      drawFrame();
       if (!cinema) return canvas.toDataURL('image/png');
       const frame = getWallpaperFrame(canvas.width, canvas.height, cinema);
       const image = document.createElement('canvas');
@@ -702,6 +775,8 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
       return image.toDataURL('image/png');
     } catch {
       return null;
+    } finally {
+      if (resizeForExport) updateDrawBuffer();
     }
   }
 
@@ -728,6 +803,8 @@ export function createSceneManager(canvas, { quality = 'high', reducedMotion = f
   return {
     supported: true,
     resize,
+    adaptResolution,
+    resetFrameBudget: frameBudget.resetSamples,
     setQuality,
     setReducedMotion,
     setCameraMode,

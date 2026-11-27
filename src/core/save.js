@@ -34,7 +34,8 @@ const TWELVE_STAGE_CAMPAIGN = [
 export const DEFAULT_SETTINGS = {
   sound: true,
   volume: 0.7,
-  quality: 'high',
+  quality: 'standard',
+  qualitySelected: false,
   reducedMotion: false,
   unlockAll: false,
   showGhost: true,
@@ -127,7 +128,8 @@ function normalizeSave(raw, { legacy = false } = {}) {
     base.settings = {
       sound: typeof s.sound === 'boolean' ? s.sound : DEFAULT_SETTINGS.sound,
       volume: Number.isFinite(s.volume) ? Math.max(0, Math.min(1, s.volume)) : DEFAULT_SETTINGS.volume,
-      quality: s.quality === 'standard' ? 'standard' : 'high',
+      quality: s.quality === 'high' && s.qualitySelected === true ? 'high' : DEFAULT_SETTINGS.quality,
+      qualitySelected: s.qualitySelected === true,
       reducedMotion:
         typeof s.reducedMotion === 'boolean' ? s.reducedMotion : DEFAULT_SETTINGS.reducedMotion,
       unlockAll: typeof s.unlockAll === 'boolean' ? s.unlockAll : DEFAULT_SETTINGS.unlockAll,

@@ -405,8 +405,12 @@ async function checkMigratedSaveAndRenderer(browser, pageErrors) {
       const { width, framebufferCount } = await page.evaluate(() => ({
         width: document.querySelector('#stage').width, framebufferCount: window.liveFramebuffers,
       }));
-      assert.equal(width, quality === 'standard' ? 960 : 1536);
-      if (quality === 'standard') standardCounts.push(framebufferCount);
+      if (quality === 'standard') {
+        assert.ok(width >= 384 && width <= 768, `Performance mode should keep the backing width within budget, got ${width}`);
+        standardCounts.push(framebufferCount);
+      } else {
+        assert.equal(width, 1536);
+      }
     }
     assert.ok(standardCounts.every((count) => count === standardCounts[0]), `Framebuffer count grew: ${standardCounts}`);
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -640,6 +644,7 @@ async function run() {
     ]);
     const png = fs.readFileSync(await download.path());
     assert.equal(png.toString('ascii', 1, 4), 'PNG');
+    assert.ok(await page.locator('#stage').evaluate((canvas) => canvas.width < 1280), 'Performance mode uses a smaller live buffer');
     assert.equal(png.readUInt32BE(16), 1280);
     assert.equal(png.readUInt32BE(20), Math.round(1280 / 2.39));
     await saveShot(page, '20_photo_mode.png');

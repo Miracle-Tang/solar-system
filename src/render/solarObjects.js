@@ -22,6 +22,23 @@ const KUIPER_BELT_COUNT = 420;
 const SATURN_PEBBLE_COUNT = 540;
 const EAGER_TEXTURE_BODIES = new Set(['earth', 'moon', 'saturn']);
 
+// Fill each ring in three passes so the performance-mode prefix still spans the full belt.
+export function createDebrisOrbits(count, radii, heights, rng) {
+  const tracks = radii.flatMap((r) => heights.map((y) => ({ r, y, phase: rng() * TAU })));
+  const slots = Math.ceil(count / tracks.length);
+  const spacing = TAU / slots;
+  const orbits = [];
+  for (let pass = 0; pass < 3; pass++) {
+    for (let slot = pass; slot < slots; slot += 3) {
+      for (const { r, y, phase } of tracks) {
+        if (orbits.length === count) return orbits;
+        orbits.push({ r, y, angle: phase + (slot + (rng() - 0.5) * 0.44) * spacing });
+      }
+    }
+  }
+  return orbits;
+}
+
 const PLANET_SHADER_CONFIGS = {
   mercury: { rimColor: 0xffd29a, rimIntensity: 0.18, rimPower: 3.6, bumpScale: 0.24, roughness: 0.9, specularStrength: 0.04 },
   venus: { rimColor: 0xffd47a, rimIntensity: 0.56, rimPower: 2.5, bumpScale: 0.1, roughness: 0.72, diffuseWrap: 0.22, terminatorStrength: 0.14 },
@@ -481,17 +498,15 @@ export function createSolarSystem(scene) {
         const pebbleMesh = new THREE.InstancedMesh(pebbleGeo, pebbleMat, SATURN_PEBBLE_COUNT);
         pebbleMesh.frustumCulled = false;
         const rng = mulberry32(6606);
-        const pebbleData = [];
-        for (let i = 0; i < SATURN_PEBBLE_COUNT; i++) {
-          let frac = rng();
-          if (frac > 0.54 && frac < 0.64) frac = rng() < 0.5 ? 0.38 + rng() * 0.14 : 0.66 + rng() * 0.24;
-          const r = innerR + frac * (outerR - innerR);
-          const angle = rng() * TAU;
-          const speed = 0.08 + (1 - frac) * 0.12;
-          const scale = 0.55 + rng() * 1.15;
-          const yOff = (rng() - 0.5) * 0.26;
-          pebbleData.push({ r, angle, speed, scale, yOff, rot: rng() * TAU });
-        }
+        const pebbleRadii = [0.05, 0.14, 0.23, 0.32, 0.41, 0.49, 0.69, 0.77, 0.86, 0.95]
+          .map((fraction) => innerR + fraction * (outerR - innerR));
+        const pebbleData = createDebrisOrbits(SATURN_PEBBLE_COUNT, pebbleRadii, [-0.25, 0.25], rng)
+          .map(({ r, y, angle }) => ({
+            r, y, angle,
+            speed: 0.08 + ((outerR - r) / (outerR - innerR)) * 0.12,
+            scale: 0.55 + rng() * 1.15,
+            rot: rng() * TAU,
+          }));
         tiltGroup.add(pebbleMesh);
         saturnPebbles = { mesh: pebbleMesh, data: pebbleData };
       }
@@ -538,7 +553,7 @@ export function createSolarSystem(scene) {
     }
   }
 
-  // 4. Main Asteroid Belt (760 tumbling InstancedMesh rocks between Mars r=144 and Jupiter r=215)
+  // 4. Main asteroid belt
   const beltRockGeo = createIrregularRockGeometry(0.68, 0, 4401, 0.35);
   const beltRockMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -548,12 +563,10 @@ export function createSolarSystem(scene) {
   const beltMesh = new THREE.InstancedMesh(beltRockGeo, beltRockMat, ASTEROID_BELT_COUNT);
   beltMesh.frustumCulled = false;
   const beltRng = mulberry32(4409);
+  const beltOrbits = createDebrisOrbits(ASTEROID_BELT_COUNT, [167, 174, 181, 188, 195], [-6, 0, 6], beltRng);
   const beltData = [];
   const tmpColor = new THREE.Color();
-  for (let i = 0; i < ASTEROID_BELT_COUNT; i++) {
-    const r = 165 + beltRng() * 34;
-    const angle = beltRng() * TAU;
-    const y = (beltRng() - 0.5) * 11.5 * (1 - Math.abs(r - 182) / 24);
+  for (const [i, { r, y, angle }] of beltOrbits.entries()) {
     const sx = 0.42 + Math.pow(beltRng(), 2.2) * 1.6;
     const sy = sx * (0.65 + beltRng() * 0.5);
     const sz = sx * (0.65 + beltRng() * 0.5);
@@ -585,11 +598,9 @@ export function createSolarSystem(scene) {
   const kuiperMesh = new THREE.InstancedMesh(kuiperGeo, kuiperMat, KUIPER_BELT_COUNT);
   kuiperMesh.frustumCulled = false;
   const kuiperRng = mulberry32(11083);
+  const kuiperOrbits = createDebrisOrbits(KUIPER_BELT_COUNT, [436, 446, 456, 466, 476, 486], [-9, 0, 9], kuiperRng);
   const kuiperData = [];
-  for (let i = 0; i < KUIPER_BELT_COUNT; i++) {
-    const r = 434 + kuiperRng() * 54;
-    const angle = kuiperRng() * TAU;
-    const y = (kuiperRng() - 0.5) * 18.0;
+  for (const [i, { r, y, angle }] of kuiperOrbits.entries()) {
     const sx = 0.55 + Math.pow(kuiperRng(), 1.9) * 2.1;
     const sy = sx * (0.62 + kuiperRng() * 0.52);
     const sz = sx * (0.62 + kuiperRng() * 0.52);
@@ -664,11 +675,21 @@ export function createSolarSystem(scene) {
   let animTime = 0;
   let lastSimTime = null;
   let initializedInstances = false;
+  let previousStandardQuality = null;
   let lastSaturnPebbleUpdate = -Infinity;
   let lastBeltUpdate = -Infinity;
   let lastKuiperUpdate = -Infinity;
   let lastTextureUpdate = -Infinity;
   let lastOrbitOpacity = 1;
+
+  function syncRingShipClearance(material, body, position, ship) {
+    if (!material) return;
+    const nearRing = Boolean(ship) &&
+      Math.hypot(ship.x - position.x, (ship.y || 0) - (position.y || 0), ship.z - position.z)
+        <= body.size * body.ring.outer + 6;
+    material.uniforms.uClearAroundShip.value = nearRing;
+    if (nearRing) material.uniforms.uShipPosition.value.set(ship.x, ship.y || 0, ship.z);
+  }
 
   function update(
     simTimeSec,
@@ -677,14 +698,15 @@ export function createSolarSystem(scene) {
     gravityInfo = null,
     reducedMotion = false,
     standardQuality = false,
-    cameraPos = null
+    cameraPos = null,
+    ship = null
   ) {
     animTime += dt;
     const jumped = lastSimTime === null || Math.abs(simTimeSec - lastSimTime) > 8;
     lastSimTime = simTimeSec;
 
-    // Fill in distant bodies while browsing without blocking a frame.
-    if (!bodiesSnapshot && pendingTextureIds.length && !jumped && animTime - lastTextureUpdate >= 0.18) {
+    // Performance mode loads textures when the corresponding body is selected.
+    if (!standardQuality && !bodiesSnapshot && pendingTextureIds.length && !jumped && animTime - lastTextureUpdate >= 0.18) {
       lastTextureUpdate = animTime;
       hydrateBody(pendingTextureIds.shift());
     }
@@ -755,12 +777,14 @@ export function createSolarSystem(scene) {
       if (id === 'saturn') {
         if (saturnRingMat) {
           saturnRingMat.uniforms.uPlanetCenter.value.set(pos.x, pos.y || 0, pos.z);
+          syncRingShipClearance(saturnRingMat, entry.body, pos, ship);
         }
         if (entry.spinMesh?.material?.uniforms?.uPlanetCenter) {
           entry.spinMesh.material.uniforms.uPlanetCenter.value.set(pos.x, pos.y || 0, pos.z);
         }
       } else if (id === 'uranus' && uranusRingMat) {
         uranusRingMat.uniforms.uPlanetCenter.value.set(pos.x, pos.y || 0, pos.z);
+        syncRingShipClearance(uranusRingMat, entry.body, pos, ship);
       }
 
       // Fade gravity-well rings when spacecraft approaches this body
@@ -779,8 +803,18 @@ export function createSolarSystem(scene) {
       }
     }
 
-    const forceInstances = !initializedInstances || jumped;
+    const qualityChanged = previousStandardQuality !== standardQuality;
+    const forceInstances = !initializedInstances || jumped || qualityChanged;
     initializedInstances = true;
+    if (qualityChanged) {
+      previousStandardQuality = standardQuality;
+      skyMat.uniforms.uPerformanceMode.value = standardQuality;
+      if (saturnPebbles) {
+        saturnPebbles.mesh.count = standardQuality ? Math.ceil(saturnPebbles.data.length / 3) : saturnPebbles.data.length;
+      }
+      beltMesh.count = standardQuality ? Math.ceil(beltData.length / 3) : beltData.length;
+      kuiperMesh.count = standardQuality ? Math.ceil(kuiperData.length / 3) : kuiperData.length;
+    }
     const camR = cameraPos ? Math.hypot(cameraPos.x, cameraPos.z) : 0;
 
     // Update InstancedMesh Saturn ring ice pebbles (only when near Saturn or jumped)
@@ -789,14 +823,14 @@ export function createSolarSystem(scene) {
       const satDist = cameraPos && satPos
         ? Math.hypot(cameraPos.x - satPos.x, (cameraPos.y || 0) - (satPos.y || 0), cameraPos.z - satPos.z)
         : 0;
-      const pebbleInterval = standardQuality ? 1 / 30 : 0;
+      const pebbleInterval = standardQuality ? 1 / 15 : 0;
       if (forceInstances || ((!cameraPos || satDist < 220) && animTime - lastSaturnPebbleUpdate >= pebbleInterval - 0.001)) {
         lastSaturnPebbleUpdate = animTime;
         const { mesh, data } = saturnPebbles;
-        for (let i = 0; i < data.length; i++) {
+        for (let i = 0; i < mesh.count; i++) {
           const p = data[i];
           const a = p.angle + animTime * p.speed;
-          dummy.position.set(Math.cos(a) * p.r, p.yOff, Math.sin(a) * p.r);
+          dummy.position.set(Math.cos(a) * p.r, p.y, Math.sin(a) * p.r);
           dummy.rotation.set(p.rot + animTime * 0.4, a, p.rot * 0.7);
           dummy.scale.setScalar(p.scale);
           dummy.updateMatrix();
@@ -807,10 +841,10 @@ export function createSolarSystem(scene) {
     }
 
     // Update InstancedMesh Main Asteroid Belt (30 Hz near belt, 10 Hz when far)
-    const beltInterval = cameraPos && (camR < 95 || camR > 290) ? 1 / 10 : 1 / 30;
+    const beltInterval = cameraPos && (camR < 95 || camR > 290) ? 1 / 10 : 1 / (standardQuality ? 15 : 30);
     if (forceInstances || animTime - lastBeltUpdate >= beltInterval - 0.001) {
       lastBeltUpdate = animTime;
-      for (let i = 0; i < beltData.length; i++) {
+      for (let i = 0; i < beltMesh.count; i++) {
         const a = beltData[i];
         const ang = a.angle + simTimeSec * a.orbitSpeed * 0.28;
         dummy.position.set(Math.cos(ang) * a.r, a.y, Math.sin(ang) * a.r);
@@ -823,10 +857,10 @@ export function createSolarSystem(scene) {
     }
 
     // Update InstancedMesh Outer Icy Kuiper Belt (only when outer frontier is in range or jumped)
-    const kuiperInterval = standardQuality ? 1 / 15 : 1 / 20;
+    const kuiperInterval = standardQuality ? 1 / 10 : 1 / 20;
     if (forceInstances || ((!cameraPos || camR > 250) && animTime - lastKuiperUpdate >= kuiperInterval - 0.001)) {
       lastKuiperUpdate = animTime;
-      for (let i = 0; i < kuiperData.length; i++) {
+      for (let i = 0; i < kuiperMesh.count; i++) {
         const k = kuiperData[i];
         const ang = k.angle + simTimeSec * k.orbitSpeed * 0.25;
         dummy.position.set(Math.cos(ang) * k.r, k.y, Math.sin(ang) * k.r);

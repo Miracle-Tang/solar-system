@@ -51,6 +51,7 @@ function initApp() {
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   const reducedMotionEnabled = () => save.settings.reducedMotion || motionPreference.matches;
   document.body.classList.toggle('reduced-motion', reducedMotionEnabled());
+  document.body.classList.toggle('performance-mode', save.settings.quality === 'standard');
 
   const sound = createSoundEngine();
   sound.setEnabled(save.settings.sound);
@@ -164,6 +165,7 @@ function initApp() {
     },
     onUpdateSetting(key, val) {
       save.settings[key] = val;
+      if (key === 'quality') save.settings.qualitySelected = true;
       writeSave(save);
       if (key === 'sound') {
         sound.setEnabled(Boolean(val));
@@ -171,6 +173,7 @@ function initApp() {
       } else if (key === 'volume') {
         sound.setVolume(val);
       } else if (key === 'quality') {
+        document.body.classList.toggle('performance-mode', val === 'standard');
         scene.setQuality(val);
         requestFrame();
       } else if (key === 'reducedMotion') {
@@ -183,6 +186,7 @@ function initApp() {
       save = resetSave();
       sound.setEnabled(save.settings.sound);
       sound.setVolume(save.settings.volume);
+      document.body.classList.toggle('performance-mode', save.settings.quality === 'standard');
       scene.setQuality(save.settings.quality);
       scene.setShipSkin(save.hangar?.skin || 'solaris');
       syncReducedMotion();
@@ -751,7 +755,8 @@ function initApp() {
   function syncPhotoFrame() {
     photoFrameEl.hidden = !photoCinema;
     if (!photoCinema) return;
-    const { width, height } = canvas;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
     const frame = getWallpaperFrame(width, height, true);
     const left = 100 * frame.x / width;
     const top = 100 * frame.y / height;
@@ -1263,6 +1268,9 @@ function initApp() {
 
     const elapsed = lastFrameTime ? Math.max(0, (now - lastFrameTime) / 1000) : FLIGHT_STEP_SEC;
     const dt = Math.min(0.05, elapsed);
+    if (lastFrameTime && !photoMode && !modals.isOpen() && !isSceneFrozen()) {
+      scene.adaptResolution(elapsed);
+    }
     lastFrameTime = now;
 
     let flightSnapshot = null;
@@ -1327,6 +1335,7 @@ function initApp() {
 
   function startLoop() {
     lastFrameTime = 0;
+    scene.resetFrameBudget();
     playtest.resetFrameClock();
     requestFrame();
   }
