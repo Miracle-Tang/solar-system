@@ -285,9 +285,12 @@ export function createHud(callbacks = {}) {
     }
 
     entry.timer = setTimeout(() => {
+      if (entry.anim) {
+        entry.anim.cancel();
+        entry.anim = null;
+      }
       entry.el.hidden = true;
       entry.timer = null;
-      entry.anim = null;
     }, 960);
   }
 
@@ -408,6 +411,19 @@ export function createHud(callbacks = {}) {
     if (!visible) {
       clearPointers();
       clearCallouts();
+      if (bannerTimer) {
+        clearTimeout(bannerTimer);
+        bannerTimer = null;
+      }
+      if (bannerAnim) {
+        bannerAnim.cancel();
+        bannerAnim = null;
+      }
+      if (deniedTimer) {
+        clearTimeout(deniedTimer);
+        deniedTimer = null;
+      }
+      energyTrackEl?.classList.remove('is-denied');
       if (phaseBannerEl) phaseBannerEl.hidden = true;
       if (scanPromptEl) scanPromptEl.hidden = true;
       if (flightStateEl) flightStateEl.hidden = true;
@@ -489,7 +505,7 @@ export function createHud(callbacks = {}) {
   }
 
   function drawMiniRadar(snapshot) {
-    if (!radarCtx || !radarCanvas) return;
+    if (!radarCtx || !radarCanvas || radarCanvas.offsetParent === null) return;
     const now = performance.now();
     if (lastRadarDrawMs > 0 && now - lastRadarDrawMs < 33) return;
     lastRadarDrawMs = now;
@@ -813,7 +829,7 @@ export function createHud(callbacks = {}) {
     const level = snapshot.level;
     if (level && level.id !== lastStageId) {
       lastStageId = level.id;
-      if (stageBadgeEl) stageBadgeEl.textContent = String(level.id).padStart(2, '0');
+      if (stageBadgeEl) stageBadgeEl.textContent = level.code || String(level.id).padStart(2, '0');
       if (stageNameEl) stageNameEl.textContent = level.title || level.name || '';
       if (recTimeEl) {
         recTimeEl.textContent = `/ ${formatShortTime(snapshot.recommendedTimeSec ?? level.recommendedTimeSec)}`;
@@ -1071,24 +1087,28 @@ export function createHud(callbacks = {}) {
       }
     }
 
-    // Relic status indicator
+    // Relic status indicator (hidden on stages without a hidden probe such as EX)
     if (relicPillEl && relicTextEl) {
-      let relicKey = 'far';
-      if (snapshot.probeFound) {
-        relicKey = 'found';
-      } else {
-        const pCoords = readCoords(snapshot.probePos);
-        const dist = pCoords
-          ? Math.hypot(pCoords.x - (Number(ship.x) || 0), pCoords.z - (Number(ship.z) || 0))
-          : Infinity;
-        if (dist < 85) relicKey = 'near';
-      }
-      if (relicKey !== lastRelicKey) {
-        lastRelicKey = relicKey;
-        relicPillEl.classList.toggle('is-found', relicKey === 'found');
-        relicPillEl.classList.toggle('is-near', relicKey === 'near');
-        relicTextEl.textContent =
-          relicKey === 'found' ? '已解码' : relicKey === 'near' ? '强信号!' : '信号';
+      const hasProbe = Boolean(level?.hiddenProbeId);
+      relicPillEl.hidden = !hasProbe;
+      if (hasProbe) {
+        let relicKey = 'far';
+        if (snapshot.probeFound) {
+          relicKey = 'found';
+        } else {
+          const pCoords = readCoords(snapshot.probePos);
+          const dist = pCoords
+            ? Math.hypot(pCoords.x - (Number(ship.x) || 0), pCoords.z - (Number(ship.z) || 0))
+            : Infinity;
+          if (dist < 85) relicKey = 'near';
+        }
+        if (relicKey !== lastRelicKey) {
+          lastRelicKey = relicKey;
+          relicPillEl.classList.toggle('is-found', relicKey === 'found');
+          relicPillEl.classList.toggle('is-near', relicKey === 'near');
+          relicTextEl.textContent =
+            relicKey === 'found' ? '已解码' : relicKey === 'near' ? '强信号!' : '信号';
+        }
       }
     }
 
@@ -1135,24 +1155,47 @@ export function createHud(callbacks = {}) {
           { duration: 220, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }
         );
         bannerTimer = setTimeout(() => {
+          if (bannerAnim) {
+            bannerAnim.cancel();
+            bannerAnim = null;
+          }
           phaseBannerEl.hidden = true;
           bannerTimer = null;
-          bannerAnim = null;
         }, 220);
       } else {
+        if (bannerAnim) {
+          bannerAnim.cancel();
+          bannerAnim = null;
+        }
         phaseBannerEl.hidden = true;
         bannerTimer = null;
       }
     }, 2400);
   }
 
+  let damageAnim = null;
+
   function showToast(msg) {
     if (!toastEl || !msg) return;
     if (toastTimer) clearTimeout(toastTimer);
     toastEl.textContent = msg;
+    if (typeof toastEl.showPopover === 'function') {
+      try {
+        if (!toastEl.matches(':popover-open')) toastEl.showPopover();
+      } catch {
+        // ignore if unsupported or detached
+      }
+    }
     toastEl.classList.add('is-visible');
     toastTimer = setTimeout(() => {
       toastEl.classList.remove('is-visible');
+      if (typeof toastEl.hidePopover === 'function') {
+        try {
+          if (toastEl.matches(':popover-open')) toastEl.hidePopover();
+        } catch {
+          // ignore
+        }
+      }
       toastTimer = null;
     }, 2400);
   }
@@ -1163,15 +1206,30 @@ export function createHud(callbacks = {}) {
       toastTimer = null;
     }
     toastEl?.classList.remove('is-visible');
+    if (toastEl && typeof toastEl.hidePopover === 'function') {
+      try {
+        if (toastEl.matches(':popover-open')) toastEl.hidePopover();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   function flashDamage() {
     if (!damageVignetteEl) return;
     if (typeof damageVignetteEl.animate === 'function') {
-      damageVignetteEl.animate(
+      if (damageAnim) {
+        damageAnim.cancel();
+        damageAnim = null;
+      }
+      const anim = damageVignetteEl.animate(
         [{ opacity: 0.92 }, { opacity: 0.52, offset: 0.4 }, { opacity: 0 }],
-        { duration: 480, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
+        { duration: 480, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
       );
+      damageAnim = anim;
+      anim.onfinish = () => {
+        if (damageAnim === anim) damageAnim = null;
+      };
     } else {
       damageVignetteEl.classList.remove('is-flashing');
       void damageVignetteEl.offsetWidth;

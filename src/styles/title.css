@@ -1,0 +1,158 @@
+/* ==========================================================================
+   1. Title Screen — Airy, Celestial, Left-Anchored
+   ========================================================================== */
+
+.screen-title {
+  align-items: center;
+  justify-content: flex-start;
+  padding: clamp(20px, 5vw, 72px);
+  pointer-events: none;
+  background: linear-gradient(
+    98deg,
+    rgba(4, 6, 15, 0.78) 0%,
+    rgba(4, 6, 15, 0.44) 38%,
+    rgba(4, 6, 15, 0.04) 72%,
+    transparent 100%
+  );
+}
+
+.title-layout {
+  width: 100%;
+  max-width: 468px;
+  pointer-events: auto;
+}
+
+.title-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.title-emblem {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.title-version-tag {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  color: var(--gold);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 212, 138, 0.09);
+  border: 1px solid rgba(255, 212, 138, 0.24);
+}
+
+.title-wordmark {
+  margin: 0;
+  font-size: clamp(44px, 6.2vw, 68px);
+  font-weight: 750;
+  line-height: 0.98;
+  letter-spacing: 0.16em;
+  background: linear-gradient(178deg, #ffffff 12%, #ffe8bf 56%, #d6a45b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 8px 28px rgba(255, 212, 138, 0.22));
+}
+
+.title-subtitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.26em;
+  color: var(--cyan);
+  text-shadow: 0 0 18px rgba(103, 232, 249, 0.34);
+}
+
+.title-lead {
+  margin: 2px 0 6px;
+  max-width: 42ch;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.title-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+#titleStartBtn {
+  width: 100%;
+  justify-content: space-between;
+  padding: 15px 20px;
+}
+
+#titleStartBtn .btn-label {
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+#titleStartBtn .btn-sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(22, 16, 4, 0.76);
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.title-secondary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.title-secondary-grid .btn {
+  padding: 10px 13px;
+  font-size: 13px;
+}
+
+.btn-icon {
+  font-size: 14px;
+  opacity: 0.9;
+}
+
+.title-telemetry-bar {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 10px 15px;
+  border-radius: 13px;
+  background: rgba(8, 13, 30, 0.62);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+}
+
+.telemetry-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.telemetry-label {
+  font-size: 9px;
+  letter-spacing: 0.2em;
+  color: var(--text-muted);
+}
+
+.telemetry-value {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--gold-bright);
+}
+
+.telemetry-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border-subtle);
+}

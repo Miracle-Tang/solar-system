@@ -45,8 +45,8 @@
     </div>
   </div>
 
-  <!-- Floating Status Toast -->
-  <div id="toast" role="status" aria-live="polite"></div>
+  <!-- Floating Status Toast (manual popover so it stays above modal <dialog> top-layer) -->
+  <div id="toast" popover="manual" role="status" aria-live="polite"></div>
 
   <!-- =========================================================
        1. TITLE SCREEN (Airy, Left-Anchored Over Live 3D Cosmos)
@@ -190,7 +190,7 @@
       </div>
     </div>
 
-    <aside id="mapStageShowcase" class="map-showcase-badge glass-panel" aria-hidden="true">
+    <aside id="mapStageShowcase" class="map-showcase-badge glass-panel" aria-label="当前聚焦天体遥测">
       <div class="eyebrow" id="mapShowcaseEyebrow">LIVE 3D TELEMETRY</div>
       <h3 id="mapShowcaseName">地球</h3>
       <p id="mapShowcaseDesc">1.00 AU · 直径 12,742 km</p>
@@ -570,8 +570,8 @@
             <span>高画质启用柔和后期辉光，标准模式进一步降低功耗</span>
           </div>
           <div class="segmented-control" role="radiogroup" aria-label="渲染画质">
-            <button type="button" class="seg-btn active" data-quality="standard">流畅优先（自动）</button>
-            <button type="button" class="seg-btn" data-quality="high">高画质含辉光</button>
+            <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-quality="standard">流畅优先（自动）</button>
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" data-quality="high">高画质含辉光</button>
           </div>
         </div>
 
@@ -615,6 +615,18 @@
           <button type="button" id="exportPlaytest" class="btn btn-glass btn-sm">下载 JSON</button>
         </div>
 
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>航行存档备份与迁移</strong>
+            <span>导出为 JSON 文件或跨浏览器导入已有星级与图鉴进度</span>
+          </div>
+          <div class="save-transfer-actions">
+            <button type="button" id="exportSaveBtn" class="btn btn-glass btn-sm">导出存档</button>
+            <button type="button" id="importSaveBtn" class="btn btn-glass btn-sm">导入存档</button>
+            <input type="file" id="importSaveInput" accept=".json,application/json" hidden>
+          </div>
+        </div>
+
         <div class="setting-danger-zone">
           <div class="setting-info">
             <strong>重置本地航行存档</strong>
@@ -645,7 +657,9 @@
           <div class="help-item"><div class="help-keys"><kbd>Space</kbd></div><div><strong>深空扫描脉冲</strong><p>激活信标、采样点与隐藏历史探测器</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>V</kbd></div><div><strong>双视角切换</strong><p>在近距追踪与高空战术俯瞰间平滑切换</p></div></div>
           <div class="help-item"><div class="help-keys"><kbd>C</kbd></div><div><strong>深空档案</strong><p>随时翻阅已解锁的 NASA 天体与彩蛋</p></div></div>
-          <div class="help-item"><div class="help-keys"><kbd>R</kbd> / <kbd>Esc</kbd></div><div><strong>重开与暂停</strong><p>一键重开当前星域或唤出暂停菜单</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>H</kbd></div><div><strong>壁纸摄影模式</strong><p>自由拖拽环绕、调焦距并导出高清壁纸 PNG</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>M</kbd></div><div><strong>静音切换</strong><p>随时快速开启或静音背景音景与音效</p></div></div>
+          <div class="help-item"><div class="help-keys"><kbd>R</kbd> / <kbd>P</kbd> / <kbd>Esc</kbd></div><div><strong>重开与暂停</strong><p>一键重开当前星域或唤出暂停菜单</p></div></div>
         </div>
 
         <div class="help-tips-banner">
@@ -683,6 +697,7 @@
       <label class="photo-fov-wrap">
         <span>焦距 FOV</span>
         <input type="range" id="photoFovInput" min="28" max="72" step="1" value="45" aria-label="摄影焦距 FOV">
+        <span id="photoFovVal" class="photo-fov-val num">45°</span>
       </label>
 
       <div class="photo-group">
@@ -734,7 +749,10 @@
           <div class="eyebrow">SHIPYARD HANGAR · LIVERY &amp; MODULES</div>
           <h2 id="hangarTitle">领航艇机库 · 涂装与改装</h2>
         </div>
-        <button type="button" class="dialog-close-btn" data-close-dialog aria-label="关闭机库">×</button>
+        <div class="hangar-header-right">
+          <span id="hangarStatsBadge" class="hangar-stats-badge num">★ 0 / 36 · ◆ 0 / 12</span>
+          <button type="button" class="dialog-close-btn" data-close-dialog aria-label="关闭机库">×</button>
+        </div>
       </header>
 
       <div class="hangar-body">

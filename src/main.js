@@ -1,5 +1,6 @@
 import { BODIES, BODIES_BY_ID, CODEX_BY_ID } from './core/codexData.js';
 import { computeStardustPoints } from './core/format.js';
+import { getModuleModifiers } from './core/hangarData.js';
 import {
   loadSave,
   getLevelRecord,
@@ -7,6 +8,8 @@ import {
   recordLevelResult,
   unlockCodexIds,
   resetSave,
+  serializeSaveForExport,
+  parseImportedSave,
 } from './core/save.js';
 import { createSoundEngine } from './audio/soundEngine.js';
 import { LEVELS, EX_LEVEL, getLevelById } from './game/levels.js';
@@ -15,6 +18,8 @@ import { createSceneManager, getWallpaperFrame } from './render/sceneManager.js'
 import { createMenus } from './ui/menus.js';
 import { createHud } from './ui/hud.js';
 import { createCodexAndModals } from './ui/codexModal.js';
+import { createPhotoOverlay } from './ui/photoOverlay.js';
+import { createObservatoryOverlay } from './ui/observatoryOverlay.js';
 import { createPlaytestRecorder } from './core/playtest.js';
 
 const FLIGHT_STEP_SEC = 0.016;
@@ -22,15 +27,9 @@ const MAX_CATCHUP_SEC = FLIGHT_STEP_SEC * 8;
 const HAZARD_WARNINGS = {
   heatwave: '热浪即将扩张 · 留出穿越空间',
   plume: '冰泉即将喷发 · 先绕开预警环',
+  plume_io: '硫磺火山即将喷发 · 先绕开预警环',
   solar_flare: '太阳喷发预警 · 离开亮起的扇区',
 };
-
-function getModuleModifiers(moduleId) {
-  if (moduleId === 'scanner') return { scanRadiusScale: 1.2 };
-  if (moduleId === 'magnet') return { magnetRadiusScale: 1.3 };
-  if (moduleId === 'warp') return { energyRegenScale: 1.2 };
-  return {};
-}
 
 function getNextUnfinishedLevel(save) {
   for (const lv of LEVELS) {
@@ -88,11 +87,6 @@ function initApp() {
   let photoPrevFocus = 'earth';
   let photoTimeScale = 0;
   let photoSimOffset = 0;
-  let photoCinema = false;
-  let photoUiHidden = false;
-  let photoDragging = false;
-  let photoLastX = 0;
-  let photoLastY = 0;
 
   // Observatory Free Roam state
   let obsBodyId = 'saturn';
@@ -136,13 +130,15 @@ function initApp() {
 
   motionPreference.addEventListener('change', syncReducedMotion);
 
-  // First gesture unlocks Web Audio cleanly
+  // First valid gesture unlocks Web Audio cleanly and detaches listeners once running
   let audioActivated = false;
   function unlockAudioOnGesture() {
     if (audioActivated) return;
-    audioActivated = true;
-    if (save.settings.sound) {
-      sound.activate();
+    if (!save.settings.sound) return;
+    if (sound.activate()) {
+      audioActivated = true;
+      window.removeEventListener('pointerdown', unlockAudioOnGesture);
+      window.removeEventListener('keydown', unlockAudioOnGesture);
     }
   }
   window.addEventListener('pointerdown', unlockAudioOnGesture, { passive: true });
@@ -184,6 +180,36 @@ function initApp() {
       } else if (key === 'unlockAll') {
         menus.updateSave(save);
       }
+    },
+    onExportSave() {
+      const json = serializeSaveForExport(save);
+      const file = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'solaris-save-backup.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      hud.showToast('航行存档已导出为 JSON');
+      return true;
+    },
+    onImportSave(jsonText) {
+      const imported = parseImportedSave(jsonText);
+      if (!imported) {
+        hud.showToast('存档格式无效，未更改当前进度');
+        return false;
+      }
+      save = writeSave(imported);
+      sound.setEnabled(save.settings.sound);
+      sound.setVolume(save.settings.volume);
+      scene.setQuality(save.settings.quality);
+      scene.setShipSkin(save.hangar?.skin || 'solaris');
+      syncReducedMotion();
+      menus.updateSave(save);
+      modals.updateCodex(save.unlockedCodex);
+      modals.updateHangar(save);
+      hud.showToast('航行存档已成功导入');
+      return true;
     },
     onResetSave() {
       save = resetSave();
@@ -424,7 +450,7 @@ function initApp() {
 
   function enterTitle() {
     if (photoMode) exitPhotoMode(true);
-    setOverlayVisible(observatoryScreenEl, false);
+    observatoryOverlay.hide();
     obsFreePilot = false;
     codexFocusedFromTitle = false;
     pausedByDialog = false;
@@ -439,7 +465,7 @@ function initApp() {
 
   function enterMap() {
     if (photoMode) exitPhotoMode(true);
-    setOverlayVisible(observatoryScreenEl, false);
+    observatoryOverlay.hide();
     obsFreePilot = false;
     codexFocusedFromTitle = false;
     pausedByDialog = false;
@@ -469,7 +495,8 @@ function initApp() {
   }
 
   function handleSessionEvent(type, payload = {}) {
-    if (playtest.enabled && type === 'phase_start' && payload.phaseIndex === 0) {
+    if (!session) return;
+    if (playtest.enabled && type === 'phase_start' && payload.phaseIndex === 0 && !session.isFreeRoam) {
       playtest.start(currentLevel.id, performance.now(), {
         width: canvas.clientWidth,
         height: canvas.clientHeight,
@@ -477,8 +504,9 @@ function initApp() {
         reducedMotion: reducedMotionEnabled(),
       });
     }
-    playtest.event(type, payload, session);
-    if (!session) return;
+    if (!session.isFreeRoam) {
+      playtest.event(type, payload, session);
+    }
 
     if (type === 'phase_start') {
       const label = `阶段 ${(payload.phaseIndex ?? 0) + 1} / ${payload.totalPhases ?? 1}`;
@@ -496,7 +524,11 @@ function initApp() {
     } else if (type === 'dock_tick') {
       sound.playDockTick(payload.progress || 0);
     } else if (type === 'scan') {
-      sound.playScan(Boolean(payload.foundEgg));
+      if (currentLevel?.amberHaze) {
+        sound.playSonarPing();
+      } else {
+        sound.playScan(Boolean(payload.foundEgg));
+      }
       scene.emitVfx('scan', payload);
       if ((payload.hits || 0) === 0 && session?.ship) {
         const ship = session.ship;
@@ -569,7 +601,8 @@ function initApp() {
       hud.showToast('日照过热 · 护盾受损');
     } else if (type === 'hazard_warning') {
       sound.playWarning();
-      hud.showToast(HAZARD_WARNINGS[payload.type]);
+      const warnKey = payload.type === 'plume' && payload.anchorBodyId === 'io' ? 'plume_io' : payload.type;
+      hud.showToast(HAZARD_WARNINGS[warnKey] || HAZARD_WARNINGS[payload.type]);
     } else if (type === 'damage') {
       sound.playDamage();
       scene.emitVfx('damage', payload);
@@ -581,7 +614,8 @@ function initApp() {
       spawnWorldCallout(payload.x, payload.z, '✦ 护盾回充', 'cyan');
       hud.showToast('离子护盾已充能恢复');
     } else if (type === 'objective_complete') {
-      if (payload.kind === 'gate') sound.playObjectiveComplete();
+      if (payload.kind === 'dock') sound.playDockComplete();
+      else if (payload.kind === 'gate') sound.playObjectiveComplete();
       scene.emitVfx('pickup', payload);
       if (payload.label) {
         spawnWorldCallout(payload.x, payload.z, `✓ ${payload.label}`, 'cyan');
@@ -625,6 +659,8 @@ function initApp() {
         .filter(Boolean);
 
       appState = 'result';
+      syncAtmosphereForState();
+      hud.clearToast();
       hud.setVisible(false);
       const campaignCompletedNow = !campaignWasComplete &&
         LEVELS.every((level) => getLevelRecord(save, level)?.completed);
@@ -640,6 +676,8 @@ function initApp() {
         .filter(Boolean);
 
       appState = 'result';
+      syncAtmosphereForState();
+      hud.clearToast();
       hud.setVisible(false);
       menus.showResult({ ...payload, level: currentLevel }, unlockedItems);
     }
@@ -647,7 +685,7 @@ function initApp() {
 
   function openLevelBriefing(levelId) {
     if (photoMode) exitPhotoMode(true);
-    setOverlayVisible(observatoryScreenEl, false);
+    observatoryOverlay.hide();
     obsFreePilot = false;
     codexFocusedFromTitle = false;
     playtest.finish('left-mission', session?.elapsedSec ?? 0);
@@ -713,6 +751,7 @@ function initApp() {
     session.resume();
     appState = 'playing';
     menus.showScreen('none');
+    hud.setVisible(true);
     canvas.focus({ preventScroll: true });
     startLoop();
   }
@@ -787,54 +826,87 @@ function initApp() {
   }
 
   // ---------------- Photo / Wallpaper Mode & Observatory Free Roam ----------------
-  const photoScreenEl = document.getElementById('photoScreen');
-  const photoToolbarEl = document.getElementById('photoToolbar');
-  const photoRevealUiBtn = document.getElementById('photoRevealUiBtn');
-  const photoFrameEl = document.getElementById('photoFrame');
-  const photoFovInput = document.getElementById('photoFovInput');
-  const photoCinemaBtn = document.getElementById('photoCinemaBtn');
-  const photoHideUiBtn = document.getElementById('photoHideUiBtn');
-  const photoResetBtn = document.getElementById('photoResetBtn');
-  const photoSaveBtn = document.getElementById('photoSaveBtn');
-  const photoExitBtn = document.getElementById('photoExitBtn');
-  const photoSpeedButtons = photoScreenEl ? Array.from(photoScreenEl.querySelectorAll('[data-photo-speed]')) : [];
+  const photoOverlay = createPhotoOverlay({
+    canvas,
+    getWallpaperFrame,
+    setOverlayVisible,
+    onClickSound: () => sound.playClick(),
+    onOrbit: (dAz, dEl) => {
+      scene.orbitPhoto(dAz, dEl);
+      requestFrame();
+    },
+    onZoom: (delta) => {
+      scene.zoomPhoto(delta);
+      requestFrame();
+    },
+    onSetFov: (fov) => {
+      scene.setPhotoFov(fov);
+      requestFrame();
+    },
+    onResetView: () => {
+      scene.resetPhotoView();
+      requestFrame();
+    },
+    onSpeedChange: (speed) => {
+      photoTimeScale = speed;
+    },
+    onCapture: (cinema) => {
+      sound.playShutter();
+      const dataUrl = scene.captureWallpaperDataUrl(cinema);
+      if (dataUrl) {
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = `solaris-${photoPrevFocus || 'cosmos'}.png`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        hud.showToast('高清壁纸 PNG 已导出');
+      }
+    },
+    onExit: () => exitPhotoMode(),
+    isActive: () => photoMode,
+  });
 
-  const observatoryScreenEl = document.getElementById('observatoryScreen');
-  const obsBackBtn = document.getElementById('obsBackBtn');
-  const obsBodyTitle = document.getElementById('obsBodyTitle');
-  const obsBodyMeta = document.getElementById('obsBodyMeta');
-  const obsPilotToggleBtn = document.getElementById('obsPilotToggleBtn');
-  const obsPhotoBtn = document.getElementById('obsPhotoBtn');
-  const obsStripEl = document.getElementById('observatoryBodyStrip');
-  const obsSpeedButtons = observatoryScreenEl ? Array.from(observatoryScreenEl.querySelectorAll('[data-obs-speed]')) : [];
+  const observatoryOverlay = createObservatoryOverlay({
+    setOverlayVisible,
+    onClickSound: () => sound.playClick(),
+    onSelectBody: (bodyId) => {
+      obsBodyId = bodyId;
+      if (obsFreePilot && session) {
+        session.snapToBody(bodyId);
+        scene.resetShipEffects?.();
+        scene.setCameraMode('chase', bodyId);
+      } else {
+        scene.setCameraMode('observatory', bodyId);
+      }
+      updateObservatoryInfo();
+      requestFrame();
+    },
+    onSelectSpeed: (speed) => {
+      obsTimeScale = speed;
+      updateObservatoryInfo();
+    },
+    onToggleFreePilot: () => toggleObservatoryFreePilot(),
+    onOpenPhoto: () => enterPhotoMode(),
+    onBack: () => enterTitle(),
+  });
 
   function syncPhotoFrame() {
-    photoFrameEl.hidden = !photoCinema;
-    if (!photoCinema) return;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    const frame = getWallpaperFrame(width, height, true);
-    const left = 100 * frame.x / width;
-    const top = 100 * frame.y / height;
-    const right = 100 * (width - frame.x - frame.width) / width;
-    const bottom = 100 * (height - frame.y - frame.height) / height;
-    photoFrameEl.style.inset = `${top}% ${right}% ${bottom}% ${left}%`;
+    photoOverlay.syncFrame();
   }
 
-  function syncPhotoUi() {
-    if (photoToolbarEl) photoToolbarEl.hidden = photoUiHidden;
-    if (photoRevealUiBtn) photoRevealUiBtn.hidden = !photoUiHidden;
-    syncPhotoFrame();
-    photoCinemaBtn?.setAttribute('aria-pressed', String(photoCinema));
-    photoCinemaBtn?.classList.toggle('active', photoCinema);
-    photoHideUiBtn?.classList.toggle('active', photoUiHidden);
-    photoSpeedButtons.forEach((b) => b.classList.toggle('active', Number(b.dataset.photoSpeed) === photoTimeScale));
+  function updateObservatoryInfo() {
+    observatoryOverlay.updateInfo({
+      bodyId: obsBodyId,
+      timeScale: obsTimeScale,
+      freePilot: obsFreePilot,
+    });
   }
 
   function enterPhotoMode() {
     if (photoMode || modals.isOpen()) return;
     photoPrevState = appState;
-    if (appState === 'playing' && session) {
+    if ((appState === 'playing' || (appState === 'observatory' && obsFreePilot)) && session) {
       session.pause();
       sound.setThrust(0);
       clearFlightInput();
@@ -843,31 +915,27 @@ function initApp() {
       ? obsBodyId
       : session?.level?.focusBodyId || obsReturnFocus || 'earth';
     photoMode = true;
-    photoUiHidden = false;
     photoTimeScale = 0;
     photoSimOffset = 0;
-    if (photoFovInput) photoFovInput.value = '45';
-    scene.resetPhotoView();
     scene.setCameraMode('photo', photoPrevFocus);
 
     menus.showScreen('none');
     hud.setVisible(false);
-    setOverlayVisible(observatoryScreenEl, false);
-    setOverlayVisible(photoScreenEl, true);
-    syncPhotoUi();
+    observatoryOverlay.hide();
+    photoOverlay.show();
     startLoop();
   }
 
   function exitPhotoMode(silent = false) {
     if (!photoMode) return;
     photoMode = false;
-    photoDragging = false;
     photoSimOffset = 0;
-    setOverlayVisible(photoScreenEl, false);
+    photoOverlay.hide();
     if (silent) return;
 
     if (photoPrevState === 'observatory') {
-      setOverlayVisible(observatoryScreenEl, true);
+      if (obsFreePilot && session) session.resume();
+      observatoryOverlay.show();
       scene.setCameraMode(obsFreePilot && session ? 'chase' : 'observatory', obsBodyId);
     } else if (photoPrevState === 'playing' && session) {
       session.resume();
@@ -890,133 +958,6 @@ function initApp() {
     startLoop();
   }
 
-  photoSpeedButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      sound.playClick();
-      photoTimeScale = Number(btn.dataset.photoSpeed) || 0;
-      syncPhotoUi();
-    });
-  });
-
-  photoFovInput?.addEventListener('input', () => {
-    scene.setPhotoFov(Number(photoFovInput.value) || 45);
-    requestFrame();
-  });
-
-  photoCinemaBtn?.addEventListener('click', () => {
-    sound.playClick();
-    photoCinema = !photoCinema;
-    syncPhotoUi();
-  });
-
-  photoHideUiBtn?.addEventListener('click', () => {
-    sound.playClick();
-    photoUiHidden = true;
-    syncPhotoUi();
-  });
-
-  photoRevealUiBtn?.addEventListener('click', () => {
-    sound.playClick();
-    photoUiHidden = false;
-    syncPhotoUi();
-  });
-
-  photoResetBtn?.addEventListener('click', () => {
-    sound.playClick();
-    if (photoFovInput) photoFovInput.value = '45';
-    scene.resetPhotoView();
-    requestFrame();
-  });
-
-  photoSaveBtn?.addEventListener('click', () => {
-    sound.playShutter();
-    const dataUrl = scene.captureWallpaperDataUrl(photoCinema);
-    if (dataUrl) {
-      const link = document.createElement('a');
-      link.href = dataUrl;
-      link.download = `solaris-${photoPrevFocus || 'cosmos'}.png`;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      hud.showToast('高清壁纸 PNG 已导出');
-    }
-  });
-
-  photoExitBtn?.addEventListener('click', () => {
-    sound.playClick();
-    exitPhotoMode();
-  });
-
-  canvas.addEventListener('pointerdown', (e) => {
-    if (!photoMode) return;
-    photoDragging = true;
-    photoLastX = e.clientX;
-    photoLastY = e.clientY;
-    canvas.setPointerCapture?.(e.pointerId);
-  });
-
-  canvas.addEventListener('pointermove', (e) => {
-    if (!photoMode || !photoDragging) return;
-    const dx = e.clientX - photoLastX;
-    const dy = e.clientY - photoLastY;
-    photoLastX = e.clientX;
-    photoLastY = e.clientY;
-    scene.orbitPhoto(-dx * 0.006, dy * 0.005);
-    requestFrame();
-  });
-
-  const endPhotoDrag = () => {
-    photoDragging = false;
-  };
-  canvas.addEventListener('pointerup', endPhotoDrag);
-  canvas.addEventListener('pointercancel', endPhotoDrag);
-  canvas.addEventListener('wheel', (e) => {
-    if (!photoMode) return;
-    e.preventDefault();
-    scene.zoomPhoto(e.deltaY * 0.012);
-    requestFrame();
-  }, { passive: false });
-
-  function updateObservatoryInfo() {
-    const body = BODIES_BY_ID.get(obsBodyId) || BODIES[0];
-    if (obsBodyTitle && body) obsBodyTitle.textContent = `${body.name} · ${body.en || ''}`;
-    if (obsBodyMeta && body) {
-      obsBodyMeta.textContent = [body.dist, body.dia ? `直径 ${body.dia}` : '', body.type]
-        .filter(Boolean)
-        .join(' · ');
-    }
-    obsStripEl?.querySelectorAll('.obs-body-chip').forEach((chip) => {
-      chip.classList.toggle('active', chip.dataset.bodyId === obsBodyId);
-    });
-    if (obsPilotToggleBtn) {
-      obsPilotToggleBtn.textContent = obsFreePilot ? '切换：行星伴飞视角' : '切换：自由驾驶';
-    }
-    obsSpeedButtons.forEach((b) => b.classList.toggle('active', Number(b.dataset.obsSpeed) === obsTimeScale));
-  }
-
-  if (obsStripEl && !obsStripEl.childElementCount) {
-    for (const body of BODIES) {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'obs-body-chip';
-      chip.dataset.bodyId = body.id;
-      chip.textContent = body.name;
-      chip.addEventListener('click', () => {
-        sound.playClick();
-        obsBodyId = body.id;
-        if (obsFreePilot && session) {
-          session.snapToBody(body.id);
-          scene.setCameraMode('chase', body.id);
-        } else {
-          scene.setCameraMode('observatory', body.id);
-        }
-        updateObservatoryInfo();
-        requestFrame();
-      });
-      obsStripEl.appendChild(chip);
-    }
-  }
-
   function enterObservatory(bodyId = 'saturn') {
     if (photoMode) exitPhotoMode(true);
     clearSession();
@@ -1028,23 +969,14 @@ function initApp() {
     syncAtmosphereForState();
     menus.showScreen('none');
     hud.setVisible(false);
-    setOverlayVisible(observatoryScreenEl, true);
+    observatoryOverlay.show();
     scene.syncSolarSystem(titleSimTime, 0);
     scene.setCameraMode('observatory', obsBodyId);
     updateObservatoryInfo();
     startLoop();
   }
 
-  obsSpeedButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      sound.playClick();
-      obsTimeScale = Number(btn.dataset.obsSpeed);
-      updateObservatoryInfo();
-    });
-  });
-
-  obsPilotToggleBtn?.addEventListener('click', () => {
-    sound.playClick();
+  function toggleObservatoryFreePilot() {
     obsFreePilot = !obsFreePilot;
     clearFlightInput();
     sound.setThrust(0);
@@ -1064,6 +996,7 @@ function initApp() {
       };
       session = createGameSession(roamTemplate, {
         freeRoam: true,
+        onEvent: handleSessionEvent,
         modifiers: getModuleModifiers(save.hangar?.module),
       });
       session.start();
@@ -1077,17 +1010,7 @@ function initApp() {
     }
     updateObservatoryInfo();
     requestFrame();
-  });
-
-  obsPhotoBtn?.addEventListener('click', () => {
-    sound.playClick();
-    enterPhotoMode();
-  });
-
-  obsBackBtn?.addEventListener('click', () => {
-    sound.playClick();
-    enterTitle();
-  });
+  }
 
   // ---------------- Keyboard Input ----------------
   const PREVENT_SCROLL_CODES = new Set([
@@ -1336,7 +1259,8 @@ function initApp() {
       const pDt = dt * photoTimeScale;
       if (session) {
         if (photoTimeScale > 0) photoSimOffset += pDt * 0.65;
-        scene.syncSession(session, pDt, null, getGhostPointsForLevel(currentLevel), 1, photoSimOffset);
+        const photoGhost = session.isFreeRoam ? null : getGhostPointsForLevel(currentLevel);
+        scene.syncSession(session, pDt, null, photoGhost, 1, photoSimOffset);
       } else {
         titleSimTime += pDt * 0.65;
         scene.syncSolarSystem(titleSimTime, pDt);
@@ -1399,7 +1323,7 @@ function initApp() {
       hud.update(hudTickSnapshot, scene.projectToScreen, save.settings.sound, cameraViewMode);
     }
     if (playtest.enabled || firstRenderPending) {
-      playtest.sampleFrame(now, performance.now(), appState === 'playing' && !pausedByDialog, save.settings.quality);
+      playtest.sampleFrame(now, performance.now(), appState === 'playing' && !pausedByDialog && !photoMode, save.settings.quality);
       firstRenderPending = false;
     }
     if (appState === 'result') resultEffectsRemaining = Math.max(0, resultEffectsRemaining - dt);
@@ -1439,7 +1363,7 @@ function initApp() {
 
   window.addEventListener('beforeunload', () => {
     stopLoop();
-    sound.suspend();
+    sound.dispose();
     scene.dispose();
   });
 

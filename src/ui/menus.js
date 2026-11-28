@@ -663,7 +663,10 @@ export function createMenus(callbacks = {}) {
     }
 
     if (briefingRelicStatus) {
-      if (currentSave.unlockedCodex.includes(level.hiddenProbeId)) {
+      if (!level.hiddenProbeId) {
+        briefingRelicStatus.textContent = '无隐藏信号';
+        briefingRelicStatus.style.color = '';
+      } else if (currentSave.unlockedCodex.includes(level.hiddenProbeId)) {
         briefingRelicStatus.textContent = '◆ 已解锁';
         briefingRelicStatus.style.color = 'var(--violet)';
       } else {
@@ -755,8 +758,13 @@ export function createMenus(callbacks = {}) {
     const dustTot = result.stardustTotal ?? 0;
     if (resultStardust) resultStardust.textContent = `${dustCol} / ${dustTot}`;
     if (resultRelicStatus) {
-      resultRelicStatus.textContent = result.probeFound ? '◆ 已发现隐藏探测器' : '隐藏信号未扫描';
-      resultRelicStatus.style.color = result.probeFound ? 'var(--violet)' : '';
+      if (!level?.hiddenProbeId) {
+        resultRelicStatus.textContent = '无隐藏探测器';
+        resultRelicStatus.style.color = '';
+      } else {
+        resultRelicStatus.textContent = result.probeFound ? '◆ 已发现隐藏探测器' : '隐藏信号未扫描';
+        resultRelicStatus.style.color = result.probeFound ? 'var(--violet)' : '';
+      }
     }
 
     // Newly Unlocked Deep-Space Codex chips

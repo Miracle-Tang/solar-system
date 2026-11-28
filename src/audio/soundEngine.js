@@ -154,17 +154,22 @@ export function createSoundEngine() {
     padNodes = { oscs, lfo, g, lp, lfoG };
   }
 
-  function stopPad() {
+  function stopPad(immediate = false) {
     if (!ctx || !padNodes) return;
     const nodes = padNodes;
     padNodes = null;
     const t = ctx.currentTime;
+    const fadeSec = immediate ? 0.02 : 0.42;
     try {
+      nodes.lfoG.gain.cancelScheduledValues(t);
+      nodes.lfoG.gain.setValueAtTime(nodes.lfoG.gain.value, t);
+      nodes.lfoG.gain.linearRampToValueAtTime(0, t + fadeSec * 0.7);
       nodes.g.gain.cancelScheduledValues(t);
       nodes.g.gain.setValueAtTime(Math.max(0.0001, nodes.g.gain.value), t);
-      nodes.g.gain.linearRampToValueAtTime(0.0001, t + 0.45);
+      nodes.g.gain.linearRampToValueAtTime(0.0001, t + fadeSec);
+      const stopAt = t + fadeSec + 0.04;
       for (const osc of [...nodes.oscs, nodes.lfo]) {
-        osc.stop(t + 0.5);
+        osc.stop(stopAt);
       }
       nodes.lfo.onended = () => {
         for (const n of [...nodes.oscs, nodes.lfo, nodes.g, nodes.lp, nodes.lfoG]) {
@@ -201,7 +206,7 @@ export function createSoundEngine() {
     thrustNodes = { src, bp, g };
   }
 
-  function tone(freqStart, freqEnd, dur, vol, type = 'triangle', delay = 0) {
+  function tone(freqStart, freqEnd, dur, vol, type = 'triangle', delay = 0, pan = 0) {
     if (!ctx || !master || !enabled) return;
     const t = ctx.currentTime + delay;
     const g = ctx.createGain();
@@ -216,12 +221,21 @@ export function createSoundEngine() {
       o.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t + dur * 0.9);
     }
 
+    let panner = null;
     o.connect(g);
-    g.connect(master);
+    if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(clamp(pan, -0.8, 0.8), t);
+      g.connect(panner);
+      panner.connect(master);
+    } else {
+      g.connect(master);
+    }
     o.onended = () => {
       try {
         o.disconnect();
         g.disconnect();
+        panner?.disconnect();
       } catch {
         // ignore
       }
@@ -240,28 +254,30 @@ export function createSoundEngine() {
     padNodes.lp.frequency.setTargetAtTime(preset.lpFreq, t, 0.9);
     padNodes.oscs.forEach((osc, i) => {
       const spec = preset.specs[i] || preset.specs[0];
+      osc.type = spec[2] || 'sine';
       osc.frequency.setTargetAtTime(spec[0], t, 1.1);
       osc.detune.setTargetAtTime(spec[1], t, 1.1);
     });
   }
 
   function activate() {
-    if (!enabled) return;
-    ensureContext();
-    if (ctx && !padNodes) startPad();
+    if (!enabled) return false;
+    const ac = ensureContext();
+    if (ac && !padNodes) startPad();
+    return Boolean(ac && ac.state === 'running');
   }
 
   function setEnabled(next) {
     enabled = Boolean(next);
     if (!enabled) {
       setThrust(0);
-      stopPad();
+      stopPad(true);
       if (ctx && ctx.state === 'running') {
         ctx.suspend().catch(() => {});
       }
     } else if (ctx) {
       if (!isHidden()) ctx.resume().catch(() => {});
-      startPad();
+      if (!padNodes) startPad();
     }
   }
 
@@ -370,7 +386,8 @@ export function createSoundEngine() {
     lp.frequency.setValueAtTime(900, t);
     lp.frequency.exponentialRampToValueAtTime(140, t + 0.22);
     const g = ac.createGain();
-    g.gain.setValueAtTime(0.16, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.16, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
     src.connect(lp);
     lp.connect(g);
@@ -537,6 +554,19 @@ export function createSoundEngine() {
     tone(660, 520, 0.14, 0.04, 'triangle', 0.12);
   }
 
+  function playDockComplete() {
+    if (!enabled || !ensureContext()) return;
+    tone(523.25, 523.25, 0.16, 0.09, 'sine', 0, -0.18);
+    tone(659.25, 659.25, 0.18, 0.09, 'triangle', 0.07, 0.18);
+    tone(1046.5, 1046.5, 0.34, 0.1, 'sine', 0.15, 0);
+  }
+
+  function playSonarPing() {
+    if (!enabled || !ensureContext()) return;
+    tone(987.77, 880, 0.42, 0.075, 'sine', 0, -0.2);
+    tone(1479.98, 1318.51, 0.48, 0.045, 'sine', 0.08, 0.25);
+  }
+
   function playSlipstreamChime(step = 0) {
     if (!enabled) return;
     const ac = ensureContext();
@@ -557,6 +587,27 @@ export function createSoundEngine() {
   function resume() {
     if (enabled && ctx && ctx.state === 'suspended' && !isHidden()) {
       ctx.resume().catch(() => {});
+    }
+  }
+
+  function dispose() {
+    setThrust(0);
+    stopPad(true);
+    if (thrustNodes) {
+      try {
+        thrustNodes.src.stop();
+        thrustNodes.src.disconnect();
+        thrustNodes.bp.disconnect();
+        thrustNodes.g.disconnect();
+      } catch {
+        // ignore
+      }
+      thrustNodes = null;
+    }
+    if (ctx) {
+      ctx.close().catch(() => {});
+      ctx = null;
+      master = null;
     }
   }
 
@@ -586,9 +637,12 @@ export function createSoundEngine() {
     playWarning,
     playShutter,
     playThermalWarn,
+    playDockComplete,
+    playSonarPing,
     playSlipstreamChime,
     suspend,
     resume,
+    dispose,
     isEnabled: () => enabled,
   };
 }

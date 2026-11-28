@@ -1,0 +1,456 @@
+/* ==========================================================================
+   Responsive Breakpoints (Narrow / Mobile & Short Landscape)
+   ========================================================================== */
+
+@media (max-width: 1024px) {
+  .map-shell .map-level-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 860px) {
+  .codex-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(170px, 40%) 1fr;
+  }
+
+  .codex-grid {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 12px 16px;
+  }
+
+  .codex-detail {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 740px) {
+  .screen-title {
+    align-items: flex-end;
+    justify-content: center;
+    padding: 18px 16px max(22px, env(safe-area-inset-bottom));
+    background: linear-gradient(0deg, rgba(4, 6, 15, 0.9) 0%, rgba(4, 6, 15, 0.52) 52%, transparent 86%);
+  }
+
+  .title-layout {
+    max-width: 440px;
+  }
+
+  .title-wordmark {
+    font-size: 42px;
+  }
+
+  .title-lead {
+    font-size: 12.5px;
+  }
+
+  .title-telemetry-bar {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .screen-briefing {
+    align-items: flex-end;
+    justify-content: center;
+    padding: 12px;
+    background: linear-gradient(0deg, rgba(4, 6, 15, 0.82) 0%, rgba(4, 6, 15, 0.24) 65%, transparent 100%);
+  }
+
+  .briefing-card {
+    max-width: 100%;
+    padding: 16px;
+    gap: 11px;
+  }
+
+  .map-level-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .map-header {
+    padding: 12px 14px;
+  }
+
+  .map-preview-note {
+    display: none;
+  }
+
+  .map-chapter-bar {
+    padding: 7px 9px;
+  }
+
+  .chapter-tab {
+    padding: 5px 10px;
+    font-size: 11.5px;
+  }
+
+  /* Compact mobile HUD */
+  .hud-top-left {
+    top: 10px;
+    left: 10px;
+    width: calc(100vw - 20px);
+    padding: 8px 11px;
+  }
+
+  .hud-top-right {
+    top: 80px;
+    right: 10px;
+    left: 10px;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .hud-telemetry {
+    padding: 5px 9px;
+    gap: 8px;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .hud-metric-label {
+    font-size: 8.5px;
+    letter-spacing: 0.1em;
+  }
+
+  .hud-metric-val {
+    font-size: 12px;
+  }
+
+  .hud-metric-sub {
+    display: none;
+  }
+
+  .hud-tools {
+    padding: 3px;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .hud-tool-btn {
+    height: 28px;
+    min-width: 28px;
+    padding: 0 5px;
+  }
+
+  .hud-tool-text {
+    display: none;
+  }
+
+  .phase-banner {
+    top: 126px;
+  }
+
+  .phase-banner-inner {
+    padding: 7px 18px;
+  }
+
+  .phase-banner-title {
+    font-size: 14px;
+  }
+
+  .hud-bottom-left {
+    left: 10px;
+    bottom: 12px;
+    padding: 8px 10px;
+    gap: 9px;
+  }
+
+  .radar-bezel,
+  #hudRadar {
+    width: 74px;
+    height: 74px;
+  }
+
+  .hud-gauges {
+    min-width: 196px;
+    gap: 6px;
+  }
+
+  .hud-key-capsule {
+    display: none;
+  }
+
+  .hud-scan-prompt {
+    bottom: 112px;
+    max-width: calc(100vw - 24px);
+    padding: 6px 12px;
+    font-size: 11px;
+    gap: 7px;
+  }
+
+  .result-stats-grid,
+  .help-grid,
+  .help-tips-banner,
+  .dossier-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .codex-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .codex-header-right {
+    gap: 8px;
+  }
+
+  .codex-progress-wrap {
+    min-width: 108px;
+  }
+}
+
+/* Coarse-pointer (touch) layout — placed AFTER max-width: 740px so touch rules always win */
+@media (pointer: coarse) {
+  .touch-controls {
+    display: flex;
+  }
+
+  .hud-key-capsule {
+    display: none;
+  }
+
+  .hud-bottom-left {
+    bottom: 132px;
+  }
+
+  .hud-scan-prompt {
+    bottom: 204px;
+  }
+
+  .hud-top-left,
+  .hud-top-right {
+    margin-top: env(safe-area-inset-top, 0px);
+  }
+
+  .hud-tool-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .gauge-label .kbd-micro {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 740px) {
+  #hudPhotoBtn {
+    display: none;
+  }
+
+  .hud-metric-label {
+    white-space: nowrap;
+  }
+
+  .touch-controls {
+    inset: auto 10px max(12px, env(safe-area-inset-bottom)) 10px;
+  }
+
+  .touch-pad-left,
+  .touch-pad-right,
+  .touch-col {
+    gap: 6px;
+  }
+
+  .touch-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    font-size: 14px;
+  }
+
+  .touch-btn-action {
+    width: 52px;
+    height: 48px;
+    font-size: 11.5px;
+  }
+
+  .touch-btn-scan {
+    width: 56px;
+    height: 56px;
+    font-size: 12px;
+  }
+
+  .hud-bottom-left {
+    left: 10px;
+    right: 10px;
+    bottom: 116px;
+    padding: 7px 12px;
+    border-radius: 14px;
+  }
+
+  .hud-bottom-left .radar-bezel {
+    display: none;
+  }
+
+  .hud-gauges {
+    width: 100%;
+    min-width: 0;
+    gap: 5px;
+  }
+
+  .hud-scan-prompt {
+    bottom: 238px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 24px);
+  }
+
+  .phase-banner {
+    top: calc(142px + env(safe-area-inset-top, 0px));
+  }
+
+  .photo-toolbar {
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    padding: 8px 10px;
+    gap: 8px;
+    border-radius: 16px;
+  }
+
+  .photo-hint {
+    display: none;
+  }
+
+  .photo-reveal-pill {
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .observatory-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .obs-controls {
+    justify-content: space-between;
+  }
+}
+
+@media (pointer: coarse) and (min-width: 741px) and (max-height: 520px) {
+  .hud-scan-prompt {
+    left: auto;
+    right: max(16px, env(safe-area-inset-right, 0px));
+    bottom: max(146px, calc(env(safe-area-inset-bottom, 0px) + 132px));
+    max-width: calc(100dvw - 395px);
+    transform: none;
+    animation: none;
+  }
+
+  .hud-bottom-left {
+    left: max(16px, env(safe-area-inset-left, 0px));
+  }
+}
+
+[role="listitem"] > :is(.stage-card, .codex-card) {
+  width: 100%;
+  height: 100%;
+}
+
+@media (max-height: 620px) and (min-width: 741px) {
+  .title-lead {
+    display: none;
+  }
+  .briefing-card {
+    padding: 16px 18px;
+    gap: 10px;
+  }
+  .radar-bezel,
+  #hudRadar {
+    width: 92px;
+    height: 92px;
+  }
+}
+
+/* ==========================================================================
+   Reduced Motion Support (OS Preference + In-Game Setting)
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay-screen,
+  .photo-overlay,
+  .observatory-overlay,
+  .phase-banner-inner,
+  .hud-scan-prompt,
+  .result-star.is-earned,
+  .hud-objective-dot,
+  .scan-pulse-ring,
+  .radar-scan-sweep {
+    animation: none;
+  }
+
+  .radar-scan-sweep {
+    display: none;
+  }
+
+  .space-dialog,
+  .space-dialog::backdrop {
+    transition-duration: 0.08s;
+    transform: none;
+  }
+
+  .btn,
+  .stage-card,
+  .ex-stage-card,
+  .codex-card,
+  .hangar-card,
+  .unlock-chip {
+    transition-property: border-color, background-color, color, opacity, box-shadow;
+  }
+
+  .btn:hover:not(:disabled),
+  .stage-card:hover:not(.is-locked),
+  .ex-stage-card:hover,
+  .codex-card:hover,
+  .hangar-card:hover:not(:disabled),
+  .unlock-chip:hover {
+    transform: none;
+  }
+
+  .floating-callout {
+    animation: none;
+    transform: translate(-50%, -100%);
+  }
+}
+
+body.reduced-motion :is(
+  .overlay-screen,
+  .photo-overlay,
+  .observatory-overlay,
+  .phase-banner-inner,
+  .hud-scan-prompt,
+  .result-star.is-earned,
+  .hud-objective-dot,
+  .scan-pulse-ring,
+  .radar-scan-sweep
+) {
+  animation: none;
+}
+
+body.reduced-motion .radar-scan-sweep {
+  display: none;
+}
+
+body.reduced-motion :is(.space-dialog, .space-dialog::backdrop) {
+  transition-duration: 0.08s;
+  transform: none;
+}
+
+body.reduced-motion :is(.btn, .stage-card, .ex-stage-card, .codex-card, .hangar-card, .unlock-chip) {
+  transition-property: border-color, background-color, color, opacity, box-shadow;
+}
+
+body.reduced-motion :is(
+  .btn:hover:not(:disabled),
+  .stage-card:hover:not(.is-locked),
+  .ex-stage-card:hover,
+  .codex-card:hover,
+  .hangar-card:hover:not(:disabled),
+  .unlock-chip:hover
+) {
+  transform: none;
+}
+
+body.reduced-motion .floating-callout {
+  animation: none;
+  transform: translate(-50%, -100%);
+}

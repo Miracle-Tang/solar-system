@@ -1,5 +1,6 @@
 import { ALL_CODEX, CODEX_BY_ID, BODIES, PROBES } from '../core/codexData.js';
 import { getOrbModifierClass } from '../core/format.js';
+import { HANGAR_SKINS, HANGAR_MODULES } from '../core/hangarData.js';
 import { LEVELS } from '../game/levels.js';
 import { getLevelRecord } from '../core/save.js';
 
@@ -87,20 +88,6 @@ function formatStageCode(num) {
   return String(Math.max(1, Number(num) || 1)).padStart(2, '0');
 }
 
-const HANGAR_SKINS = [
-  { id: 'solaris', name: 'SOLARIS 经典白金', desc: '航宇陶瓷白与太阳金色镀层，原厂平衡涂装。', color: 'linear-gradient(90deg,#f8fbff,#ffd48a)', req: () => true, reqLabel: '默认解锁' },
-  { id: 'cassini', name: 'CASSINI 金环典藏', desc: '皇家暖金与深琥珀边翼涂装，纪念土星探测器。', color: 'linear-gradient(90deg,#ffd782,#7c4714)', req: (s) => s.stars >= 6, reqLabel: '累计 6 ★ 解锁' },
-  { id: 'voyager', name: 'VOYAGER 深空星际', desc: '午夜钛青与电浆银饰面，极寒深空专用版。', color: 'linear-gradient(90deg,#38bdf8,#1e293b)', req: (s) => s.stars >= 15 || s.probes >= 4, reqLabel: '15 ★ 或 4 枚探测器解锁' },
-  { id: 'parker', name: 'PARKER 日冕暗影', desc: '曜石碳盾与高能电弧红涂装，致敬触日先锋。', color: 'linear-gradient(90deg,#fb7185,#0f172a)', req: (s) => s.stars >= 27 || s.probes >= 8, reqLabel: '27 ★ 或 8 枚探测器解锁' },
-];
-
-const HANGAR_MODULES = [
-  { id: 'balanced', name: '标准均衡核心', desc: '各参数保持标准出厂校准。', req: () => true, reqLabel: '默认解锁' },
-  { id: 'scanner', name: '广域测绘阵列', desc: '深空扫描脉冲半径 +20%，更容易远距锁定信标。', req: (s) => s.stars >= 9, reqLabel: '累计 9 ★ 解锁' },
-  { id: 'magnet', name: '星尘引力捕获器', desc: '星尘磁吸捕获半径 +30%，更容易维持连击。', req: (s) => s.stars >= 18, reqLabel: '累计 18 ★ 解锁' },
-  { id: 'warp', name: '高效曲速回收', desc: '曲速能量自然充能速率 +20%，冲刺续航更持久。', req: (s) => s.stars >= 24, reqLabel: '累计 24 ★ 解锁' },
-];
-
 export function createCodexAndModals(callbacks = {}) {
   const codexDialog = document.getElementById('codexDialog');
   const settingsDialog = document.getElementById('settingsDialog');
@@ -130,7 +117,11 @@ export function createCodexAndModals(callbacks = {}) {
   const setPlaytest = document.getElementById('setPlaytest');
   const exportPlaytest = document.getElementById('exportPlaytest');
   const playtestExportStatus = document.getElementById('playtestExportStatus');
+  const exportSaveBtn = document.getElementById('exportSaveBtn');
+  const importSaveBtn = document.getElementById('importSaveBtn');
+  const importSaveInput = document.getElementById('importSaveInput');
   const setResetBtn = document.getElementById('setResetBtn');
+  const hangarStatsBadge = document.getElementById('hangarStatsBadge');
   const hangarSkinGrid = document.getElementById('hangarSkinGrid');
   const hangarModuleGrid = document.getElementById('hangarModuleGrid');
 
@@ -511,7 +502,9 @@ export function createCodexAndModals(callbacks = {}) {
 
   // Settings control bindings
   setSound?.addEventListener('change', () => {
-    callbacks.onUpdateSetting?.('sound', Boolean(setSound.checked));
+    const enabled = Boolean(setSound.checked);
+    if (setVolume) setVolume.disabled = !enabled;
+    callbacks.onUpdateSetting?.('sound', enabled);
     clickSfx();
   });
 
@@ -525,7 +518,11 @@ export function createCodexAndModals(callbacks = {}) {
     btn.addEventListener('click', () => {
       clickSfx();
       const q = btn.dataset.quality === 'standard' ? 'standard' : 'high';
-      qualityButtons.forEach((b) => b.classList.toggle('active', b === btn));
+      qualityButtons.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-checked', String(active));
+      });
       callbacks.onUpdateSetting?.('quality', q);
     });
   });
@@ -551,6 +548,28 @@ export function createCodexAndModals(callbacks = {}) {
     const exported = callbacks.onExportPlaytest?.();
     if (playtestExportStatus) {
       playtestExportStatus.textContent = exported ? '已请求下载。' : '暂无记录，请先开启试玩记录并起飞。';
+    }
+  });
+
+  exportSaveBtn?.addEventListener('click', () => {
+    clickSfx();
+    callbacks.onExportSave?.();
+  });
+
+  importSaveBtn?.addEventListener('click', () => {
+    clickSfx();
+    importSaveInput?.click();
+  });
+
+  importSaveInput?.addEventListener('change', async () => {
+    const file = importSaveInput.files?.[0];
+    importSaveInput.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      callbacks.onImportSave?.(text);
+    } catch {
+      // ignore file read error
     }
   });
 
@@ -616,13 +635,21 @@ export function createCodexAndModals(callbacks = {}) {
     closeAll();
     clearResetConfirm();
 
-    if (setSound) setSound.checked = settings.sound !== false;
+    const soundOn = settings.sound !== false;
+    if (setSound) setSound.checked = soundOn;
     const volPct = Math.round((Number.isFinite(settings.volume) ? settings.volume : 0.7) * 100);
-    if (setVolume) setVolume.value = String(volPct);
+    if (setVolume) {
+      setVolume.value = String(volPct);
+      setVolume.disabled = !soundOn;
+    }
     if (setVolumeVal) setVolumeVal.textContent = `${volPct}%`;
 
     const q = settings.quality === 'standard' ? 'standard' : 'high';
-    qualityButtons.forEach((b) => b.classList.toggle('active', b.dataset.quality === q));
+    qualityButtons.forEach((b) => {
+      const active = b.dataset.quality === q;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-checked', String(active));
+    });
 
     const rm = Boolean(settings.reducedMotion);
     if (setReducedMotion) setReducedMotion.checked = rm;
@@ -630,6 +657,7 @@ export function createCodexAndModals(callbacks = {}) {
     if (setUnlockAll) setUnlockAll.checked = Boolean(settings.unlockAll);
     if (setShowGhost) setShowGhost.checked = settings.showGhost !== false;
     if (setPlaytest) setPlaytest.checked = playtestEnabled;
+    if (playtestExportStatus) playtestExportStatus.textContent = '数据保存在当前页面内。';
 
     safeOpenDialog(settingsDialog);
   }
@@ -647,6 +675,10 @@ export function createCodexAndModals(callbacks = {}) {
     const equippedSkin = save?.hangar?.skin || 'solaris';
     const equippedMod = save?.hangar?.module || 'balanced';
 
+    if (hangarStatsBadge) {
+      hangarStatsBadge.textContent = `★ ${stars} / ${LEVELS.length * 3} · ◆ ${probes} / ${PROBES.length}`;
+    }
+
     if (hangarSkinGrid) {
       hangarSkinGrid.innerHTML = '';
       for (const skin of HANGAR_SKINS) {
@@ -654,6 +686,8 @@ export function createCodexAndModals(callbacks = {}) {
         const equipped = equippedSkin === skin.id;
         const card = document.createElement('button');
         card.type = 'button';
+        card.setAttribute('role', 'radio');
+        card.setAttribute('aria-checked', String(equipped));
         card.className = `hangar-card${equipped ? ' is-equipped' : ''}${unlocked ? '' : ' is-locked'}`;
         card.disabled = !unlocked;
         card.dataset.skinId = skin.id;
@@ -683,6 +717,8 @@ export function createCodexAndModals(callbacks = {}) {
         const equipped = equippedMod === mod.id;
         const card = document.createElement('button');
         card.type = 'button';
+        card.setAttribute('role', 'radio');
+        card.setAttribute('aria-checked', String(equipped));
         card.className = `hangar-card${equipped ? ' is-equipped' : ''}${unlocked ? '' : ' is-locked'}`;
         card.disabled = !unlocked;
         card.dataset.moduleId = mod.id;

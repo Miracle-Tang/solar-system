@@ -10,17 +10,21 @@ const CSS_PATH = path.join(ROOT_DIR, 'src/styles/main.css');
 const ENTRY_PATH = path.join(ROOT_DIR, 'src/main.js');
 const OUT_PATH = path.join(ROOT_DIR, 'play.html');
 
-async function minifyCss(cssText) {
-  try {
-    const esbuild = await import('esbuild');
-    const result = await esbuild.transform(cssText, {
-      loader: 'css',
-      minify: true,
-    });
-    return result.code.trim();
-  } catch {
-    return cssText;
+async function bundleCss() {
+  const esbuild = await import('esbuild');
+  const result = await esbuild.build({
+    entryPoints: [CSS_PATH],
+    bundle: true,
+    minify: true,
+    write: false,
+    charset: 'utf8',
+    loader: { '.css': 'css' },
+  });
+  const out = result.outputFiles?.[0]?.text;
+  if (!out) {
+    throw new Error('Failed to bundle CSS from src/styles/main.css');
   }
+  return out.trim();
 }
 
 async function bundleIifeScript() {
@@ -67,13 +71,13 @@ function escapeInlineStyle(cssCode) {
 }
 
 async function main() {
-  const [rawHtml, rawCss, rawJs] = await Promise.all([
+  const [rawHtml, bundledCss, rawJs] = await Promise.all([
     fs.readFile(HTML_PATH, 'utf8'),
-    fs.readFile(CSS_PATH, 'utf8'),
+    bundleCss(),
     bundleIifeScript(),
   ]);
 
-  const css = escapeInlineStyle(await minifyCss(rawCss));
+  const css = escapeInlineStyle(bundledCss);
   const js = escapeInlineScript(rawJs);
 
   const cssLinkPattern = /<link\s+rel=["']stylesheet["']\s+href=["']\/?src\/styles\/main\.css["']\s*\/?>/i;

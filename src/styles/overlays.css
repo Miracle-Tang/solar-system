@@ -1,0 +1,57 @@
+/* ==========================================================================
+   Overlay Screen Base & Transitions
+   ========================================================================== */
+
+.overlay-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  animation: screenFadeIn 0.36s var(--ease-out) both;
+}
+
+.overlay-screen.is-leaving,
+.photo-overlay.is-leaving,
+.observatory-overlay.is-leaving {
+  pointer-events: none !important;
+  animation: screenFadeOut 0.15s ease-in forwards !important;
+}
+
+@keyframes screenFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes screenFadeOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+}
+
+.fallback-card {
+  margin: auto;
+  max-width: 460px;
+  padding: 28px;
+  text-align: center;
+}
+
+.fallback-card h1 {
+  margin: 10px 0;
+  font-size: 22px;
+}
+
+.fallback-card p {
+  margin: 0 0 20px;
+  color: var(--text-secondary);
+}
