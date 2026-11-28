@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { PerspectiveCamera, Vector3 } from 'three';
 import { createFrameBudget, projectViewPoint } from '../src/render/sceneManager.js';
 import { pilotFirstMission } from './first-mission-pilot.mjs';
 import { createPlaytestRecorder } from '../src/core/playtest.js';
-import { angleDiff, mulberry32, TAU } from '../src/core/math.js';
+import { angleDiff, clamp, mulberry32, TAU } from '../src/core/math.js';
 import { createDebrisOrbits } from '../src/render/solarObjects.js';
 import { findClearMarker } from '../src/render/sessionProps.js';
 import { BODIES, BODIES_BY_ID, PROBES, ALL_CODEX, CODEX_BY_ID } from '../src/core/codexData.js';
+import { HANGAR_SKINS, HANGAR_MODULES, VALID_SKINS, VALID_MODULES, getModuleModifiers } from '../src/core/hangarData.js';
 import {
   SAVE_KEY,
   DEFAULT_SETTINGS,
@@ -18,6 +21,8 @@ import {
   recordLevelResult,
   unlockCodexIds,
   resetSave,
+  serializeSaveForExport,
+  parseImportedSave,
 } from '../src/core/save.js';
 import { getBodyPosition3D, getOrbitPoints3D } from '../src/game/orbits.js';
 import {
@@ -26,7 +31,8 @@ import {
   stepShipPhysics,
   computeTrajectoryPreview,
 } from '../src/game/physics.js';
-import { CHAPTERS, LEVELS, EX_LEVEL, getLevelById } from '../src/game/levels.js';
+import { CHAPTERS, LEVELS, EX_LEVEL, getLevelById, validateLevel } from '../src/game/levels.js';
+import { MASTERY_RULES, getMasteryRule } from '../src/game/constants.js';
 import { createGameSession, RADAR_MAX_RANGE } from '../src/game/gameSession.js';
 
 function createMemoryStorage() {
@@ -1048,4 +1054,90 @@ test('gameSession: render state interpolation, skipSnapshot equivalence, and uni
       assert.ok(sB.getHudSnapshot().radarBlips.some((b) => b.kind === 'probe'));
     }
   }
+});
+
+test('contracts: all 13 stages pass validateLevel, SSOT hangar/mastery sync, and HTML DOM IDs match JS', () => {
+  const allStages = [...LEVELS, EX_LEVEL];
+  assert.equal(allStages.length, 13);
+  for (const level of allStages) {
+    const errors = validateLevel(level, BODIES_BY_ID);
+    assert.deepEqual(errors, [], `Stage ${level.code || level.id} validation failed: ${errors.join('; ')}`);
+    const rule = getMasteryRule(level);
+    assert.ok(rule && typeof rule.evaluate === 'function', `Stage ${level.id} mastery rule valid`);
+  }
+
+  // Hangar SSOT integrity
+  assert.equal(HANGAR_SKINS.length, VALID_SKINS.size);
+  assert.equal(HANGAR_MODULES.length, VALID_MODULES.size);
+  assert.ok(getModuleModifiers('balanced').shieldRegenScale > 1);
+  assert.ok(getModuleModifiers('scanner').scanRadiusScale > 1);
+  assert.ok(getModuleModifiers('magnet').magnetRadiusScale > 1);
+  assert.ok(getModuleModifiers('warp').energyRegenScale > 1);
+  assert.ok(Object.keys(MASTERY_RULES).length >= 7);
+
+  // Clamp NaN safety
+  assert.equal(clamp(NaN, 0, 10), 0);
+
+  // DOM ID contract: every getElementById(...) in src/ must exist in index.html
+  const html = fs.readFileSync(path.resolve('index.html'), 'utf8');
+  const htmlIds = new Set([...html.matchAll(/\bid=["']([^"']+)["']/g)].map((m) => m[1]));
+  const uiFiles = [
+    'src/main.js',
+    'src/ui/hud.js',
+    'src/ui/menus.js',
+    'src/ui/codexModal.js',
+    'src/ui/photoOverlay.js',
+    'src/ui/observatoryOverlay.js',
+  ];
+  for (const rel of uiFiles) {
+    const code = fs.readFileSync(path.resolve(rel), 'utf8');
+    for (const m of code.matchAll(/getElementById\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+      assert.ok(htmlIds.has(m[1]), `${rel} references missing HTML id="${m[1]}"`);
+    }
+  }
+});
+
+test('Phase 1-4 regressions: Mercury sun-outward wind, Neptune warp mod, Saturn slipstreamTimer, Pluto drift, save backup/import', () => {
+  // 1. Mercury solar wind blows AWAY from the Sun (dot(force, pos) > 0)
+  const s2 = createGameSession(getLevelById(2));
+  s2.start();
+  s2.step(0.016, {});
+  const wind = s2.hazards.find((h) => h.id === 'l2m_wind1');
+  assert.ok(wind, 'Mercury l2m_wind1 exists');
+  assert.ok(wind.forceX * wind.x + wind.forceZ * wind.z > 0, 'Mercury solar wind must push radially away from Sun');
+
+  // 2. Neptune warp mod slows cold-sector energy drain
+  const shipNormal = createShipState({ x: 0, z: 0 });
+  const shipWarp = createShipState({ x: 0, z: 0 });
+  stepShipPhysics(shipNormal, {}, 0.5, [], [], { energyDrainPerSec: 6.5, energyRegenScale: 1 });
+  stepShipPhysics(shipWarp, {}, 0.5, [], [], { energyDrainPerSec: 6.5, energyRegenScale: 1.2 });
+  assert.ok(shipWarp.energy > shipNormal.energy, 'warp module must slow Neptune cold-sector drain');
+
+  // 3. Saturn slipstream activates slipstreamTimer carryover
+  const shipRing = createShipState({ x: 19.4, z: 0, vx: 0, vz: 10 });
+  const slip = [{ type: 'slipstream', anchorPos: { x: 0, z: 0 }, orbitRadius: 19.4, halfWidth: 3.4, direction: 1 }];
+  stepShipPhysics(shipRing, {}, 0.016, [], slip);
+  assert.ok(shipRing.inSlipstream && shipRing.slipstreamTimer > 1.0, 'slipstreamTimer activates inside Cassini gap');
+
+  // 4. Pluto low-drag scale keeps more coasting speed than default drag
+  const shipEarth = createShipState({ x: 0, z: 0, vx: 25, vz: 0 });
+  const shipPluto = createShipState({ x: 0, z: 0, vx: 25, vz: 0 });
+  stepShipPhysics(shipEarth, {}, 0.4, [], [], { linearDragScale: 1 });
+  stepShipPhysics(shipPluto, {}, 0.4, [], [], { linearDragScale: getLevelById(11).linearDragScale });
+  assert.ok(shipPluto.vx > shipEarth.vx, 'Pluto low-drag preserves more drift momentum');
+
+  // 5. Corrupted v2 save falls back to legacy backup + JSON export/import roundtrip
+  const mem = createMemoryStorage();
+  mem.setItem('solaris-odyssey-save-v1', JSON.stringify({
+    version: 1,
+    levels: { '1': { completed: true, stars: 3, bestTimeSec: 25, bestScore: 3000 } },
+    unlockedCodex: ['earth', 'moon', 'apollo11'],
+  }));
+  mem.setItem(SAVE_KEY, '{corrupted json!!!');
+  const recovered = loadSave(mem);
+  assert.equal(recovered.levels['earth-moon']?.stars, 3);
+  const exported = serializeSaveForExport(recovered);
+  const imported = parseImportedSave(exported);
+  assert.equal(imported?.levels['earth-moon']?.stars, 3);
+  assert.equal(parseImportedSave('not-json'), null);
 });
