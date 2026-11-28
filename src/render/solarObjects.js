@@ -389,6 +389,7 @@ export function createSolarSystem(scene) {
       const cloudMat = createEarthCloudMaterial(tex.cloudsMap);
       earthCloudMat = cloudMat;
       const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
+      cloudMesh.renderOrder = 1;
       tiltGroup.add(cloudMesh);
       entry.cloudMesh = cloudMesh;
 
@@ -400,7 +401,9 @@ export function createSolarSystem(scene) {
         sunAware: true,
         limbRatio: 0.53,
       });
-      bodyRoot.add(new THREE.Mesh(atmoGeo, atmoMat));
+      const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
+      atmoMesh.renderOrder = 2;
+      bodyRoot.add(atmoMesh);
     } else if (body.id === 'comet') {
       const eager = EAGER_TEXTURE_BODIES.has(body.id);
       const tex = eager ? getBodyTextures('comet') : null;
@@ -540,6 +543,7 @@ export function createSolarSystem(scene) {
           phaseBright: 1.08,
         });
         const ringMesh = new THREE.Mesh(ringGeo, saturnRingMat);
+        ringMesh.renderOrder = 1;
         tiltGroup.add(ringMesh);
 
         const pebbleGeo = new THREE.DodecahedronGeometry(0.11, 0);
@@ -834,12 +838,13 @@ export function createSolarSystem(scene) {
     const jumped = lastSimTime === null || Math.abs(simTimeSec - lastSimTime) > 8;
     lastSimTime = simTimeSec;
 
-    // Staggered texture hydration: prioritize active cluster moons first, then background bodies in High mode.
-    if (!bodiesSnapshot && animTime - lastTextureUpdate >= 0.12) {
+    // Staggered texture hydration: always drain active cluster moons (even during live flight),
+    // while deferring background solar bodies to non-flight frames in High mode.
+    if (animTime - lastTextureUpdate >= 0.12) {
       if (priorityTextureIds.length) {
         lastTextureUpdate = animTime;
         hydrateBody(priorityTextureIds.shift());
-      } else if (!standardQuality && pendingTextureIds.length && !jumped) {
+      } else if (!bodiesSnapshot && !standardQuality && pendingTextureIds.length && !jumped) {
         lastTextureUpdate = animTime;
         hydrateBody(pendingTextureIds.shift());
       }
@@ -853,11 +858,14 @@ export function createSolarSystem(scene) {
       for (const { line, baseOpacity } of orbitLines) line.material.opacity = baseOpacity * orbitOpacity;
     }
 
-    // Update shaders time
+    // Update shaders time & anchor distant starfield to camera so stars have uniform angular scale everywhere
     if (sunMat) sunMat.uniforms.uTime.value = animTime;
     if (sunProminences?.material?.uniforms) sunProminences.material.uniforms.uTime.value = animTime;
     starfield.mat.uniforms.uTime.value = animTime;
     starfield.mat.uniforms.uReducedMotion.value = reducedMotion ? 1 : 0;
+    if (cameraPos && starfield.points) {
+      starfield.points.position.copy(cameraPos);
+    }
 
     // Pulse solar corona & slowly rotate prominences
     for (let i = 0; i < sunCoronaSprites.length; i++) {

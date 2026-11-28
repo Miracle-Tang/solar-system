@@ -1,57 +1,13 @@
 import * as THREE from 'three';
 import { clamp, damp, angleDiff } from '../core/math.js';
+import { SHIP_SKINS } from '../core/hangarData.js';
 import { createShieldMaterial, createThrusterFlameMaterial } from './shaders.js';
 import { getShipHullTexture } from './textures.js';
 
+export { SHIP_SKINS };
+
 const MAX_TRAJ_POINTS = 48;
 const TRAIL_SEGMENTS = 34;
-
-export const SHIP_SKINS = {
-  solaris: {
-    id: 'solaris',
-    name: '星际白金',
-    hull: 0xeef3fa,
-    trim: 0xf4c878,
-    trimEmissive: 0x3b2608,
-    canopy: 0x58dcff,
-    flame: 0x45d8ff,
-    dashFlame: 0xffd27a,
-    trailRgb: [0.28, 0.84, 1.0],
-  },
-  cassini: {
-    id: 'cassini',
-    name: '卡西尼暗金',
-    hull: 0x1e293b,
-    trim: 0xffd48a,
-    trimEmissive: 0x6b450b,
-    canopy: 0xfbbf24,
-    flame: 0xffb84d,
-    dashFlame: 0xfff0c2,
-    trailRgb: [1.0, 0.72, 0.3],
-  },
-  voyager: {
-    id: 'voyager',
-    name: '旅行者深空蓝',
-    hull: 0xcbeafe,
-    trim: 0x38bdf8,
-    trimEmissive: 0x0b4a6e,
-    canopy: 0xa78bfa,
-    flame: 0x818cf8,
-    dashFlame: 0x67e8f9,
-    trailRgb: [0.55, 0.58, 1.0],
-  },
-  parker: {
-    id: 'parker',
-    name: '帕克日冕烈焰',
-    hull: 0x261d24,
-    trim: 0xff7b42,
-    trimEmissive: 0x7c2d12,
-    canopy: 0xffedd5,
-    flame: 0xff6b35,
-    dashFlame: 0xffe082,
-    trailRgb: [1.0, 0.48, 0.24],
-  },
-};
 
 /**
  * Create a single zero-allocation ring-buffered 3D engine ribbon strip in world space.
@@ -525,10 +481,12 @@ export function createShipMesh() {
   const rightRibbon = createEngineRibbon();
   trailGroup.add(leftRibbon.mesh, rightRibbon.mesh);
 
-  // 9. Pre-allocated 3D Dashed Trajectory Preview Line
+  // 9. Pre-allocated 3D Dashed Trajectory Preview Line (zero per-frame VBO allocations)
   const trajPositions = new Float32Array(MAX_TRAJ_POINTS * 3);
+  const trajDistances = new Float32Array(MAX_TRAJ_POINTS);
   const trajGeo = new THREE.BufferGeometry();
   trajGeo.setAttribute('position', new THREE.BufferAttribute(trajPositions, 3));
+  trajGeo.setAttribute('lineDistance', new THREE.BufferAttribute(trajDistances, 1));
   trajGeo.setDrawRange(0, 0);
   const trajMat = new THREE.LineDashedMaterial({
     color: 0xffd288,
@@ -713,16 +671,26 @@ export function createShipMesh() {
     }
     const count = Math.min(points.length, MAX_TRAJ_POINTS);
     const attr = trajGeo.getAttribute('position');
+    const distAttr = trajGeo.getAttribute('lineDistance');
     const arr = attr.array;
+    const distArr = distAttr.array;
+    let accum = 0;
     for (let i = 0; i < count; i++) {
       const p = points[i];
-      arr[i * 3] = p.x;
-      arr[i * 3 + 1] = (p.y || 0) + 0.15;
-      arr[i * 3 + 2] = p.z;
+      const x = p.x;
+      const y = (p.y || 0) + 0.15;
+      const z = p.z;
+      arr[i * 3] = x;
+      arr[i * 3 + 1] = y;
+      arr[i * 3 + 2] = z;
+      if (i > 0) {
+        accum += Math.hypot(x - arr[(i - 1) * 3], y - arr[(i - 1) * 3 + 1], z - arr[(i - 1) * 3 + 2]);
+      }
+      distArr[i] = accum;
     }
     attr.needsUpdate = true;
+    distAttr.needsUpdate = true;
     trajGeo.setDrawRange(0, count);
-    trajectoryLine.computeLineDistances();
     trajMat.opacity = clamp(opacity, 0.08, 0.85);
     trajectoryLine.visible = true;
   }
@@ -739,6 +707,13 @@ export function createShipMesh() {
   function resetEffects() {
     leftRibbon.reset();
     rightRibbon.reset();
+    manualShieldFlash = 0;
+    smoothThrust = 0;
+    smoothRoll = 0;
+    smoothBrake = 0;
+    shieldMesh.visible = false;
+    brakeOuterMat.opacity = 0;
+    brakeCoreMat.opacity = 0;
     compassOpacity = 0;
     compassRoot.visible = false;
     trajectoryLine.visible = false;

@@ -189,6 +189,9 @@ export function createVfxSystem(scene) {
   let prevCometX = null;
   let prevCometY = null;
   let prevCometZ = null;
+  let lastCometVx = 0;
+  let lastCometVy = 0;
+  let lastCometVz = 0;
   let lastDustAnchorX = Infinity;
   let lastDustAnchorY = Infinity;
   let lastDustAnchorZ = Infinity;
@@ -772,21 +775,20 @@ export function createVfxSystem(scene) {
         const ay = cy / distSun;
         const az = cz / distSun;
 
-        // Approximate comet velocity vector to curve dust tail naturally
-        let cvx = 0;
-        let cvy = 0;
-        let cvz = 0;
+        // Preserve last comet velocity vector when paused (e.g. Photo Mode 0x) so dust tail stays curved
         if (prevCometX !== null && safeDt > 1e-4) {
           const dx = cx - prevCometX;
           const dy = cy - prevCometY;
           const dz = cz - prevCometZ;
-          // Guard against large simTime jumps on level switch
           if (Math.hypot(dx, dy, dz) < 25) {
-            cvx = dx / safeDt;
-            cvy = dy / safeDt;
-            cvz = dz / safeDt;
+            lastCometVx = dx / safeDt;
+            lastCometVy = dy / safeDt;
+            lastCometVz = dz / safeDt;
           }
         }
+        const cvx = lastCometVx;
+        const cvy = lastCometVy;
+        const cvz = lastCometVz;
         prevCometX = cx;
         prevCometY = cy;
         prevCometZ = cz;
@@ -1002,6 +1004,12 @@ export function createVfxSystem(scene) {
     speedLines.visible = false;
     shakeIntensity = 0;
     prevCometX = null;
+    lastCometVx = 0;
+    lastCometVy = 0;
+    lastCometVz = 0;
+    cLife.fill(0);
+    cAlpha.fill(0);
+    cAlphaAttr.needsUpdate = true;
   }
 
   function setPixelRatio(dpr) {

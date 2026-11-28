@@ -147,7 +147,24 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   renderer.toneMappingExposure = 1.12;
 
   const scene = new THREE.Scene();
-  const bakedEnv = bakeNebulaEnvironment(renderer);
+  let bakedEnv = bakeNebulaEnvironment(renderer);
+  let contextLost = false;
+  function onContextLost(e) {
+    e.preventDefault();
+    contextLost = true;
+    disposeComposer();
+  }
+  function onContextRestored() {
+    contextLost = false;
+    bakedEnv?.dispose?.();
+    bakedEnv = bakeNebulaEnvironment(renderer);
+    scene.background = bakedEnv.background;
+    scene.environment = bakedEnv.environment;
+    if (currentQuality === 'high') buildComposer();
+    resize();
+  }
+  canvas.addEventListener('webglcontextlost', onContextLost, false);
+  canvas.addEventListener('webglcontextrestored', onContextRestored, false);
   scene.background = bakedEnv.backgroundTexture;
   scene.environment = bakedEnv.envTexture;
   scene.environmentIntensity = 0.65;
@@ -188,31 +205,39 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   function buildComposer() {
     const rtWidth = Math.max(1, Math.round(width * dpr));
     const rtHeight = Math.max(1, Math.round(height * dpr));
-    const rtOptions = { type: THREE.HalfFloatType };
+    const supportsHalfFloat =
+      renderer.capabilities.isWebGL2 ||
+      Boolean(renderer.extensions.get('OES_texture_half_float'));
+    const rtOptions = {
+      type: supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
+    };
     if (renderer.capabilities.isWebGL2) {
       rtOptions.samples = 4;
     }
     const renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, rtOptions);
     renderTarget.texture.name = 'SolarisComposer.rt1';
 
+    const halfW = Math.max(1, Math.round(rtWidth * 0.5));
+    const halfH = Math.max(1, Math.round(rtHeight * 0.5));
     const renderPass = new RenderPass(scene, camera);
     bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, Math.round(rtWidth * 0.5)), Math.max(1, Math.round(rtHeight * 0.5))),
-      0.42,
-      0.52,
-      0.82
+      new THREE.Vector2(halfW, halfH),
+      0.38,
+      0.48,
+      1.06
     );
     finishPass = new ShaderPass(CinematicFinishShader);
     const outputPass = new OutputPass();
 
     composer = new EffectComposer(renderer, renderTarget);
-    composer.setPixelRatio(dpr);
-    composer.setSize(width, height);
-    bloomPass.setSize(Math.max(1, Math.round(width * dpr * 0.5)), Math.max(1, Math.round(height * dpr * 0.5)));
+    composer.setPixelRatio(1);
+    composer.setSize(rtWidth, rtHeight);
     composer.addPass(renderPass);
     composer.addPass(bloomPass);
-    composer.addPass(finishPass);
     composer.addPass(outputPass);
+    composer.addPass(finishPass);
+    // Apply half-res bloom AFTER addPass so EffectComposer.addPass does not overwrite it to full-res
+    bloomPass.setSize(halfW, halfH);
   }
 
   if (currentQuality === 'high') {
@@ -390,12 +415,14 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     renderer.setDrawingBufferSize(width, height, dpr);
 
     if (composer) {
-      composer.setPixelRatio(dpr);
-      composer.setSize(width, height);
+      const rtWidth = Math.max(1, Math.round(width * dpr));
+      const rtHeight = Math.max(1, Math.round(height * dpr));
+      composer.setPixelRatio(1);
+      composer.setSize(rtWidth, rtHeight);
       if (bloomPass) {
         bloomPass.setSize(
-          Math.max(1, Math.round(width * dpr * 0.5)),
-          Math.max(1, Math.round(height * dpr * 0.5))
+          Math.max(1, Math.round(rtWidth * 0.5)),
+          Math.max(1, Math.round(rtHeight * 0.5))
         );
       }
     }
@@ -802,6 +829,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   let passiveSimTime = 0;
 
   function render(dt = 0.016, cameraDt = dt) {
+    if (contextLost) return;
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0.016, 0, 0.05);
 
     // When on Title / Map screen without external sync, keep the 3D Solar System gracefully alive
@@ -884,6 +912,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   }
 
   function dispose() {
+    canvas.removeEventListener('webglcontextlost', onContextLost, false);
+    canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
     disposeSession();
     sessionProps.dispose();
     shipMesh.dispose();
@@ -904,6 +934,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     setReducedMotion,
     setCameraMode,
     setShipSkin: (skinId) => shipMesh.setSkin(skinId),
+    resetShipEffects: () => shipMesh.resetEffects(),
     orbitPhoto,
     zoomPhoto,
     setPhotoFov,
