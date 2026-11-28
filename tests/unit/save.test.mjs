@@ -138,3 +138,22 @@ test('save: current flight records do not erase or compete with older rulesets',
   assert.equal(record.bestTimeSec, 12);
   assert.equal(record.bestScore, 6000);
 });
+
+test('save: revised Saturn and Titan routes archive old times while retaining earned stars', () => {
+  const storage = createMemoryStorage();
+  const prior = { completed: true, ruleset: 3, stars: 3, bestTimeSec: 4, bestScore: 9000 };
+  storage.setItem(SAVE_KEY, JSON.stringify({
+    levels: { saturn: prior, titan: prior, jupiter: prior },
+    ghosts: { titan: { timeSec: 4, points: [[1, 2], [3, 4]] } },
+  }));
+  const save = loadSave(storage);
+  for (const id of [7, 8]) {
+    recordLevelResult(save, id, { stars: 2, timeSec: 9, score: 6000 });
+    const record = getLevelRecord(save, getLevelById(id));
+    assert.equal(record.stars, 3);
+    assert.equal(record.bestTimeSec, 9);
+    assert.equal(record.earlierRulesets[3].bestTimeSec, 4);
+  }
+  assert.equal(save.ghosts.titan, undefined);
+  assert.deepEqual(getLevelRecord(save, getLevelById(6)), prior);
+});

@@ -125,7 +125,7 @@ export function createSessionPropsManager(scene) {
         objectiveMeshes.set(obj.id, entry);
       }
 
-      if (obj.completed) {
+      if (obj.completed || (obj.locked && obj.scanCollect === false)) {
         entry.group.visible = false;
         continue;
       }

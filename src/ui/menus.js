@@ -1,5 +1,5 @@
 import { ALL_CODEX, PROBES } from '../core/codexData.js';
-import { LEVELS, EX_LEVEL } from '../game/levels.js';
+import { LEVELS } from '../game/levels.js';
 import { getLevelRecord } from '../core/save.js';
 import { setOverlayVisible } from './overlayTransition.js';
 import { getStageNumStr, getContinueLevel } from './menus/helpers.js';
@@ -36,7 +36,6 @@ export function createMenus(callbacks = {}) {
   const mapHangarBtn = document.getElementById('mapHangarBtn');
   const mapSettingsBtn = document.getElementById('mapSettingsBtn');
   const mapPhotoBtn = document.getElementById('mapPhotoBtn');
-  const mapExCard = document.getElementById('mapExCard');
 
   // Briefing / Pause / Result action buttons
   const briefingBackBtn = document.getElementById('briefingBackBtn');
@@ -84,7 +83,6 @@ export function createMenus(callbacks = {}) {
   bindClick(mapHangarBtn, () => callbacks.onOpenHangar?.());
   bindClick(mapSettingsBtn, () => callbacks.onOpenSettings?.());
   bindClick(mapPhotoBtn, () => callbacks.onEnterPhoto?.());
-  bindClick(mapExCard, () => callbacks.onSelectLevel?.(EX_LEVEL.id));
 
   bindClick(briefingBackBtn, () => callbacks.onOpenMap?.());
   bindClick(briefingLaunchBtn, () => callbacks.onLaunchMission?.());
@@ -171,7 +169,7 @@ export function createMenus(callbacks = {}) {
       titleStartSub.textContent = `${numStr} · ${name}`;
     }
 
-    starMap.updateSave(currentSave, { totalStars, maxStars, completedCount });
+    starMap.updateSave(currentSave, { totalStars, maxStars });
   }
 
   function showBriefing(level) {

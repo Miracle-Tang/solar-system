@@ -8,7 +8,7 @@ import { mulberry32, TAU } from '../../src/core/math.js';
 import { createDebrisOrbits } from '../../src/render/solarObjects.js';
 import { findClearMarker } from '../../src/render/sessionProps.js';
 import { BODIES_BY_ID } from '../../src/core/codexData.js';
-import { LEVELS, EX_LEVEL } from '../../src/game/levels.js';
+import { ALL_LEVELS } from '../../src/game/levels.js';
 import { createGameSession } from '../../src/game/gameSession.js';
 
 test('graphics: scales down on sustained drops and recovers after a longer stable stretch', () => {
@@ -100,7 +100,7 @@ test('mission markers resolve intersecting scene geometry across the campaign', 
   const anchor = new Vector3();
   const camera = new PerspectiveCamera();
   const view = { eye: camera.position, offsetDirections: [new Vector3(), new Vector3(), new Vector3(), new Vector3()] };
-  for (const level of [...LEVELS, EX_LEVEL]) {
+  for (const level of ALL_LEVELS) {
     for (const [phaseIndex, phase] of level.phases.entries()) {
       const hazards = level.hazards
         .filter((hazard) => (hazard.phaseMin ?? 0) <= phaseIndex && rockTypes.has(hazard.type))

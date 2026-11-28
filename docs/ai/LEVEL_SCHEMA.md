@@ -17,6 +17,8 @@
 | `focusBodyId` | Yes | bodyId | Must exist in `BODIES_BY_ID`; drives preview camera & ghost anchor. |
 | `accentColor` | Yes | hex | CSS accent for card & glow. |
 | `recommendedTimeSec` | Yes | number | Efficiency star target (seconds). |
+| `requiresLevelId` | No | integer | EX mission prerequisite. Omit to require completion of the entire main campaign. |
+| `flightRuleset` | No | integer | Override the default record version when revising an existing mission route. |
 | `startSimTimeSec` | No | number | Initial solar orbital timestamp (`0` default) for scenic alignment. |
 | `mastery` | No | key | Key from `MASTERY_RULES` in `src/game/constants.js` (default `'no-damage'`). |
 | `noDamage` | No | boolean | `true` for tutorial / damage-free stage (e.g. Stage 01). |
@@ -53,7 +55,7 @@ Resolved in `src/game/session/offsets.js` (`resolveOffset`):
 | `boost` | `radius`, `boostSpeed`, `boostDuration`, `boostTowardObjectiveId`, `sequential?` | Launches ship toward target objective / tangent. |
 | `collect_stardust` | `targetCount` | Completes once stage stardust collected ≥ `targetCount`. |
 | `pickup_cell` | `radius` (6) | Fly through or scan nearby to restore warp energy + 1 shield. |
-| `collect_crystal` | `radius` (6) | Fly through or scan nearby to collect sample crystal. |
+| `collect_crystal` | `radius` (6), `sequential?`, `scanCollect?` | Fly through or scan nearby. Set `scanCollect: false` for contact-only sampling. Set `sequential: true` for ordered samples. |
 
 ## 4. Hazard Types (`VALID_HAZARD_TYPES`)
 

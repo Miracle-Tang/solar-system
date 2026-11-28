@@ -148,26 +148,30 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   renderer.toneMappingExposure = 1.12;
 
   const scene = new THREE.Scene();
-  let bakedEnv = bakeNebulaEnvironment(renderer);
+  function bindNebulaEnvironment() {
+    const environment = bakeNebulaEnvironment(renderer);
+    scene.background = environment.backgroundTexture;
+    scene.environment = environment.envTexture;
+    return environment;
+  }
+
+  let bakedEnv = bindNebulaEnvironment();
   let contextLost = false;
   function onContextLost(e) {
     e.preventDefault();
     contextLost = true;
     disposeComposer();
+    bakedEnv?.dispose();
+    bakedEnv = null;
   }
   function onContextRestored() {
-    contextLost = false;
-    bakedEnv?.dispose?.();
-    bakedEnv = bakeNebulaEnvironment(renderer);
-    scene.background = bakedEnv.background;
-    scene.environment = bakedEnv.environment;
+    bakedEnv = bindNebulaEnvironment();
     if (currentQuality === 'high') buildComposer();
     resize();
+    contextLost = false;
   }
   canvas.addEventListener('webglcontextlost', onContextLost, false);
   canvas.addEventListener('webglcontextrestored', onContextRestored, false);
-  scene.background = bakedEnv.backgroundTexture;
-  scene.environment = bakedEnv.envTexture;
   scene.environmentIntensity = 0.65;
 
   const camera = new THREE.PerspectiveCamera(52, width / height, 0.5, 3600);
@@ -595,8 +599,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       null,
       lastGravityInfo,
       isReducedMotion,
-      currentQuality === 'standard',
-      camera.position
+      currentQuality === 'standard'
     );
   }
 
@@ -639,7 +642,6 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       lastGravityInfo,
       isReducedMotion,
       currentQuality === 'standard',
-      camera.position,
       session.freeRoamOrbitOnly ? null : ship
     );
 
@@ -789,8 +791,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
         null,
         null,
         isReducedMotion,
-        currentQuality === 'standard',
-        camera.position
+        currentQuality === 'standard'
       );
     }
     syncedThisFrame = false;
@@ -867,7 +868,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     shipMesh.dispose();
     vfx.dispose();
     solarSystem.dispose();
-    bakedEnv.dispose();
+    bakedEnv?.dispose();
     disposeAllCachedTextures();
     disposeComposer();
     renderer.dispose();

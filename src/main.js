@@ -2,6 +2,7 @@ import { getModuleModifiers } from './core/hangarData.js';
 import {
   loadSave,
   getLevelRecord,
+  getFlightRuleset,
   writeSave,
   resetSave,
   serializeSaveForExport,
@@ -81,6 +82,7 @@ function initApp() {
 
   function getGhostPointsForLevel(level) {
     if (save.settings.showGhost === false || !level?.saveId) return null;
+    if (level.flightRuleset && getLevelRecord(save, level)?.ruleset !== getFlightRuleset(level)) return null;
     return save.ghosts?.[level.saveId]?.points || null;
   }
 

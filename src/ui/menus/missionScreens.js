@@ -1,6 +1,6 @@
 import { ALL_CODEX, CODEX_BY_ID } from '../../core/codexData.js';
 import { LEVELS, getLevelById } from '../../game/levels.js';
-import { FLIGHT_RULESET_VERSION, getLevelRecord } from '../../core/save.js';
+import { getFlightRuleset, getLevelRecord } from '../../core/save.js';
 import { formatTime, formatScore, getOrbModifierClass } from '../../core/format.js';
 import {
   getBodyColors,
@@ -124,7 +124,7 @@ export function createMissionScreens(callbacks = {}) {
     if (briefingBestRecord) {
       if (rec?.completed) {
         const st = '★'.repeat(rec.stars || 0) + '☆'.repeat(3 - (rec.stars || 0));
-        const versionNote = rec.ruleset !== FLIGHT_RULESET_VERSION ? ' · 旧航迹' : '';
+        const versionNote = rec.ruleset !== getFlightRuleset(level) ? ' · 旧航迹' : '';
         briefingBestRecord.textContent = `${st} ${formatTime(rec.bestTimeSec)}${versionNote}`;
       } else {
         briefingBestRecord.textContent = '尚未通关';

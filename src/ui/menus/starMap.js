@@ -1,6 +1,6 @@
 import { BODIES_BY_ID } from '../../core/codexData.js';
-import { CHAPTERS, CHAPTERS_BY_ID, LEVELS, EX_LEVEL } from '../../game/levels.js';
-import { FLIGHT_RULESET_VERSION, getLevelRecord } from '../../core/save.js';
+import { CHAPTERS, CHAPTERS_BY_ID, LEVELS, EX_LEVELS } from '../../game/levels.js';
+import { getFlightRuleset, getLevelRecord } from '../../core/save.js';
 import { formatTime, getOrbModifierClass } from '../../core/format.js';
 import {
   getBodyColors,
@@ -8,7 +8,7 @@ import {
   getLevelChapter,
   getLevelRegion,
   getFocusBodyId,
-  isLevelUnlocked,
+  getLevelPrerequisites,
   getContinueLevel,
 } from './helpers.js';
 
@@ -18,8 +18,6 @@ export function createStarMapView(callbacks = {}) {
   const mapChapterTabs = document.getElementById('mapChapterTabs');
   const mapPreviewNote = document.getElementById('mapPreviewNote');
   const mapLevelGrid = document.getElementById('mapLevelGrid');
-  const mapExCard = document.getElementById('mapExCard');
-  const mapExMeta = document.getElementById('mapExMeta');
   const mapShowcaseEyebrow = document.getElementById('mapShowcaseEyebrow');
   const mapShowcaseName = document.getElementById('mapShowcaseName');
   const mapShowcaseDesc = document.getElementById('mapShowcaseDesc');
@@ -76,12 +74,9 @@ export function createStarMapView(callbacks = {}) {
     }, 65);
   }
 
-  mapExCard?.addEventListener('pointerenter', () => triggerPreview(EX_LEVEL, mapExCard, true));
-  mapExCard?.addEventListener('focus', () => triggerPreview(EX_LEVEL, mapExCard, true));
-
   function syncChapterTabs() {
     if (!mapChapterTabs) return;
-    const expectedChapters = ['all', ...CHAPTERS.map((c) => String(c.id))];
+    const expectedChapters = ['all', ...CHAPTERS.map((c) => String(c.id)), 'ex'];
     const existing = Array.from(mapChapterTabs.querySelectorAll('[data-chapter]'));
     const matches =
       existing.length === expectedChapters.length &&
@@ -111,6 +106,11 @@ export function createStarMapView(callbacks = {}) {
           b.setAttribute('aria-selected', String(isActive));
         });
         renderCards(latestSave);
+        if (activeChapter === 'ex') {
+          const card = mapLevelGrid?.querySelector('.stage-card:not(:disabled)');
+          if (card) triggerPreview(EX_LEVELS.find((level) => level.id === Number(card.dataset.levelId)), card, false);
+          else if (mapPreviewNote) mapPreviewNote.textContent = '完成主线任务后解锁支线';
+        }
       });
     }
   }
@@ -155,14 +155,18 @@ export function createStarMapView(callbacks = {}) {
     const nextInfo = getContinueLevel(save);
     const unlockedIds = new Set(save.unlockedCodex);
 
-    LEVELS.forEach((level, index) => {
+    const isExtra = activeChapter === 'ex';
+    const visibleLevels = isExtra ? EX_LEVELS : LEVELS;
+    visibleLevels.forEach((level, index) => {
       const chapter = getLevelChapter(level, index);
-      if (activeChapter !== 'all' && String(chapter) !== String(activeChapter)) {
+      if (!isExtra && activeChapter !== 'all' && String(chapter) !== activeChapter) {
         return;
       }
 
       const rec = getLevelRecord(save, level) || null;
-      const unlocked = isLevelUnlocked(level, index, save);
+      const prerequisites = getLevelPrerequisites(level);
+      const unlocked = save.settings.unlockAll || rec?.completed ||
+        prerequisites.every((required) => getLevelRecord(save, required)?.completed);
       const isNext = !nextInfo.allCleared && nextInfo.level?.id === level.id;
       const focusId = getFocusBodyId(level);
       const { color, darkColor } = getBodyColors(focusId, level.accentColor || '#67e8f9');
@@ -186,12 +190,12 @@ export function createStarMapView(callbacks = {}) {
 
       const numPill = document.createElement('span');
       numPill.className = 'stage-num-pill num';
-      numPill.textContent = `STAGE ${numStr}`;
+      numPill.textContent = `STAGE ${isExtra ? level.id : numStr}`;
 
       const chapPill = document.createElement('span');
       chapPill.className = 'stage-chapter-pill';
       const chapterDef = CHAPTERS_BY_ID.get(chapter);
-      chapPill.textContent = chapterDef?.roman || `C${chapter}`;
+      chapPill.textContent = isExtra ? 'EX' : chapterDef?.roman || `C${chapter}`;
       chapPill.title = level.chapterName || chapterDef?.name || `第 ${chapter} 章`;
 
       headTags.append(numPill, chapPill);
@@ -241,17 +245,19 @@ export function createStarMapView(callbacks = {}) {
         timeSpan.title =
           rec?.bestTimeSec == null
             ? '航行目标'
-            : rec.ruleset === FLIGHT_RULESET_VERSION
+            : rec.ruleset === getFlightRuleset(level)
               ? '本版最佳用时'
               : '旧版最佳用时';
 
-        const foundProbe = unlockedIds.has(level.hiddenProbeId);
-        const relic = document.createElement('span');
-        relic.className = `relic-badge${foundProbe ? ' is-found' : ''}`;
-        relic.textContent = '◆';
-        relic.title = foundProbe ? '已扫描隐藏历史探测器彩蛋' : '隐藏历史探测器尚未发现';
-
-        metaRight.append(timeSpan, relic);
+        metaRight.appendChild(timeSpan);
+        if (level.hiddenProbeId) {
+          const foundProbe = unlockedIds.has(level.hiddenProbeId);
+          const relic = document.createElement('span');
+          relic.className = `relic-badge${foundProbe ? ' is-found' : ''}`;
+          relic.textContent = '◆';
+          relic.title = foundProbe ? '已扫描隐藏历史探测器彩蛋' : '隐藏历史探测器尚未发现';
+          metaRight.appendChild(relic);
+        }
         footer.append(starsWrap, metaRight);
 
         card.addEventListener('click', () => {
@@ -263,7 +269,9 @@ export function createStarMapView(callbacks = {}) {
       } else {
         const lockPill = document.createElement('span');
         lockPill.className = 'stage-lock-pill';
-        lockPill.textContent = `🔒 通关第 ${String(index).padStart(2, '0')} 关解锁`;
+        lockPill.textContent = prerequisites.length > 1
+          ? '通关主线后解锁'
+          : `通关第 ${prerequisites[0].code} 关解锁`;
         footer.appendChild(lockPill);
       }
 
@@ -275,7 +283,7 @@ export function createStarMapView(callbacks = {}) {
     });
   }
 
-  function updateSave(save, { totalStars, maxStars, completedCount }) {
+  function updateSave(save, { totalStars, maxStars }) {
     latestSave = save;
 
     if (mapStarTotal) mapStarTotal.textContent = `★ ${totalStars} / ${maxStars}`;
@@ -297,26 +305,15 @@ export function createStarMapView(callbacks = {}) {
     for (const btn of chapterTabButtons) {
       const ch = btn.dataset.chapter;
       if (ch === 'all') {
-        btn.textContent = `全部 ${LEVELS.length} 关`;
+        btn.textContent = `主线 ${LEVELS.length} 关`;
+      } else if (ch === 'ex') {
+        const completed = EX_LEVELS.filter((level) => getLevelRecord(save, level)?.completed).length;
+        btn.textContent = `EX · 支线 (${completed}/${EX_LEVELS.length})`;
       } else if (chapterStats.has(ch)) {
         const [done, total] = chapterStats.get(ch);
         const def = CHAPTERS_BY_ID.get(Number(ch));
         const label = def ? `${def.roman} · ${def.shortName || def.name}` : `第 ${ch} 章`;
         btn.textContent = `${label} (${done}/${total})`;
-      }
-    }
-
-    if (mapExCard) {
-      const exUnlocked = completedCount >= LEVELS.length || Boolean(save?.settings?.unlockAll);
-      mapExCard.hidden = !exUnlocked;
-      if (exUnlocked && mapExMeta) {
-        const exRec = getLevelRecord(save, EX_LEVEL);
-        if (exRec?.completed) {
-          const st = '★'.repeat(exRec.stars || 0) + '☆'.repeat(3 - (exRec.stars || 0));
-          mapExMeta.textContent = `${st} ${formatTime(exRec.bestTimeSec)}`;
-        } else {
-          mapExMeta.textContent = '★ 已解锁 · 待挑战';
-        }
       }
     }
 

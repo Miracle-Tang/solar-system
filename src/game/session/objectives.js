@@ -81,6 +81,7 @@ function handlePickupObjective(obj, dist, ctx) {
     x: obj.x,
     z: obj.z,
   });
+  if (obj.sequentialIndex >= 0) ctx.updateDynamicPositions(0);
 }
 
 /**
@@ -261,6 +262,7 @@ export function performScanPulse(ctx) {
         z: obj.z,
       });
     } else if (
+      obj.scanCollect !== false &&
       (obj.kind === 'collect_crystal' || obj.kind === 'pickup_cell') &&
       dist <= effectiveScanDefault * 0.8
     ) {

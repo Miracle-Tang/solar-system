@@ -1,5 +1,5 @@
 import { BODIES_BY_ID } from '../../core/codexData.js';
-import { LEVELS } from '../../game/levels.js';
+import { LEVELS, getLevelById } from '../../game/levels.js';
 import { getLevelRecord } from '../../core/save.js';
 
 export function getBodyColors(bodyId, fallbackAccent = '#67e8f9') {
@@ -35,13 +35,11 @@ export function getFocusBodyId(level) {
   return level?.focusBodyId || level?.focusBody || level?.focus || 'earth';
 }
 
-export function isLevelUnlocked(level, index, save) {
-  if (index === 0 || save?.settings?.unlockAll) return true;
-  const rec = getLevelRecord(save, level);
-  if (rec?.completed) return true;
-  const prevLevel = LEVELS[index - 1];
-  if (!prevLevel) return true;
-  return Boolean(getLevelRecord(save, prevLevel)?.completed);
+export function getLevelPrerequisites(level) {
+  const index = LEVELS.indexOf(level);
+  if (index === 0) return [];
+  if (index > 0) return [LEVELS[index - 1]];
+  return level.requiresLevelId ? [getLevelById(level.requiresLevelId)] : LEVELS;
 }
 
 export function getContinueLevel(save) {

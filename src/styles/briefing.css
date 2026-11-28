@@ -24,6 +24,13 @@
   gap: 14px;
   pointer-events: auto;
   max-height: calc(100dvh - 36px);
+}
+
+.briefing-content {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -190,6 +197,7 @@
 
 .briefing-actions {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 10px;

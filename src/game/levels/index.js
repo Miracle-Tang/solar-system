@@ -15,6 +15,8 @@ import { STAGE_10_NEPTUNE } from './chapter3/stage10-neptune.js';
 import { STAGE_11_PLUTO } from './chapter3/stage11-pluto.js';
 import { STAGE_12_PARKER_HALLEY } from './chapter3/stage12-parker-halley.js';
 import { EX_LEVEL } from './ex/stage13-heliopause.js';
+import { STAGE_14_ENCELADUS } from './ex/stage14-enceladus.js';
+import { STAGE_15_EUROPA } from './ex/stage15-europa.js';
 
 export const LEVELS = [
   STAGE_01_EARTH_MOON,
@@ -31,7 +33,7 @@ export const LEVELS = [
   STAGE_12_PARKER_HALLEY,
 ];
 
-export const EX_LEVELS = [EX_LEVEL];
+export const EX_LEVELS = [EX_LEVEL, STAGE_14_ENCELADUS, STAGE_15_EUROPA];
 export { EX_LEVEL };
 export const ALL_LEVELS = [...LEVELS, ...EX_LEVELS];
 

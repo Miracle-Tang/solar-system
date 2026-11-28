@@ -21,59 +21,6 @@
   display: none;
 }
 
-.ex-stage-card {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  margin-top: 11px;
-  padding: 13px 15px;
-  text-align: left;
-  color: var(--text-primary);
-  cursor: pointer;
-  border-color: rgba(255, 212, 138, 0.42);
-  background: linear-gradient(135deg, rgba(24, 31, 68, 0.84) 0%, rgba(11, 16, 36, 0.88) 100%);
-  transition: transform 0.2s var(--ease-out), border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.ex-stage-card:hover {
-  transform: translateY(-2px);
-  border-color: rgba(255, 212, 138, 0.8);
-  box-shadow: 0 14px 32px rgba(2, 4, 14, 0.58), 0 0 24px rgba(255, 212, 138, 0.22);
-}
-
-.ex-stage-badge {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: var(--gold);
-  margin-bottom: 5px;
-}
-
-.ex-stage-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.ex-stage-main strong {
-  display: block;
-  font-size: 14.5px;
-  color: var(--text-primary);
-}
-
-.ex-stage-main span {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.ex-stage-meta {
-  font-size: 12px;
-  color: var(--gold-bright) !important;
-  white-space: nowrap;
-}
-
 @media (min-width: 920px) {
   .screen-map {
     align-items: stretch;

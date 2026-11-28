@@ -390,7 +390,6 @@
 
   .btn,
   .stage-card,
-  .ex-stage-card,
   .codex-card,
   .hangar-card,
   .unlock-chip {
@@ -399,7 +398,6 @@
 
   .btn:hover:not(:disabled),
   .stage-card:hover:not(.is-locked),
-  .ex-stage-card:hover,
   .codex-card:hover,
   .hangar-card:hover:not(:disabled),
   .unlock-chip:hover {
@@ -435,14 +433,13 @@ body.reduced-motion :is(.space-dialog, .space-dialog::backdrop) {
   transform: none;
 }
 
-body.reduced-motion :is(.btn, .stage-card, .ex-stage-card, .codex-card, .hangar-card, .unlock-chip) {
+body.reduced-motion :is(.btn, .stage-card, .codex-card, .hangar-card, .unlock-chip) {
   transition-property: border-color, background-color, color, opacity, box-shadow;
 }
 
 body.reduced-motion :is(
   .btn:hover:not(:disabled),
   .stage-card:hover:not(.is-locked),
-  .ex-stage-card:hover,
   .codex-card:hover,
   .hangar-card:hover:not(:disabled),
   .unlock-chip:hover

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#04060f">
   <meta name="description" content="SOLARIS · 星际领航员（Orbital Odyssey）：基于 Three.js 打造的真 3D 太阳系键盘操控关卡制星际航行与深空档案图鉴网页游戏。">
   <meta property="og:title" content="SOLARIS · 星际领航员">
-  <meta property="og:description" content="驾驶星际领航艇穿越 12 大真 3D 太阳系星域，探索引力弹弓、土星光环与真实 NASA 历史探测器深空档案。">
+  <meta property="og:description" content="驾驶星际领航艇穿越 12 个 3D 主线星域和 3 条 EX 支线，探索引力弹弓、土星光环与深空档案。">
   <meta property="og:type" content="website">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3CradialGradient id='g' cx='40%25' cy='40%25'%3E%3Cstop offset='0%25' stop-color='%23fff6d6'/%3E%3Cstop offset='55%25' stop-color='%23ffd48a'/%3E%3Cstop offset='100%25' stop-color='%23c97d28'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='%2304060f'/%3E%3Ccircle cx='16' cy='16' r='6.2' fill='url(%23g)'/%3E%3Cellipse cx='16' cy='16' rx='13.2' ry='4.8' transform='rotate(-18 16 16)' fill='none' stroke='%2367e8f9' stroke-width='1.35' opacity='.85'/%3E%3Ccircle cx='25.5' cy='12.2' r='1.7' fill='%23c4b5fd'/%3E%3C/svg%3E">
   <title>SOLARIS · 星际领航员 | Orbital Odyssey</title>
@@ -166,27 +166,18 @@
 
       <div class="map-chapter-bar glass-panel">
         <div id="mapChapterTabs" class="map-chapter-tabs" role="tablist" aria-label="星域章节筛选">
-          <button type="button" class="chapter-tab active" role="tab" aria-selected="true" data-chapter="all">全部 12 关</button>
+          <button type="button" class="chapter-tab active" role="tab" aria-selected="true" data-chapter="all">主线 12 关</button>
           <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="1">I · 内太阳系 (01-04)</button>
           <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="2">II · 气态巨星 (05-08)</button>
           <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="3">III · 深空终章 (09-12)</button>
+          <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="ex">EX · 支线 (0/3)</button>
         </div>
         <span class="map-preview-note" id="mapPreviewNote">悬停或方向键切换 · 实时 3D 星球预览</span>
       </div>
 
       <div class="map-stage-wrap">
         <div class="orbital-track-bg" aria-hidden="true"></div>
-        <div id="mapLevelGrid" class="map-level-grid" role="list" aria-label="十二大星域关卡"></div>
-        <button id="mapExCard" type="button" class="ex-stage-card glass-panel" hidden>
-          <div class="ex-stage-badge">EX · BONUS ODYSSEY</div>
-          <div class="ex-stage-main">
-            <div>
-              <strong>13 · 太阳系大巡礼 · 日球层顶</strong>
-              <span id="mapExSub">多星连环引力弹弓接力挑战</span>
-            </div>
-            <span class="ex-stage-meta num" id="mapExMeta">尚未挑战</span>
-          </div>
-        </button>
+        <div id="mapLevelGrid" class="map-level-grid" role="list" aria-label="星域关卡"></div>
       </div>
     </div>
 
@@ -203,44 +194,46 @@
        ========================================================= -->
   <section id="briefingScreen" class="overlay-screen screen-briefing" hidden aria-label="任务简报">
     <div class="briefing-card glass-panel corner-ticks">
-      <div class="briefing-top">
-        <span class="stage-chip num" id="briefingStageNum">STAGE 01</span>
-        <span class="region-chip" id="briefingRegion">地球 — 月球</span>
-        <span class="difficulty-stars" id="briefingDifficulty" aria-label="关卡难度"></span>
-      </div>
-
-      <div class="briefing-title-row">
-        <div class="briefing-orb" id="briefingOrb" aria-hidden="true"></div>
-        <div>
-          <h2 id="briefingTitle">地月启航</h2>
-          <p class="en-sub" id="briefingEn">Earth-Moon Launch</p>
+      <div class="briefing-content">
+        <div class="briefing-top">
+          <span class="stage-chip num" id="briefingStageNum">STAGE 01</span>
+          <span class="region-chip" id="briefingRegion">地球 — 月球</span>
+          <span class="difficulty-stars" id="briefingDifficulty" aria-label="关卡难度"></span>
         </div>
-      </div>
 
-      <p class="briefing-desc" id="briefingDesc"></p>
-
-      <div class="briefing-section">
-        <div class="eyebrow">任务阶段预览 · MISSION PHASES</div>
-        <ol class="briefing-phases" id="briefingPhases"></ol>
-      </div>
-
-      <div class="briefing-tip" id="briefingTipBox">
-        <span class="tip-badge">环境提示</span>
-        <p id="briefingTip"></p>
-      </div>
-
-      <div class="briefing-meta-row">
-        <div class="briefing-meta-item">
-          <span class="eyebrow">航行目标</span>
-          <strong class="num" id="briefingRecTime">01:05</strong>
+        <div class="briefing-title-row">
+          <div class="briefing-orb" id="briefingOrb" aria-hidden="true"></div>
+          <div>
+            <h2 id="briefingTitle">地月启航</h2>
+            <p class="en-sub" id="briefingEn">Earth-Moon Launch</p>
+          </div>
         </div>
-        <div class="briefing-meta-item">
-          <span class="eyebrow">最佳记录</span>
-          <strong class="num" id="briefingBestRecord">尚未通关</strong>
+
+        <p class="briefing-desc" id="briefingDesc"></p>
+
+        <div class="briefing-section">
+          <div class="eyebrow">任务阶段预览 · MISSION PHASES</div>
+          <ol class="briefing-phases" id="briefingPhases"></ol>
         </div>
-        <div class="briefing-meta-item">
-          <span class="eyebrow">隐藏信号</span>
-          <strong id="briefingRelicStatus">未发现</strong>
+
+        <div class="briefing-tip" id="briefingTipBox">
+          <span class="tip-badge">环境提示</span>
+          <p id="briefingTip"></p>
+        </div>
+
+        <div class="briefing-meta-row">
+          <div class="briefing-meta-item">
+            <span class="eyebrow">航行目标</span>
+            <strong class="num" id="briefingRecTime">01:05</strong>
+          </div>
+          <div class="briefing-meta-item">
+            <span class="eyebrow">最佳记录</span>
+            <strong class="num" id="briefingBestRecord">尚未通关</strong>
+          </div>
+          <div class="briefing-meta-item">
+            <span class="eyebrow">隐藏信号</span>
+            <strong id="briefingRelicStatus">未发现</strong>
+          </div>
         </div>
       </div>
 
@@ -585,7 +578,7 @@
 
         <label class="setting-row">
           <div class="setting-info">
-            <strong>探索模式：解锁全部 12 个星域</strong>
+            <strong>探索模式 · 解锁全部主线与支线</strong>
             <span>允许在星域选关图直接前往任意行星关卡体验</span>
           </div>
           <input type="checkbox" id="setUnlockAll" class="space-switch">

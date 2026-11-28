@@ -113,5 +113,10 @@ export function validateCampaign(levels, extraLevels, bodiesById, codexById = nu
     seenSaveIds.add(level.saveId);
     errors.push(...validateLevel(level, bodiesById, codexById));
   }
+  for (const level of extraLevels) {
+    if (level.requiresLevelId != null && !levels.some((main) => main.id === level.requiresLevelId)) {
+      errors.push(`Stage ${level.code}: invalid main mission prerequisite "${level.requiresLevelId}"`);
+    }
+  }
   return errors;
 }

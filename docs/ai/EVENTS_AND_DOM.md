@@ -36,7 +36,7 @@
 | --- | --- | --- |
 | 3D Canvas & Fallback | `#stage`, `#webglFallback` | `src/main.js`, `src/render/sceneManager.js` |
 | Title Screen | `#titleScreen` | `src/ui/menus.js` |
-| Star Map Select | `#mapScreen`, `#mapChapterTabs`, `#mapLevelGrid`, `#mapExCard` | `src/ui/menus/starMap.js`, `src/ui/menus.js` |
+| Star Map Select | `#mapScreen`, `#mapChapterTabs`, `#mapLevelGrid` (shared by campaign chapters and the EX tab) | `src/ui/menus/starMap.js`, `src/ui/menus.js` |
 | Mission Briefing | `#briefingScreen`, `#briefingPhases` | `src/ui/menus/missionScreens.js`, `src/ui/menus.js` |
 | Pause & Result Modals | `#pauseScreen`, `#resultScreen` | `src/ui/menus/missionScreens.js`, `src/ui/menus.js` |
 | In-Flight HUD & Touch | `#hud`, `#damageVignette`, `#touchControls` | `src/ui/hud.js` |

@@ -9,10 +9,11 @@ import { HANGAR_SKINS, HANGAR_MODULES, VALID_SKINS, VALID_MODULES, getModuleModi
 import { SAVE_KEY, loadSave, serializeSaveForExport, parseImportedSave } from '../../src/core/save.js';
 import { getBodyPosition3D } from '../../src/game/orbits.js';
 import { SHIP_CONFIG, createShipState, stepShipPhysics } from '../../src/game/physics.js';
-import { CHAPTERS, LEVELS, EX_LEVEL, getLevelById, validateLevel } from '../../src/game/levels.js';
+import { ALL_LEVELS, CHAPTERS, LEVELS, EX_LEVEL, getLevelById, validateLevel } from '../../src/game/levels.js';
 import { MASTERY_RULES, getMasteryRule } from '../../src/game/constants.js';
 import { createGameSession } from '../../src/game/gameSession.js';
 import { createMemoryStorage } from './testHelpers.mjs';
+import { createCampaignPilot } from '../campaign-pilot.mjs';
 
 function walkJsFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -78,7 +79,7 @@ test('levels: all 12 stages (3 chapters) valid, safe spawns across all 18 bodies
 
 test('debris: collidable rocks and ice have clearance even after later phases activate', () => {
   const debrisTypes = new Set(['asteroid', 'rock', 'ice_shard']);
-  for (const level of [...LEVELS, EX_LEVEL]) {
+  for (const level of ALL_LEVELS) {
     const hazards = level.hazards
       .filter((hazard) => debrisTypes.has(hazard.type))
       .map((hazard) => ({ ...hazard, phaseMin: 0 }));
@@ -102,12 +103,11 @@ test('debris: collidable rocks and ice have clearance even after later phases ac
   }
 });
 
-test('campaign: an input-driven baseline completes all 12 missions and the EX challenge', () => {
+test('campaign: an input-driven baseline completes every main and EX mission', () => {
   const stepSec = 0.016;
-  const scanIntervalFrames = 12;
   const maxFrames = Math.ceil(120 / stepSec);
 
-  for (const level of [...LEVELS, EX_LEVEL]) {
+  for (const level of ALL_LEVELS) {
     const completedPhases = [];
     const run = createGameSession(level, {
       onEvent(type, payload) {
@@ -115,45 +115,10 @@ test('campaign: an input-driven baseline completes all 12 missions and the EX ch
       },
     });
     run.start();
-    let lastScanFrame = -scanIntervalFrames;
+    const pilot = createCampaignPilot(stepSec);
 
     for (let frame = 0; frame < maxFrames && run.state === 'playing'; frame++) {
-      const { ship, objectives, stardust } = run;
-      const distance = (item) => Math.hypot(item.x - ship.x, item.z - ship.z);
-      const targets = objectives
-        .filter((item) => !item.completed && !item.locked)
-        .map((item) => {
-          if (item.kind !== 'collect_stardust') return item;
-          const nearestDust = stardust.filter((dust) => !dust.collected).sort((a, b) => distance(a) - distance(b))[0];
-          return { ...nearestDust, kind: 'dust', radius: 3.9 };
-        });
-      targets.sort((a, b) => distance(a) - distance(b));
-      const target = targets[0];
-      assert.ok(target, `Stage ${level.id} has a reachable next objective`);
-
-      const heading = angleDiff(ship.angle, Math.atan2(target.z - ship.z, target.x - ship.x));
-      const brakeDistance =
-        {
-          dock: target.radius * 0.52,
-          scan: target.scanRadius * 0.64,
-          dust: 1,
-        }[target.kind] ?? target.radius * 0.4;
-      const brake = distance(target) <= brakeDistance || (Math.abs(heading) > 0.69 && ship.speed > 8);
-      const targetInScanReach = targets.some(
-        (item) =>
-          (item.kind === 'scan' && distance(item) <= item.scanRadius - 1.2) ||
-          (['pickup_cell', 'collect_crystal'].includes(item.kind) && distance(item) <= 10.6)
-      );
-      const scanPressed = targetInScanReach && frame - lastScanFrame >= scanIntervalFrames;
-      if (scanPressed) lastScanFrame = frame;
-
-      run.step(stepSec, {
-        left: heading < -0.08,
-        right: heading > 0.08,
-        thrust: !brake && Math.abs(heading) < 0.52,
-        brake,
-        scanPressed,
-      });
+      run.step(stepSec, pilot(run, frame));
     }
 
     assert.equal(run.state, 'victory', `Stage ${level.id} ended in phase ${run.phaseIndex + 1}`);
@@ -174,10 +139,37 @@ test('EX Saturn boost aims at the Neptune objective in the next phase', () => {
   assert.ok(Math.abs(angleDiff(origin.exitHeading, expected)) < 1e-9);
 });
 
-test('contracts: all 13 stages pass validateLevel, SSOT hangar/mastery sync, and HTML DOM IDs match JS', () => {
-  const allStages = [...LEVELS, EX_LEVEL];
-  assert.equal(allStages.length, 13);
-  for (const level of allStages) {
+test('Enceladus samples require ordered close passes even when the scan pulse reaches them', () => {
+  const session = createGameSession(getLevelById(14));
+  session.start();
+  session.ship.x = session.objectives[0].x;
+  session.ship.z = session.objectives[0].z;
+  session.step(0.016, {});
+  assert.equal(session.phaseIndex, 1);
+
+  const [first, second] = session.objectives;
+  session.ship.x = second.x;
+  session.ship.z = second.z;
+  assert.equal(session.triggerScan().hits, 0);
+  session.step(0.016, {});
+  assert.equal(second.completed, false);
+
+  session.ship.x = first.x;
+  session.ship.z = first.z;
+  session.step(0.016, {});
+  assert.equal(first.completed, true);
+  assert.equal(second.locked, false);
+
+  session.ship.x = second.x;
+  session.ship.z = second.z;
+  session.step(0.016, {});
+  assert.equal(session.phaseIndex, 2);
+  assert.equal(session.objectives[0].kind, 'dock');
+});
+
+test('contracts: all 15 stages pass validateLevel, SSOT hangar/mastery sync, and HTML DOM IDs match JS', () => {
+  assert.equal(ALL_LEVELS.length, 15);
+  for (const level of ALL_LEVELS) {
     const errors = validateLevel(level, BODIES_BY_ID);
     assert.deepEqual(errors, [], `Stage ${level.code || level.id} validation failed: ${errors.join('; ')}`);
     const rule = getMasteryRule(level);

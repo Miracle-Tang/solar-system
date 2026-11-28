@@ -55,6 +55,18 @@ export const BRIEFING_CAMERA_PRESETS = {
       rightBias: isPreview ? 0.06 : 0.17,
     };
   },
+  enceladus: ({ sunAngle, sweep, isPreview }) => ({
+    dist: 11.5,
+    height: 4.8,
+    camAngle: sunAngle + 1.12 + sweep * 0.5,
+    rightBias: isPreview ? 0.12 : 0.34,
+  }),
+  europa: ({ sunAngle, sweep, isPreview }) => ({
+    dist: 11.5,
+    height: 4.6,
+    camAngle: sunAngle + 0.52 + sweep * 0.5,
+    rightBias: isPreview ? 0.12 : 0.34,
+  }),
   mercury: ({ sunAngle, sweep, isPreview }) => ({
     dist: 18.5,
     height: 6.2,

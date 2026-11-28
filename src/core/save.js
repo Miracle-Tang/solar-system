@@ -4,6 +4,9 @@ import { MAX_GHOST_POINTS } from '../game/constants.js';
 
 export const SAVE_KEY = 'solaris-odyssey-save-v2';
 export const FLIGHT_RULESET_VERSION = 3;
+export function getFlightRuleset(level) {
+  return level?.flightRuleset ?? FLIGHT_RULESET_VERSION;
+}
 const LEGACY_SAVE_KEY = 'solaris-odyssey-save-v1';
 
 // The two campaigns both wrote v1 with numbered slots. Each completed
@@ -292,15 +295,16 @@ export function recordLevelResult(
   const clampedStars = Math.max(0, Math.min(3, Math.floor(Number(stars) || 0)));
   const cleanScore = Math.max(0, Math.floor(Number(score) || 0));
   const cleanTime = Number.isFinite(timeSec) && timeSec >= 0 ? timeSec : null;
+  const ruleset = getFlightRuleset(level);
   const previousRuleset = prev.ruleset ?? 1;
-  const isFirstUnderRules = prev.completed && previousRuleset !== FLIGHT_RULESET_VERSION;
+  const isFirstUnderRules = prev.completed && previousRuleset !== ruleset;
   const comparableTime = isFirstUnderRules ? null : prev.bestTimeSec;
   const comparableScore = isFirstUnderRules ? 0 : prev.bestScore;
   const isNewBestTime = cleanTime !== null && (comparableTime === null || cleanTime <= comparableTime);
 
   const updatedRecord = {
     completed: true,
-    ruleset: FLIGHT_RULESET_VERSION,
+    ruleset,
     stars: Math.max(prev.stars, clampedStars),
     bestTimeSec:
       cleanTime === null
@@ -320,6 +324,7 @@ export function recordLevelResult(
   }
 
   save.levels[key] = updatedRecord;
+  if (isFirstUnderRules && save.ghosts) delete save.ghosts[key];
   if (isNewBestTime && Array.isArray(ghostPoints) && ghostPoints.length >= 2) {
     const cleanPoints = [];
     for (let i = 0; i < ghostPoints.length; i++) {

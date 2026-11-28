@@ -182,6 +182,17 @@ function buildPickupMesh(obj, group) {
   );
   halo.rotation.x = Math.PI / 3;
   group.add(halo);
+  if (obj.scanCollect === false) {
+    const ring = new THREE.RingGeometry(obj.radius - 0.16, obj.radius, 48);
+    ring.rotateX(-Math.PI * 0.5);
+    const captureRing = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+    }));
+    group.add(captureRing);
+  }
   return { core, halo };
 }
 
@@ -323,14 +334,15 @@ function syncScanBeaconMesh(entry, obj, elapsed, dt, primaryTargetId) {
   ring2.rotation.z = elapsed * 0.7;
   const primary = obj.id === primaryTargetId;
   rangeRing.scale.setScalar(obj.scanRadius / 4.65);
-  rangeRing.visible = obj.inRange || primary;
+  rangeRing.visible = !obj.locked && primary;
   rangeMat.opacity = obj.inRange ? 0.56 : 0.16;
   if (beamMat?.uniforms) {
     beamMat.uniforms.uTime.value = elapsed;
-    beamMat.uniforms.uOpacity.value = obj.inRange ? 0.22 : primary ? 0.14 : 0.05;
+    beamMat.uniforms.uOpacity.value = primary ? (obj.inRange ? 0.22 : 0.14) : 0.03;
     beamMat.uniforms.uColor.value.setHex(obj.inRange ? 0xffd288 : RENDER_PALETTE.cyan);
   }
   if (bracketGroup && bracketMat) {
+    bracketGroup.visible = !obj.locked && primary;
     entry.refs.lockTighten = damp(entry.refs.lockTighten || 0, obj.inRange ? 1 : 0, 10, dt);
     const lt = entry.refs.lockTighten;
     bracketGroup.scale.setScalar(5.9 - lt * 2.35);
@@ -345,6 +357,7 @@ export const OBJECTIVE_MESH_SYNCERS = {
     const { outerRing, outerMat, fillDisc, fillMat } = entry.refs;
     outerRing.rotation.y = elapsed * 0.5;
     outerMat.opacity = obj.inRange ? 0.95 : 0.65 * pulse;
+    outerMat.color.setHex(obj.inRange && !obj.speedQualified ? RENDER_PALETTE.gold : 0x4ade80);
     const p = clamp(obj.progress || 0, 0, 1);
     fillDisc.scale.setScalar(Math.max(0.06, p));
     fillMat.opacity = 0.16 + p * 0.42;

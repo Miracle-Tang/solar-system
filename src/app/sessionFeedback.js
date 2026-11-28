@@ -30,10 +30,12 @@ export function createSessionFeedback({
 }) {
   let lastBounceFeedbackMs = 0;
   let lastDeflectFeedbackMs = 0;
+  let lastDustCalloutMs = -Infinity;
 
   function resetThrottle() {
     lastBounceFeedbackMs = 0;
     lastDeflectFeedbackMs = 0;
+    lastDustCalloutMs = -Infinity;
   }
 
   function spawnWorldCallout(x, z, text, tone = 'cyan') {
@@ -90,6 +92,11 @@ export function createSessionFeedback({
     pickup(payload) {
       sound.playPickup(payload.combo || 1);
       scene.emitVfx('pickup', payload);
+      if (payload.kind === 'stardust') {
+        const now = performance.now();
+        if (now - lastDustCalloutMs < 360) return;
+        lastDustCalloutMs = now;
+      }
       const pts = payload.kind === 'stardust' ? computeStardustPoints(payload.combo || 1) : 300;
       const tag =
         payload.kind === 'cell'

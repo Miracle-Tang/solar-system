@@ -5,9 +5,10 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, devices, webkit } from 'playwright';
 import { SAVE_KEY } from '../src/core/save.js';
-import { LEVELS } from '../src/game/levels.js';
+import { LEVELS, getLevelById } from '../src/game/levels.js';
 import { createGameSession } from '../src/game/gameSession.js';
 import { pilotFirstMission } from './first-mission-pilot.mjs';
+import { createCampaignPilot } from './campaign-pilot.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -241,6 +242,96 @@ async function checkFirstMission(browser, pageErrors) {
     assert.equal(await page.locator('[data-level-id="2"]').isEnabled(), true, 'Next level remains unlocked after reload');
     assert.equal(await page.locator('[data-level-id="3"]').isDisabled(), true);
     console.log('✓ Fresh-save keyboard flight: victory, Apollo 11, next level and reload persistence');
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkSideMissions(browser, pageErrors) {
+  const context = await browser.newContext({ viewport: { width: 768, height: 520 }, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    page.on('pageerror', (error) => pageErrors.push(`[side missions] ${error.message}`));
+    const epoch = Date.now();
+    await page.clock.install({ time: epoch });
+    await page.clock.pauseAt(epoch + 1000);
+    await page.goto(BASE_URL, { waitUntil: 'load' });
+    await page.clock.runFor(32);
+
+    async function openSideMissions() {
+      await page.locator('#titleMapBtn').dispatchEvent('click');
+      await page.locator('#mapChapterTabs [data-chapter="ex"]').dispatchEvent('click');
+    }
+
+    const card = (id) => page.locator(`#mapLevelGrid [data-level-id="${id}"]`);
+    await openSideMissions();
+    assert.equal(await page.locator('#mapLevelGrid .stage-card').count(), 3);
+    for (const id of [13, 14, 15]) assert.ok(await card(id).isDisabled());
+    assert.match(await card(14).innerText(), /第 08 关/);
+    assert.match(await card(15).innerText(), /第 06 关/);
+
+    await page.evaluate(({ key, levels }) => {
+      const save = JSON.parse(localStorage.getItem(key) || '{}');
+      save.levels = Object.fromEntries(levels.map((id) => [id, { completed: true, stars: 1 }]));
+      localStorage.setItem(key, JSON.stringify(save));
+    }, { key: SAVE_KEY, levels: ['jupiter', 'titan'] });
+    await page.reload({ waitUntil: 'load' });
+    await page.clock.runFor(32);
+    await openSideMissions();
+    assert.ok(await card(13).isDisabled(), 'Grand Tour still requires the whole campaign');
+
+    await saveShot(page, '22_ex_starmap.png');
+
+    for (const id of [14, 15]) {
+      assert.ok(await card(id).isEnabled(), `Stage ${id} unlocks from its main mission`);
+      await card(id).focus();
+      await page.keyboard.press('Enter');
+      assert.ok(await page.isVisible('#briefingScreen'));
+      await page.clock.runFor(336);
+      await checkVisibleRectsInViewport(page, ['#briefingLaunchBtn', '#briefingBackBtn'], `briefing ${id}`);
+      await saveShot(page, `stage_${id}_briefing.png`);
+      await page.keyboard.press('Enter');
+
+      const level = getLevelById(id);
+      const mission = createGameSession(level);
+      const frameMs = 16;
+      const pilot = createCampaignPilot(frameMs / 1000);
+      const segments = [];
+      mission.start();
+      for (let frame = 0; frame < 2500 && mission.state === 'playing'; frame++) {
+        const input = pilot(mission, frame);
+        const keys = Object.keys(FLIGHT_KEYS).filter((action) => input[action]).map((action) => FLIGHT_KEYS[action]);
+        const previous = segments.at(-1);
+        if (previous && keys.join() === previous.keys.join()) previous.ms += frameMs;
+        else segments.push({ keys, ms: frameMs });
+        mission.step(frameMs / 1000, input);
+      }
+      assert.equal(mission.state, 'victory', `Reference route for stage ${id} completes`);
+
+      let held = [];
+      for (const { keys, ms } of segments) {
+        for (const key of held) if (!keys.includes(key)) await page.keyboard.up(key);
+        for (const key of keys) if (!held.includes(key)) await page.keyboard.down(key);
+        held = keys;
+        await page.clock.runFor(ms);
+      }
+      for (const key of held) await page.keyboard.up(key);
+      assert.ok(await page.isVisible('#resultScreen'), `Browser flight reaches stage ${id} result`);
+      const record = await page.evaluate(({ key, id }) => JSON.parse(localStorage.getItem(key)).levels[id],
+        { key: SAVE_KEY, id: level.saveId });
+      assert.equal(record?.completed, true, `Stage ${id} victory is saved`);
+      assert.ok(record.stars >= 1);
+      await page.locator('#resultMapBtn').focus();
+      await page.keyboard.press('Enter');
+      assert.ok(await card(id).locator('.star-on').count() >= 1);
+    }
+
+    await page.reload({ waitUntil: 'load' });
+    await page.clock.runFor(32);
+    await openSideMissions();
+    assert.match(await page.locator('[data-chapter="ex"]').innerText(), /2\/3/);
+    for (const id of [14, 15]) assert.ok(await card(id).locator('.star-on').count() >= 1);
+    console.log('✓ Side missions 14 and 15: separate prerequisites, keyboard victories, stars and reload persistence');
   } finally {
     await context.close();
   }
@@ -833,6 +924,7 @@ async function run() {
     console.log('✓ Mobile 390x844 Star Map, HUD (0 overlaps), and 30-entry Codex verified');
 
     await checkFirstMission(browser, pageErrors);
+    await checkSideMissions(browser, pageErrors);
     await checkMigratedSaveAndRenderer(browser, pageErrors);
     await checkLandscapeFlight(browser);
     await checkOfflineFlight(browser, pageErrors);
