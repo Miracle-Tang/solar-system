@@ -1,4 +1,6 @@
-import { LEVELS, getLevelById } from '../game/levels.js';
+import { LEVELS, EX_LEVEL, getLevelById } from '../game/levels.js';
+import { VALID_SKINS, VALID_MODULES } from './hangarData.js';
+import { MAX_GHOST_POINTS } from '../game/constants.js';
 
 export const SAVE_KEY = 'solaris-odyssey-save-v2';
 export const FLIGHT_RULESET_VERSION = 3;
@@ -46,9 +48,7 @@ export const DEFAULT_HANGAR = {
   module: 'balanced',
 };
 
-const VALID_SKINS = new Set(['solaris', 'cassini', 'voyager', 'parker']);
-const VALID_MODULES = new Set(['balanced', 'scanner', 'magnet', 'warp']);
-const EXTRA_SAVE_IDS = ['heliopause-ex'];
+const EXTRA_SAVE_IDS = [EX_LEVEL.saveId];
 
 function resolveStorage(storage) {
   if (storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function') {
@@ -150,7 +150,7 @@ function normalizeSave(raw, { legacy = false } = {}) {
       if (!allowedSaveIds.has(key) || !entry || typeof entry !== 'object') continue;
       if (!Array.isArray(entry.points) || entry.points.length < 2) continue;
       const cleanPoints = [];
-      for (let i = 0; i < entry.points.length && cleanPoints.length < 180; i++) {
+      for (let i = 0; i < entry.points.length && cleanPoints.length < MAX_GHOST_POINTS; i++) {
         const pt = entry.points[i];
         if (Array.isArray(pt) && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
           cleanPoints.push([Math.round(pt[0] * 100) / 100, Math.round(pt[1] * 100) / 100]);
@@ -210,7 +210,21 @@ export function loadSave(storage) {
       return writeSave(migrateLegacySave(JSON.parse(legacy)), target);
     }
 
-    const save = normalizeSave(JSON.parse(raw));
+    let parsedRaw = null;
+    try {
+      parsedRaw = JSON.parse(raw);
+    } catch {
+      if (legacy) {
+        try {
+          return writeSave(migrateLegacySave(JSON.parse(legacy)), target);
+        } catch {
+          return createEmptySave();
+        }
+      }
+      return createEmptySave();
+    }
+
+    const save = normalizeSave(parsedRaw);
     if (!legacy) return save;
     let backup;
     try {
@@ -307,17 +321,48 @@ export function recordLevelResult(
 
   save.levels[key] = updatedRecord;
   if (isNewBestTime && Array.isArray(ghostPoints) && ghostPoints.length >= 2) {
-    if (!save.ghosts || typeof save.ghosts !== 'object') save.ghosts = {};
-    save.ghosts[key] = {
-      timeSec: cleanTime,
-      points: ghostPoints.slice(0, 180).map((pt) => [
-        Math.round(pt[0] * 100) / 100,
-        Math.round(pt[1] * 100) / 100,
-      ]),
-    };
+    const cleanPoints = [];
+    for (let i = 0; i < ghostPoints.length; i++) {
+      const pt = ghostPoints[i];
+      if (Array.isArray(pt) && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+        cleanPoints.push([Math.round(pt[0] * 100) / 100, Math.round(pt[1] * 100) / 100]);
+      }
+    }
+    if (cleanPoints.length >= 2) {
+      let bounded = cleanPoints;
+      if (cleanPoints.length > MAX_GHOST_POINTS) {
+        // Preserve start and finish points when bounding ghost samples
+        bounded = [];
+        for (let i = 0; i < MAX_GHOST_POINTS; i++) {
+          const idx = Math.round((i / (MAX_GHOST_POINTS - 1)) * (cleanPoints.length - 1));
+          bounded.push(cleanPoints[idx]);
+        }
+      }
+      if (!save.ghosts || typeof save.ghosts !== 'object') save.ghosts = {};
+      save.ghosts[key] = {
+        timeSec: cleanTime,
+        points: bounded,
+      };
+    }
   }
   const newlyUnlocked = unlockCodexIds(save, unlockIds);
   return { save, levelRecord: updatedRecord, newlyUnlocked };
+}
+
+export function serializeSaveForExport(save) {
+  return JSON.stringify(normalizeSave(save), null, 2);
+}
+
+export function parseImportedSave(jsonText) {
+  if (typeof jsonText !== 'string' || !jsonText.trim()) return null;
+  try {
+    const raw = JSON.parse(jsonText);
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.version === 1 && !raw.levels) return migrateLegacySave(raw);
+    return normalizeSave(raw);
+  } catch {
+    return null;
+  }
 }
 
 export function resetSave(storage) {

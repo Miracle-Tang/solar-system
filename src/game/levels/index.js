@@ -1,0 +1,39 @@
+export { CHAPTERS } from './chapters.js';
+export { validateLevel } from './validator.js';
+
+import { STAGE_01_EARTH_MOON } from './chapter1/stage01-earth-moon.js';
+import { STAGE_02_MERCURY } from './chapter1/stage02-mercury.js';
+import { STAGE_03_VENUS } from './chapter1/stage03-venus.js';
+import { STAGE_04_MARS } from './chapter1/stage04-mars.js';
+import { STAGE_05_CERES_BELT } from './chapter2/stage05-ceres-belt.js';
+import { STAGE_06_JUPITER } from './chapter2/stage06-jupiter.js';
+import { STAGE_07_SATURN } from './chapter2/stage07-saturn.js';
+import { STAGE_08_TITAN } from './chapter2/stage08-titan.js';
+import { STAGE_09_URANUS } from './chapter3/stage09-uranus.js';
+import { STAGE_10_NEPTUNE } from './chapter3/stage10-neptune.js';
+import { STAGE_11_PLUTO } from './chapter3/stage11-pluto.js';
+import { STAGE_12_PARKER_HALLEY } from './chapter3/stage12-parker-halley.js';
+import { EX_LEVEL } from './ex/stage13-heliopause.js';
+
+export const LEVELS = [
+  STAGE_01_EARTH_MOON,
+  STAGE_02_MERCURY,
+  STAGE_03_VENUS,
+  STAGE_04_MARS,
+  STAGE_05_CERES_BELT,
+  STAGE_06_JUPITER,
+  STAGE_07_SATURN,
+  STAGE_08_TITAN,
+  STAGE_09_URANUS,
+  STAGE_10_NEPTUNE,
+  STAGE_11_PLUTO,
+  STAGE_12_PARKER_HALLEY,
+];
+
+export { EX_LEVEL };
+
+export function getLevelById(id) {
+  const numeric = Number(id);
+  if (numeric === EX_LEVEL.id) return EX_LEVEL;
+  return LEVELS.find((lvl) => lvl.id === numeric) || null;
+}

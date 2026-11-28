@@ -1,4 +1,5 @@
 import { clamp, damp, angleDiff } from '../core/math.js';
+import { BODIES_BY_ID } from '../core/codexData.js';
 
 export const SHIP_CONFIG = {
   accel: 54,
@@ -26,32 +27,10 @@ export const SHIP_CONFIG = {
   shipRadius: 1.8,
 };
 
-const BODY_GRAVITY_MASS = {
-  sun: 340,
-  jupiter: 230,
-  saturn: 170,
-  neptune: 95,
-  uranus: 90,
-  earth: 55,
-  venus: 48,
-  mars: 28,
-  mercury: 16,
-  ceres: 10,
-  pluto: 10,
-  comet: 4,
-  moon: 12,
-  io: 11,
-  europa: 10,
-  ganymede: 15,
-  callisto: 13,
-  enceladus: 6,
-  titan: 16,
-};
-
 export function getBodyGravityMass(body) {
   if (!body) return 0;
   if (typeof body.gravityMass === 'number') return body.gravityMass;
-  return BODY_GRAVITY_MASS[body.id] ?? 12;
+  return BODIES_BY_ID.get(body.id)?.gravityMass ?? 12;
 }
 
 export function createShipState(spawn = {}) {
@@ -231,10 +210,12 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
   if (ship.damageFlash > 0) ship.damageFlash = Math.max(0, ship.damageFlash - safeDt * 2.5);
 
   // Shield regeneration after safe cooldown
+  const shieldRegenScale = Number.isFinite(options.shieldRegenScale) ? options.shieldRegenScale : 1;
+  const effectiveRegenDelay = SHIP_CONFIG.shieldRegenDelay / Math.max(0.5, shieldRegenScale);
   if (ship.shield < ship.maxShield) {
     ship.timeSinceDamage += safeDt;
-    ship.shieldRegenProgress = clamp(ship.timeSinceDamage / SHIP_CONFIG.shieldRegenDelay, 0, 1);
-    if (ship.timeSinceDamage >= SHIP_CONFIG.shieldRegenDelay) {
+    ship.shieldRegenProgress = clamp(ship.timeSinceDamage / effectiveRegenDelay, 0, 1);
+    if (ship.timeSinceDamage >= effectiveRegenDelay) {
       ship.shield = Math.min(ship.maxShield, ship.shield + 1);
       ship.timeSinceDamage = 0;
       ship.shieldRegenProgress = 0;
@@ -249,8 +230,9 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
   const energyRegenScale = Number.isFinite(options.energyRegenScale) ? options.energyRegenScale : 1;
   if (ship.dashTimer <= 0) {
     if (energyDrainPerSec > 0) {
-      // Cold sectors suspend passive recharge. The drain stops at 15 energy.
-      if (ship.energy > 15) ship.energy = Math.max(15, ship.energy - energyDrainPerSec * safeDt);
+      // Cold sectors suspend passive recharge; warp efficiency mod slows the deep-space drain.
+      const effectiveDrain = energyDrainPerSec / Math.max(0.5, energyRegenScale);
+      if (ship.energy > 15) ship.energy = Math.max(15, ship.energy - effectiveDrain * safeDt);
     } else {
       ship.energy = clamp(ship.energy + SHIP_CONFIG.energyRegen * energyRegenScale * safeDt, 0, ship.maxEnergy);
     }
@@ -319,7 +301,13 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
       ship.vz = refVz + (settled ? 0 : vz);
     } else {
       ship.braking = false;
-      const dragFactor = Math.exp(-SHIP_CONFIG.linearDrag * safeDt);
+      const baseDrag = SHIP_CONFIG.linearDrag * (Number.isFinite(options.linearDragScale) ? options.linearDragScale : 1);
+      const effectiveDrag = ship.boostTimer > 0
+        ? baseDrag * 0.45
+        : ship.slipstreamTimer > 0
+          ? baseDrag * 0.55
+          : baseDrag;
+      const dragFactor = Math.exp(-effectiveDrag * safeDt);
       ship.vx *= dragFactor;
       ship.vz *= dragFactor;
     }
@@ -356,6 +344,7 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
       ship.boostMaxSpeed = Math.max(ship.boostMaxSpeed, 44);
       if (ship.slingshotCooldown <= 0) {
         ship.slingshotCooldown = 3.5;
+        ship.energy = clamp(ship.energy + 15, 0, ship.maxEnergy);
         events.push({
           type: 'slingshot',
           bodyId: grav.nearestGravityBody.id,
@@ -393,6 +382,7 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
       const bandDist = Math.abs(dist - (h.orbitRadius || 19.4));
       if (bandDist <= (h.halfWidth || 3.4) && dist > 1e-3) {
         ship.inSlipstream = true;
+        ship.slipstreamTimer = 1.4;
         const rx = dx / dist;
         const rz = dz / dist;
         const dir = h.direction >= 0 ? 1 : -1;
@@ -548,7 +538,9 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
       if (ship.heat >= 100) {
         const dealt = applyShieldDamage(ship, 1, 'thermal_overload', events, noDamage);
         damageTaken += dealt;
-        ship.heat = 42;
+        if (dealt > 0 || noDamage) {
+          ship.heat = 42;
+        }
         if (dealt > 0) {
           events.push({ type: 'thermal_overload', x: ship.x, z: ship.z });
         }
@@ -571,7 +563,7 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
   };
 }
 
-export function computeTrajectoryPreview(ship, worldBodies = [], steps = 28, stepDt = 0.065) {
+export function computeTrajectoryPreview(ship, worldBodies = [], steps = 28, stepDt = 0.065, options = {}) {
   const points = [];
   if (!ship) return points;
   let px = ship.x;
@@ -585,17 +577,27 @@ export function computeTrajectoryPreview(ship, worldBodies = [], steps = 28, ste
     vz = Math.sin(ship.angle) * 12;
   }
 
-  const dragFactor = Math.exp(-SHIP_CONFIG.linearDrag * stepDt);
+  const isBraking = Boolean(options.braking ?? ship.braking);
+  const refVx = options.brakeRelativeTo?.vx ?? 0;
+  const refVz = options.brakeRelativeTo?.vz ?? 0;
+  const baseDrag = SHIP_CONFIG.linearDrag * (Number.isFinite(options.linearDragScale) ? options.linearDragScale : 1);
+  const dragFactor = Math.exp(-(ship.boostTimer > 0 ? baseDrag * 0.45 : baseDrag) * stepDt);
+  const brakeFactor = Math.exp(-SHIP_CONFIG.brakeDamping * stepDt);
   const gravOut = { ax: 0, az: 0 };
 
   for (let i = 0; i < steps; i++) {
     accumulateGravity(px, pz, worldBodies, gravOut, false);
-    vx = (vx + gravOut.ax * stepDt) * dragFactor;
-    vz = (vz + gravOut.az * stepDt) * dragFactor;
+    if (isBraking) {
+      vx = refVx + (vx - refVx + gravOut.ax * stepDt) * brakeFactor;
+      vz = refVz + (vz - refVz + gravOut.az * stepDt) * brakeFactor;
+    } else {
+      vx = (vx + gravOut.ax * stepDt) * dragFactor;
+      vz = (vz + gravOut.az * stepDt) * dragFactor;
+    }
     px += vx * stepDt;
     pz += vz * stepDt;
 
-    points.push({ x: px, y: 0, z: pz });
+    points.push({ x: px, y: ship.y || 0, z: pz });
 
     // Stop arc if hitting a planet atmosphere shell
     let hitBody = false;

@@ -1,6 +1,7 @@
 export const TAU = Math.PI * 2;
 
 export function clamp(v, min, max) {
+  if (!Number.isFinite(v)) return min;
   return v < min ? min : v > max ? max : v;
 }
 
@@ -17,9 +18,7 @@ export function mod(v, d) {
 }
 
 export function angleDiff(from, to) {
-  let diff = mod(to - from + Math.PI, TAU) - Math.PI;
-  if (diff < -Math.PI) diff += TAU;
-  return diff;
+  return mod(to - from + Math.PI, TAU) - Math.PI;
 }
 
 export function mulberry32(seed) {

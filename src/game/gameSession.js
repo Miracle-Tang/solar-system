@@ -1,127 +1,19 @@
 import { angleDiff, clamp, lerp } from '../core/math.js';
 import { computeStardustPoints } from '../core/format.js';
 import { BODIES, BODIES_BY_ID } from '../core/codexData.js';
-import { getBodyPosition3D } from './orbits.js';
+import { MAX_GHOST_POINTS, DOCK_CONFIG, SCAN_CONFIG, SCORE_CONFIG, getMasteryRule } from './constants.js';
+import { computeWorldBodies, updateWorldBodiesInPlace, getRadialTangentBasis, resolveOffset } from './session/offsets.js';
 import { SHIP_CONFIG, createShipState, stepShipPhysics, computeTrajectoryPreview } from './physics.js';
 
 const SCAN_COOLDOWN_SEC = 0.42;
-const SCAN_DEFAULT_RADIUS = 14.5;
+const SCAN_DEFAULT_RADIUS = SCAN_CONFIG.defaultRadius;
 const STARDUST_MAGNET_RADIUS = 11.5;
 const STARDUST_COLLECT_RADIUS = 3.9;
 const COMBO_TIMEOUT_SEC = 4.2;
 const DOCK_TICK_INTERVAL_SEC = 0.35;
-const DOCK_MAX_RELATIVE_SPEED = 7;
+const DOCK_MAX_RELATIVE_SPEED = DOCK_CONFIG.maxRelSpeed;
 export const RADAR_MAX_RANGE = 135;
 const GHOST_SAMPLE_INTERVAL_SEC = 0.45;
-const MAX_GHOST_POINTS = 180;
-
-function computeWorldBodies(simTimeSec) {
-  const bodyPositions = new Map();
-  const bodies = [];
-  for (const body of BODIES) {
-    const pos = getBodyPosition3D(body, simTimeSec, BODIES_BY_ID);
-    const entry = {
-      id: body.id,
-      name: body.name,
-      en: body.en,
-      size: body.size,
-      gravityMass: body.gravityMass,
-      color: body.color || body.base || '#cbd5e1',
-      parentId: body.parentId || null,
-      x: pos.x,
-      y: pos.y || 0,
-      z: pos.z,
-    };
-    bodyPositions.set(body.id, entry);
-    bodies.push(entry);
-  }
-  return { bodies, bodyPositions };
-}
-
-function updateWorldBodiesInPlace(bodies, simTimeSec) {
-  for (let i = 0; i < bodies.length; i++) {
-    const entry = bodies[i];
-    const body = BODIES_BY_ID.get(entry.id);
-    if (!body) continue;
-    const pos = getBodyPosition3D(body, simTimeSec, BODIES_BY_ID);
-    entry.x = pos.x;
-    entry.y = pos.y || 0;
-    entry.z = pos.z;
-  }
-}
-
-function getRadialTangentBasis(pos) {
-  const r = Math.hypot(pos.x, pos.z);
-  if (r < 1e-4) {
-    return { ux: 1, uz: 0, tx: 0, tz: 1 };
-  }
-  const ux = pos.x / r;
-  const uz = pos.z / r;
-  return { ux, uz, tx: -uz, tz: ux };
-}
-
-function resolveOffset(anchorBodyId, offset, bodyPositions, elapsedSec) {
-  const anchor = bodyPositions.get(anchorBodyId) || { x: 0, y: 0, z: 0 };
-  const anchorY = anchor.y || 0;
-  if (!offset) return { x: anchor.x, y: anchorY, z: anchor.z };
-
-  // Interpolate smoothly toward another celestial body (e.g. Earth -> Moon, Uranus -> Neptune)
-  if (offset.towardBodyId) {
-    const target = bodyPositions.get(offset.towardBodyId) || anchor;
-    const dx = target.x - anchor.x;
-    const dz = target.z - anchor.z;
-    const dist = Math.hypot(dx, dz) || 1;
-    const px = -dz / dist;
-    const pz = dx / dist;
-    const t = offset.t ?? 0.5;
-    const perp = offset.perp ?? 0;
-    return {
-      x: lerp(anchor.x, target.x, t) + px * perp,
-      y: lerp(anchorY, target.y || 0, t),
-      z: lerp(anchor.z, target.z, t) + pz * perp,
-    };
-  }
-
-  // Strictly anti-sunward offset (e.g. Comet tail debris)
-  if (typeof offset.antiSun === 'number') {
-    const basis = getRadialTangentBasis(anchor);
-    const perp = offset.perp ?? 0;
-    return {
-      x: anchor.x + basis.ux * offset.antiSun + basis.tx * perp,
-      y: anchorY,
-      z: anchor.z + basis.uz * offset.antiSun + basis.tz * perp,
-    };
-  }
-
-  // Polar orbital offset around anchor body
-  if (typeof offset.orbitRadius === 'number') {
-    const angle = (offset.orbitAngle ?? 0) + (offset.orbitSpeed ?? 0) * elapsedSec;
-    return {
-      x: anchor.x + Math.cos(angle) * offset.orbitRadius,
-      y: anchorY,
-      z: anchor.z + Math.sin(angle) * offset.orbitRadius,
-    };
-  }
-
-  // Sun-relative radial/tangent frame around anchor body
-  if (typeof offset.radial === 'number' || typeof offset.tangent === 'number') {
-    const basis = getRadialTangentBasis(anchor);
-    const rad = offset.radial ?? 0;
-    const tan = offset.tangent ?? 0;
-    return {
-      x: anchor.x + basis.ux * rad + basis.tx * tan,
-      y: anchorY,
-      z: anchor.z + basis.uz * rad + basis.tz * tan,
-    };
-  }
-
-  // Direct local XZ delta
-  return {
-    x: anchor.x + (offset.dx ?? 0),
-    y: anchorY,
-    z: anchor.z + (offset.dz ?? 0),
-  };
-}
 
 export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = false } = {}) {
   if (!level) {
@@ -131,6 +23,9 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
   const scanRadiusScale = modifiers?.scanRadiusScale || 1;
   const magnetRadiusScale = modifiers?.magnetRadiusScale || 1;
   const energyRegenScale = modifiers?.energyRegenScale || 1;
+  const shieldRegenScale = modifiers?.shieldRegenScale || 1;
+  const sonarDurationScale = modifiers?.sonarDurationScale || 1;
+  const dockGraceBonus = modifiers?.dockGraceBonus || 0;
   const effectiveScanDefault = SCAN_DEFAULT_RADIUS * scanRadiusScale;
   const effectiveMagnetRadius = STARDUST_MAGNET_RADIUS * magnetRadiusScale;
   const objectivesById = new Map(level.phases.flatMap(({ objectives }) =>
@@ -170,6 +65,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
   let planeFocusBodyId = level.focusBodyId;
   let sonarRevealTimer = 0;
   let thermalWarned = false;
+  let maxHeatReached = 0;
   let slipstreamChimeTimer = 0;
   let slipstreamStep = 0;
   let ghostSampleIntervalSec = GHOST_SAMPLE_INTERVAL_SEC;
@@ -285,7 +181,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
 
   function updateDynamicPositions(dt) {
     if (bodies.length > 0) {
-      updateWorldBodiesInPlace(bodies, simTimeSec);
+      updateWorldBodiesInPlace(bodies, simTimeSec, bodyPositions);
     } else {
       const world = computeWorldBodies(simTimeSec);
       bodies = world.bodies;
@@ -363,6 +259,10 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     // Update hazards
     for (const h of hazards) {
       const phaseOk = phaseIndex >= (h.phaseMin ?? 0);
+      if (phaseOk && h.activatedAtSec == null) {
+        h.activatedAtSec = elapsedSec;
+      }
+      const hazardAge = phaseOk ? Math.max(0, elapsedSec - (h.activatedAtSec ?? 0)) : 0;
       h.visible = phaseOk;
       if (!phaseOk) {
         h.active = false;
@@ -401,12 +301,20 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       }
 
       if (h.type === 'wind') {
-        const anchor = bodyPositions.get(h.anchorBodyId) || { x: 0, y: 0, z: 0 };
-        const dx = hx - anchor.x;
-        const dz = hz - anchor.z;
-        const dist = Math.hypot(dx, dz) || 1;
-        const rx = dx / dist;
-        const rz = dz / dist;
+        let rx;
+        let rz;
+        if (h.sunOutward) {
+          const sunDist = Math.hypot(hx, hz) || 1;
+          rx = hx / sunDist;
+          rz = hz / sunDist;
+        } else {
+          const anchor = bodyPositions.get(h.anchorBodyId) || { x: 0, y: 0, z: 0 };
+          const dx = hx - anchor.x;
+          const dz = hz - anchor.z;
+          const dist = Math.hypot(dx, dz) || 1;
+          rx = dx / dist;
+          rz = dz / dist;
+        }
         const tx = -rz;
         const tz = rx;
         h.forceX = tx * (h.forceTangent || 0) + rx * (h.forceRadial || 0);
@@ -414,16 +322,18 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
         h.active = true;
       } else if (h.type === 'heatwave') {
         const period = h.period || 4.8;
-        const t = (elapsedSec % period) / period;
-        h.active = t < 0.78;
-        h.warning = t >= 0.78;
-        h.warningProgress = h.warning ? (t - 0.78) / 0.22 : 0;
-        h.currentRadius = lerp(h.minRadius || 8, h.maxRadius || 40, clamp(t / 0.78, 0, 1));
+        const t = (hazardAge % period) / period;
+        h.warning = t < 0.22;
+        h.active = t >= 0.22;
+        h.warningProgress = h.warning ? t / 0.22 : 0;
+        h.currentRadius = h.active
+          ? lerp(h.minRadius || 8, h.maxRadius || 40, clamp((t - 0.22) / 0.78, 0, 1))
+          : (h.minRadius || 8);
       } else if (h.type === 'plume') {
         const cycle = h.cycle || 4.6;
         const warnDur = h.warningDuration || 1.3;
         const actDur = h.activeDuration || 1.5;
-        const t = elapsedSec % cycle;
+        const t = hazardAge % cycle;
         const dormantDur = Math.max(0.4, cycle - warnDur - actDur);
         if (t < dormantDur) {
           h.warning = false;
@@ -442,12 +352,12 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
         const cycle = h.cycle || 5.2;
         const warnDur = h.warningDuration || 1.5;
         const actDur = h.activeDuration || 1.35;
-        const t = elapsedSec % cycle;
+        const t = hazardAge % cycle;
         const dormantDur = Math.max(0.5, cycle - warnDur - actDur);
         const tracked = h.trackBodyId ? bodyPositions.get(h.trackBodyId) : null;
         const baseAngle = tracked ? Math.atan2(tracked.z - hz, tracked.x - hx) : 0;
         // Alternate slightly across cycles so the player can read and weave cleanly
-        const cycleIdx = Math.floor(elapsedSec / cycle);
+        const cycleIdx = Math.floor(hazardAge / cycle);
         const swing = (cycleIdx % 2 === 0 ? 1 : -1) * (h.angleBias || 0.08);
         h.angle = baseAngle + swing;
         if (t < dormantDur) {
@@ -502,6 +412,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     dockTickTimer = 0;
     sonarRevealTimer = 0;
     thermalWarned = false;
+    maxHeatReached = 0;
     slipstreamChimeTimer = 0;
     slipstreamStep = 0;
     ghostSampleIntervalSec = GHOST_SAMPLE_INTERVAL_SEC;
@@ -545,14 +456,20 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     const stardustCollected = stardustCollectedCount;
     const stardustTotal = stardust.length;
     const efficiency = elapsedSec <= level.recommendedTimeSec;
-    let mastery = { label: '全程无伤', earned: damageTaken === 0 };
-    if (level.mastery === 'dock') {
-      mastery = { label: '一次稳定停泊', earned: dockCorrections === 0 };
-    } else if (level.mastery === 'clean-dock') {
-      mastery = { label: '无伤进场并一次停泊', earned: damageTaken === 0 && dockCorrections === 0 };
-    } else if (level.mastery === 'tangent') {
-      mastery = { label: '沿出射切线高速进入助推环', earned: precisionBoost };
-    }
+    const masteryRule = getMasteryRule(level);
+    const masteryStats = {
+      damageTaken,
+      dockCorrections,
+      precisionBoost,
+      maxHeatReached,
+      stardustRatio: stardustTotal > 0 ? stardustCollected / stardustTotal : 1,
+      finalEnergy: ship?.energy ?? 0,
+    };
+    const mastery = {
+      id: masteryRule.id,
+      label: masteryRule.label,
+      earned: masteryRule.evaluate(masteryStats),
+    };
     const stars = 1 + Number(efficiency) + Number(mastery.earned);
     const timeBonus = Math.max(0, Math.round((level.recommendedTimeSec - elapsedSec) * 18));
     const shieldBonus = ship.shield * 250;
@@ -651,7 +568,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     }
     scanCooldown = SCAN_COOLDOWN_SEC;
     if (level.amberHaze) {
-      sonarRevealTimer = 4.5;
+      sonarRevealTimer = SCAN_CONFIG.sonarDurationSec * sonarDurationScale;
     }
     scanPulse = {
       active: true,
@@ -789,7 +706,14 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       return trajectory;
     }
     if (ship.gravityStrength > 0.1 || ship.braking || ship.boostTimer > 0) {
-      trajectory = computeTrajectoryPreview(ship, bodies, 28, 0.065);
+      const activeDock = objectives.find(
+        (obj) => obj.kind === 'dock' && !obj.completed && !obj.locked && Math.hypot(obj.x - ship.x, obj.z - ship.z) <= (obj.radius || 11) * 2.2
+      );
+      trajectory = computeTrajectoryPreview(ship, bodies, 28, 0.065, {
+        braking: ship.braking,
+        brakeRelativeTo: activeDock ? { vx: activeDock.vx || 0, vz: activeDock.vz || 0 } : null,
+        linearDragScale: level.linearDragScale,
+      });
       for (const pt of trajectory) pt.y = planeY;
     } else {
       trajectory = [];
@@ -830,7 +754,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       return distance <= (hazard.maxRadius ?? hazard.radius) + 12;
     });
     if (warningHazard && warningHazardId !== warningHazard.id) {
-      emit('hazard_warning', { type: warningHazard.type });
+      emit('hazard_warning', { type: warningHazard.type, anchorBodyId: warningHazard.anchorBodyId });
     }
     warningHazardId = warningHazard?.id ?? null;
 
@@ -909,10 +833,13 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       energyDrainPerSec: level.energyDrainPerSec || 0,
       brakeRelativeTo: nearbyDock,
       energyRegenScale,
+      shieldRegenScale,
+      linearDragScale: level.linearDragScale,
       thermal: thermalOpt,
     });
     ship.y = planeY;
     damageTaken += phys.damageTaken;
+    if (ship.heat > maxHeatReached) maxHeatReached = ship.heat;
 
     if (ship.heat >= 75 && !ship.inShadow) {
       if (!thermalWarned) {
@@ -983,6 +910,9 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
         const pullSpeed = 28 + (1 - dist / effectiveMagnetRadius) * 26;
         dust.x += (dx / dist) * pullSpeed * safeDt;
         dust.z += (dz / dist) * pullSpeed * safeDt;
+      } else if (dust.magnetized && dist > effectiveMagnetRadius * 1.65) {
+        dust.magnetized = false;
+        dust.pulled = false;
       }
     }
 
@@ -1014,6 +944,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
         obj.speedQualified = Math.hypot(ship.vx - obj.vx, ship.vz - obj.vz) <=
           (obj.maxRelativeSpeed ?? DOCK_MAX_RELATIVE_SPEED);
         if (obj.inRange && obj.speedQualified) {
+          obj.dockGraceTimer = 0;
           obj.progress = clamp(obj.progress + safeDt / holdDur, 0, 1);
           dockTickTimer += safeDt;
           if (dockTickTimer >= DOCK_TICK_INTERVAL_SEC && obj.progress < 1) {
@@ -1037,10 +968,22 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
               z: obj.z,
             });
           }
+        } else if (obj.progress > 0) {
+          const graceLimit = DOCK_CONFIG.graceWindowSec + dockGraceBonus;
+          obj.dockGraceTimer = (obj.dockGraceTimer || 0) + safeDt;
+          if (obj.dockGraceTimer > graceLimit) {
+            dockTickTimer = 0;
+            if (!obj.gracePenaltyCounted && obj.progress >= 0.1) {
+              dockCorrections += 1;
+              obj.gracePenaltyCounted = true;
+            }
+            obj.progress = Math.max(0, obj.progress - DOCK_CONFIG.decayRatePerSec * safeDt);
+            if (obj.progress === 0) obj.gracePenaltyCounted = false;
+          }
         } else {
           dockTickTimer = 0;
-          if (obj.progress >= 0.1) dockCorrections += 1;
-          obj.progress = 0;
+          obj.dockGraceTimer = 0;
+          obj.gracePenaltyCounted = false;
         }
       } else if (obj.kind === 'gate') {
         if (dist <= (obj.radius || 8)) {
@@ -1069,8 +1012,12 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
           ship.dashTimer = 0;
           ship.boostTimer = obj.boostDuration;
           ship.boostMaxSpeed = obj.boostSpeed;
-          ship.vx = Math.cos(heading) * obj.boostSpeed;
-          ship.vz = Math.sin(heading) * obj.boostSpeed;
+          ship.angle = heading;
+          ship.heading = heading;
+          ship.forwardX = Math.cos(heading);
+          ship.forwardZ = Math.sin(heading);
+          ship.vx = ship.forwardX * obj.boostSpeed;
+          ship.vz = ship.forwardZ * obj.boostSpeed;
           ship.speed = obj.boostSpeed;
           ship.energy = clamp(ship.energy + 40, 0, ship.maxEnergy);
           score += 400;
@@ -1168,7 +1115,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
             type: 'stardust',
             label: obj.label,
             x: nearest.x,
-            y: 0,
+            y: nearest.y ?? planeY,
             z: nearest.z,
             radius: 3.9,
             dist: bestDist,
@@ -1186,7 +1133,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
           type: obj.kind,
           label: obj.label,
           x: obj.x,
-          y: 0,
+          y: obj.y ?? planeY,
           z: obj.z,
           radius: obj.kind === 'scan' ? obj.scanRadius : obj.radius,
           dist: Math.hypot(obj.x - ship.x, obj.z - ship.z),
@@ -1362,6 +1309,14 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     ship.vx = 0;
     ship.vz = 0;
     ship.speed = 0;
+    ship.dashTimer = 0;
+    ship.boostTimer = 0;
+    ship.heat = 0;
+    ship.inShadow = false;
+    ship.inSlipstream = false;
+    ship.slingshotActive = false;
+    ship.nearestGravityBody = null;
+    trajectory = [];
     syncPrevState();
   }
 
@@ -1463,6 +1418,12 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     },
     get result() {
       return result;
+    },
+    get isFreeRoam() {
+      return freeRoam;
+    },
+    get freeRoamOrbitOnly() {
+      return false;
     },
     start,
     pause,
