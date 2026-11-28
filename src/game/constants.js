@@ -1,15 +1,43 @@
 /**
- * Single Source of Truth (SSOT) for gameplay constants, scoring, docking, ghosting, and mastery rules.
+ * Single Source of Truth (SSOT) for gameplay constants, scoring, docking, ghosting,
+ * objective/hazard enums, and mastery rules.
  */
 
 export const MAX_GHOST_POINTS = 180;
-export const GHOST_SAMPLE_INTERVAL_SEC = 0.25;
-export const RADAR_MAX_RANGE = 110;
+export const GHOST_SAMPLE_INTERVAL_SEC = 0.45;
+export const RADAR_MAX_RANGE = 135;
+
+export const VALID_OBJECTIVE_KINDS = new Set([
+  'scan',
+  'dock',
+  'gate',
+  'boost',
+  'collect_stardust',
+  'pickup_cell',
+  'collect_crystal',
+]);
+
+export const VALID_HAZARD_TYPES = new Set([
+  'wind',
+  'heatwave',
+  'plume',
+  'solar_flare',
+  'slipstream',
+  'rock',
+  'asteroid',
+  'ice_shard',
+]);
+
+export const STARDUST_CONFIG = {
+  magnetRadius: 11.5,
+  collectRadius: 3.9,
+  comboTimeoutSec: 4.2,
+};
 
 export const SCAN_CONFIG = {
   defaultRadius: 14.5,
   defaultProbeRadius: 15,
-  cooldownSec: 0.35,
+  cooldownSec: 0.42,
   sonarDurationSec: 4.5,
 };
 
@@ -18,6 +46,7 @@ export const DOCK_CONFIG = {
   maxRelSpeed: 7.0,
   graceWindowSec: 0.22,
   decayRatePerSec: 0.75,
+  tickIntervalSec: 0.35,
 };
 
 export const SCORE_CONFIG = {
@@ -26,14 +55,15 @@ export const SCORE_CONFIG = {
   dockObjective: 450,
   boostObjective: 400,
   gateObjective: 400,
-  stardustObjective: 350,
+  stardustObjective: 300,
   phaseBonus: 500,
   probeDiscovery: 800,
-  zeroDamageBonus: 1000,
+  victoryBaseBonus: 1000,
+  shieldRemainingBonus: 250,
   speedBonusPerSec: 18,
   energyCellRestore: 65,
   boostEnergyRestore: 40,
-  slingshotEnergyRestore: 15,
+  galileanBoostEnergyRestore: 20,
 };
 
 export const MASTERY_RULES = {

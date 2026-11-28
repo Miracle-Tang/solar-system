@@ -1,5 +1,7 @@
 import { formatHudTimer, formatShortTime } from '../core/format.js';
-import { RADAR_MAX_RANGE } from '../game/gameSession.js';
+import { createMiniRadar } from './hud/miniRadar.js';
+import { createWorldOverlays } from './hud/worldOverlays.js';
+import { createHudNotifications } from './hud/notifications.js';
 
 function parseProgressFraction(text, fallback) {
   if (typeof text === 'string') {
@@ -28,7 +30,12 @@ function readCoords(obj) {
   return null;
 }
 
-const VALID_TONES = new Set(['gold', 'cyan', 'violet', 'coral', 'emerald']);
+function isReducedMotionActive() {
+  return (
+    document.body.classList.contains('reduced-motion') ||
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
+  );
+}
 
 export function createHud(callbacks = {}) {
   const hudRoot = document.getElementById('hud');
@@ -56,7 +63,6 @@ export function createHud(callbacks = {}) {
   const pauseBtn = document.getElementById('hudPauseBtn');
 
   const radarCanvas = document.getElementById('hudRadar');
-  const radarCtx = radarCanvas ? radarCanvas.getContext('2d') : null;
   const bottomLeftCluster = hudRoot?.querySelector('.hud-bottom-left') || null;
 
   const shieldValEl = document.getElementById('hudShieldVal');
@@ -78,16 +84,8 @@ export function createHud(callbacks = {}) {
   const scanPromptTextEl = document.getElementById('hudScanPromptText');
   const dockBarEl = document.getElementById('hudDockBar');
   const dockFillEl = document.getElementById('hudDockFill');
-  const targetPointersEl = document.getElementById('targetPointers');
-  const floatingCalloutsEl = document.getElementById('floatingCallouts');
-  const phaseBannerEl = document.getElementById('phaseBanner');
-  const phaseBannerTitleEl = document.getElementById('phaseBannerTitle');
-  const phaseBannerSubtitleEl = document.getElementById('phaseBannerSubtitle');
-  const toastEl = document.getElementById('toast');
-  const damageVignetteEl = document.getElementById('damageVignette');
   const touchControlsEl = document.getElementById('touchControls');
 
-  // Wire HUD toolbar buttons
   viewBtn?.addEventListener('click', () => callbacks.onToggleView?.());
   photoBtn?.addEventListener('click', () => callbacks.onEnterPhoto?.());
   soundBtn?.addEventListener('click', () => callbacks.onToggleSound?.());
@@ -128,174 +126,28 @@ export function createHud(callbacks = {}) {
     button.addEventListener('lostpointercapture', release);
   });
 
-  let bottomLeftRect = null;
-  const pointerWidths = new WeakMap();
-  const layoutObserver = new ResizeObserver((entries) => {
-    for (const entry of entries) {
-      if (entry.target === bottomLeftCluster) {
-        bottomLeftRect = null;
-      } else {
-        pointerWidths.set(entry.target, entry.borderBoxSize?.[0]?.inlineSize || entry.contentRect.width + 20);
-      }
-    }
-  });
-  if (bottomLeftCluster) layoutObserver.observe(bottomLeftCluster);
-  window.addEventListener('resize', () => { bottomLeftRect = null; });
-
-  // Pooled offscreen directional pointer DOM elements
-  const pointerPool = [];
-  function ensurePointerNode(index) {
-    if (pointerPool[index]) return pointerPool[index];
-    const el = document.createElement('div');
-    el.className = 'target-pointer';
-    el.hidden = true;
-
-    const arrow = document.createElement('span');
-    arrow.className = 'target-pointer-arrow';
-    arrow.textContent = '➤';
-
-    const label = document.createElement('span');
-    label.className = 'target-pointer-label';
-
-    const dist = document.createElement('span');
-    dist.className = 'target-pointer-dist num';
-
-    el.append(arrow, label, dist);
-    targetPointersEl?.appendChild(el);
-    layoutObserver.observe(el);
-    const entry = {
-      el,
-      arrow,
-      label,
-      dist,
-      lastClass: 'target-pointer',
-      lastLabel: '',
-      lastDist: '',
-      lastTransform: '',
-      lastArrowTransform: '',
-    };
-    pointerPool[index] = entry;
-    return entry;
-  }
-
-  // Pooled 3D -> 2D floating callout DOM nodes (ring buffer, max 12 active)
-  const MAX_CALLOUTS = 12;
-  const calloutPool = [];
-  let calloutCursor = 0;
-
-  function ensureCalloutNode(index) {
-    if (calloutPool[index]) return calloutPool[index];
-    const el = document.createElement('div');
-    el.className = 'floating-callout tone-cyan';
-    el.hidden = true;
-    floatingCalloutsEl?.appendChild(el);
-    const entry = { el, timer: null, anim: null, x: 0, y: 0, expiresAt: 0 };
-    calloutPool[index] = entry;
-    return entry;
-  }
-
-  function clearCallouts() {
-    for (const c of calloutPool) {
-      if (c.timer) {
-        clearTimeout(c.timer);
-        c.timer = null;
-      }
-      if (c.anim) {
-        c.anim.cancel();
-        c.anim = null;
-      }
-      c.expiresAt = 0;
-      c.el.hidden = true;
-    }
-  }
-
-  function isReducedMotionActive() {
-    return (
-      document.body.classList.contains('reduced-motion') ||
-      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
-    );
-  }
-
-  function spawnCallout(screenX, screenY, text, tone = 'cyan') {
-    if (!floatingCalloutsEl || !visible || !text) return;
-    if (!Number.isFinite(screenX) || !Number.isFinite(screenY)) return;
-
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let x = Math.max(64, Math.min(vw - 64, screenX));
-    let y = Math.max(70, Math.min(vh - 76, screenY - 28));
-    const safeTone = VALID_TONES.has(tone) ? tone : 'cyan';
-
-    // De-overlap against active callouts using full animation lifetime (960ms)
-    const now = performance.now();
-    for (let pass = 0; pass < 8; pass++) {
-      let collided = false;
-      for (const other of calloutPool) {
-        if (other.el.hidden || now > other.expiresAt) continue;
-        if (Math.abs(x - other.x) < 126 && Math.abs(y - other.y) < 34) {
-          y = Math.max(64, other.y - 34);
-          collided = true;
-          break;
-        }
-      }
-      if (!collided) break;
-    }
-
-    const entry = ensureCalloutNode(calloutCursor);
-    calloutCursor = (calloutCursor + 1) % MAX_CALLOUTS;
-
-    if (entry.timer) {
-      clearTimeout(entry.timer);
-      entry.timer = null;
-    }
-    if (entry.anim) {
-      entry.anim.cancel();
-      entry.anim = null;
-    }
-
-    entry.x = x;
-    entry.y = y;
-    entry.expiresAt = now + 960;
-    entry.el.hidden = false;
-    entry.el.className = `floating-callout tone-${safeTone}`;
-    entry.el.textContent = String(text);
-    entry.el.style.left = `${Math.round(x)}px`;
-    entry.el.style.top = `${Math.round(y)}px`;
-
-    if (typeof entry.el.animate === 'function') {
-      const reduced = isReducedMotionActive();
-      const keyframes = reduced
-        ? [
-            { opacity: 0, transform: 'translate(-50%, -100%)' },
-            { opacity: 1, transform: 'translate(-50%, -100%)', offset: 0.16 },
-            { opacity: 1, transform: 'translate(-50%, -100%)', offset: 0.8 },
-            { opacity: 0, transform: 'translate(-50%, -100%)' },
-          ]
-        : [
-            { opacity: 0, transform: 'translate(-50%, -20%) scale(0.88)' },
-            { opacity: 1, transform: 'translate(-50%, -62%) scale(1.04)', offset: 0.18 },
-            { opacity: 0.95, transform: 'translate(-50%, -135%) scale(1)', offset: 0.75 },
-            { opacity: 0, transform: 'translate(-50%, -185%) scale(0.96)' },
-          ];
-      entry.anim = entry.el.animate(keyframes, {
-        duration: 940,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        fill: 'forwards',
-      });
-    }
-
-    entry.timer = setTimeout(() => {
-      if (entry.anim) {
-        entry.anim.cancel();
-        entry.anim = null;
-      }
-      entry.el.hidden = true;
-      entry.timer = null;
-    }, 960);
-  }
-
-  // State caches to prevent redundant DOM writes every frame
   let visible = false;
+
+  const radar = createMiniRadar(radarCanvas, readCoords);
+  const overlays = createWorldOverlays({
+    targetPointersEl: document.getElementById('targetPointers'),
+    floatingCalloutsEl: document.getElementById('floatingCallouts'),
+    bottomLeftCluster,
+    readCoords,
+    isVisible: () => visible,
+    isReducedMotionActive,
+  });
+  const notifications = createHudNotifications({
+    phaseBannerEl: document.getElementById('phaseBanner'),
+    phaseBannerTitleEl: document.getElementById('phaseBannerTitle'),
+    phaseBannerSubtitleEl: document.getElementById('phaseBannerSubtitle'),
+    toastEl: document.getElementById('toast'),
+    damageVignetteEl: document.getElementById('damageVignette'),
+    energyTrackEl,
+    isReducedMotionActive,
+  });
+
+  // Value caches to avoid redundant DOM writes each frame
   let lastStageId = null;
   let lastPhaseCount = -1;
   let lastPhaseIndex = -1;
@@ -304,16 +156,6 @@ export function createHud(callbacks = {}) {
   let lastAudio = null;
   let lastCameraMode = null;
   let hasFlown = false;
-  let bannerTimer = null;
-  let bannerAnim = null;
-  let toastTimer = null;
-  let deniedTimer = null;
-  let radarDpr = 1;
-  let radarBgCanvas = null;
-  let radarBgDpr = 0;
-  let radarConeGrad = null;
-  let radarConeDpr = 0;
-  let lastRadarDrawMs = 0;
 
   let lastPhaseTitle = '';
   let lastPhaseProgText = '';
@@ -357,82 +199,25 @@ export function createHud(callbacks = {}) {
     lastFlightStateKey = '';
     lastThermalPct = -1;
     lastThermalMode = '';
-    lastRadarDrawMs = 0;
-  }
-
-  function setupRadarDpi() {
-    if (!radarCanvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const targetSize = Math.round(112 * dpr);
-    if (dpr === radarDpr && radarCanvas.width === targetSize && radarBgDpr === dpr) return;
-    radarDpr = dpr;
-    radarCanvas.width = targetSize;
-    radarCanvas.height = targetSize;
-
-    // Pre-render static concentric radar rings & crosshairs offscreen
-    radarBgCanvas = document.createElement('canvas');
-    radarBgCanvas.width = targetSize;
-    radarBgCanvas.height = targetSize;
-    const bgCtx = radarBgCanvas.getContext('2d');
-    if (bgCtx) {
-      const size = 112;
-      const cx = size / 2;
-      const cy = size / 2;
-      const radius = 50;
-      bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      bgCtx.strokeStyle = 'rgba(103, 232, 249, 0.16)';
-      bgCtx.lineWidth = 1;
-      for (const frac of [0.36, 0.7, 1]) {
-        bgCtx.beginPath();
-        bgCtx.arc(cx, cy, radius * frac, 0, Math.PI * 2);
-        bgCtx.stroke();
-      }
-      bgCtx.strokeStyle = 'rgba(170, 200, 255, 0.1)';
-      bgCtx.beginPath();
-      bgCtx.moveTo(cx - radius, cy);
-      bgCtx.lineTo(cx + radius, cy);
-      bgCtx.moveTo(cx, cy - radius);
-      bgCtx.lineTo(cx, cy + radius);
-      bgCtx.stroke();
-      radarBgDpr = dpr;
-    }
-  }
-
-  function clearPointers() {
-    for (const p of pointerPool) {
-      p.el.hidden = true;
-    }
+    radar.reset();
   }
 
   function setVisible(bool) {
-    bottomLeftRect = null;
+    overlays.invalidateLayout();
     visible = Boolean(bool);
     if (hudRoot) hudRoot.hidden = !visible;
     if (!visible) {
-      clearPointers();
-      clearCallouts();
-      if (bannerTimer) {
-        clearTimeout(bannerTimer);
-        bannerTimer = null;
-      }
-      if (bannerAnim) {
-        bannerAnim.cancel();
-        bannerAnim = null;
-      }
-      if (deniedTimer) {
-        clearTimeout(deniedTimer);
-        deniedTimer = null;
-      }
-      energyTrackEl?.classList.remove('is-denied');
-      if (phaseBannerEl) phaseBannerEl.hidden = true;
+      overlays.clearPointers();
+      overlays.clearCallouts();
+      notifications.clearTransient();
       if (scanPromptEl) scanPromptEl.hidden = true;
       if (flightStateEl) flightStateEl.hidden = true;
       resetValueCaches();
     } else {
       hasFlown = false;
       keyHintEl?.classList.remove('is-faded');
-      setupRadarDpi();
-      lastRadarDrawMs = 0;
+      radar.setupDpi();
+      radar.reset();
     }
   }
 
@@ -491,329 +276,13 @@ export function createHud(callbacks = {}) {
       segs[i].classList.toggle('active', active);
       segs[i].classList.toggle('is-low', curS === 1);
       segs[i].classList.toggle('is-regen', regenThis);
-      if (regenThis) {
-        segs[i].style.setProperty('--regen', `${Math.round(regen01 * 100)}%`);
-      } else {
-        segs[i].style.removeProperty('--regen');
-      }
+      if (regenThis) segs[i].style.setProperty('--regen', `${Math.round(regen01 * 100)}%`);
+      else segs[i].style.removeProperty('--regen');
     }
 
     if (curS !== lastShield && shieldValEl) {
       shieldValEl.textContent = `${curS}/${maxS}`;
       lastShield = curS;
-    }
-  }
-
-  function drawMiniRadar(snapshot) {
-    if (!radarCtx || !radarCanvas || radarCanvas.offsetParent === null) return;
-    const now = performance.now();
-    if (lastRadarDrawMs > 0 && now - lastRadarDrawMs < 33) return;
-    lastRadarDrawMs = now;
-    setupRadarDpi();
-
-    const size = 112;
-    const cx = size / 2;
-    const cy = size / 2;
-    const radius = 50;
-    const radarRange = RADAR_MAX_RANGE;
-
-    radarCtx.save();
-    radarCtx.setTransform(radarDpr, 0, 0, radarDpr, 0, 0);
-    radarCtx.clearRect(0, 0, size, size);
-    if (radarBgCanvas) {
-      radarCtx.drawImage(radarBgCanvas, 0, 0, size, size);
-    }
-
-    const ship = snapshot?.ship || {};
-    const shipX = Number(ship.x) || 0;
-    const shipZ = Number(ship.z) || 0;
-    const heading = Number.isFinite(ship.angle)
-      ? ship.angle
-      : Number.isFinite(ship.heading)
-        ? ship.heading
-        : 0;
-
-    // Heading FOV cone (world XZ: +X right, +Z down on top-down map)
-    if (!radarConeGrad || radarConeDpr !== radarDpr) {
-      radarConeGrad = radarCtx.createRadialGradient(0, 0, 2, 0, 0, radius * 0.85);
-      radarConeGrad.addColorStop(0, 'rgba(103, 232, 249, 0.24)');
-      radarConeGrad.addColorStop(1, 'rgba(103, 232, 249, 0)');
-      radarConeDpr = radarDpr;
-    }
-    radarCtx.save();
-    radarCtx.translate(cx, cy);
-    radarCtx.rotate(heading);
-    radarCtx.fillStyle = radarConeGrad;
-    radarCtx.beginPath();
-    radarCtx.moveTo(0, 0);
-    radarCtx.arc(0, 0, radius * 0.85, -0.45, 0.45);
-    radarCtx.closePath();
-    radarCtx.fill();
-    radarCtx.restore();
-
-    const toRadar = (wx, wz, clampEdge = false) => {
-      const dx = wx - shipX;
-      const dz = wz - shipZ;
-      const dist = Math.hypot(dx, dz);
-      const scale = radius / radarRange;
-      if (!clampEdge && dist > radarRange) return null;
-      const clampedDist = Math.min(dist, radarRange - 4);
-      const k = dist > 0.001 ? (clampedDist * scale) / dist : 0;
-      return { x: cx + dx * k, y: cy + dz * k, clamped: dist > radarRange };
-    };
-
-    // Draw radarBlips (planets, hazards, stardust, etc.)
-    const blips = Array.isArray(snapshot?.radarBlips) ? snapshot.radarBlips : [];
-    for (const blip of blips) {
-      const kind = blip.kind || blip.type || 'body';
-      let wx;
-      let wz;
-      if (Number.isFinite(blip.dx) && Number.isFinite(blip.dz)) {
-        wx = shipX + blip.dx;
-        wz = shipZ + blip.dz;
-      } else {
-        wx = Number(blip.x) || 0;
-        wz = Number(blip.z) || 0;
-      }
-
-      const pt = toRadar(wx, wz, kind === 'target' || kind === 'objective');
-      if (!pt) continue;
-
-      if (kind === 'body' || kind === 'planet') {
-        const bodyRadius = Number(blip.size ?? blip.radius) || 4;
-        const r = Math.max(3, Math.min(11, (bodyRadius / radarRange) * radius * 1.4));
-        radarCtx.fillStyle = blip.color || 'rgba(170, 200, 255, 0.42)';
-        radarCtx.globalAlpha = 0.48;
-        radarCtx.beginPath();
-        radarCtx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-        radarCtx.fill();
-        radarCtx.globalAlpha = 1;
-      } else if (kind === 'hazard' || kind === 'danger') {
-        radarCtx.fillStyle = blip.color || '#fb7185';
-        radarCtx.beginPath();
-        radarCtx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
-        radarCtx.fill();
-      } else if (kind === 'stardust' || kind === 'dust') {
-        radarCtx.fillStyle = 'rgba(255, 212, 138, 0.72)';
-        radarCtx.fillRect(pt.x - 1, pt.y - 1, 2, 2);
-      } else if (kind === 'probe' || kind === 'relic') {
-        radarCtx.fillStyle = '#c4b5fd';
-        radarCtx.beginPath();
-        radarCtx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
-        radarCtx.fill();
-      }
-    }
-
-    // Active targets (clamped to radar edge so player never loses direction)
-    const targets = Array.isArray(snapshot?.activeTargets) ? snapshot.activeTargets : [];
-    for (const t of targets) {
-      if (t.completed || t.done || t.locked) continue;
-      const c = readCoords(t);
-      if (!c) continue;
-      const pt = toRadar(c.x, c.z, true);
-      if (!pt) continue;
-      const isGate = t.kind === 'dock' || t.kind === 'gate' || t.type === 'dock' || t.type === 'gate';
-      radarCtx.strokeStyle = isGate ? '#6ee7b7' : '#67e8f9';
-      radarCtx.fillStyle = isGate ? 'rgba(110, 231, 183, 0.35)' : 'rgba(103, 232, 249, 0.35)';
-      radarCtx.lineWidth = 1.5;
-      radarCtx.beginPath();
-      radarCtx.arc(pt.x, pt.y, pt.clamped ? 3.2 : 3.8, 0, Math.PI * 2);
-      radarCtx.fill();
-      radarCtx.stroke();
-    }
-
-    // Hidden Probe relic ping when within sensor range
-    const probeCoords = !snapshot?.probeFound ? readCoords(snapshot?.probePos) : null;
-    if (probeCoords) {
-      const dist = Math.hypot(probeCoords.x - shipX, probeCoords.z - shipZ);
-      if (dist <= radarRange * 1.15) {
-        const pt = toRadar(probeCoords.x, probeCoords.z, true);
-        if (pt) {
-          const pulse = 3 + Math.sin(performance.now() * 0.008) * 1.5;
-          radarCtx.strokeStyle = 'rgba(196, 181, 253, 0.88)';
-          radarCtx.fillStyle = '#c4b5fd';
-          radarCtx.lineWidth = 1.2;
-          radarCtx.beginPath();
-          radarCtx.arc(pt.x, pt.y, pulse + 1.5, 0, Math.PI * 2);
-          radarCtx.stroke();
-          radarCtx.beginPath();
-          radarCtx.moveTo(pt.x, pt.y - 3);
-          radarCtx.lineTo(pt.x + 3, pt.y);
-          radarCtx.lineTo(pt.x, pt.y + 3);
-          radarCtx.lineTo(pt.x - 3, pt.y);
-          radarCtx.closePath();
-          radarCtx.fill();
-        }
-      }
-    }
-
-    // Center Ship Chevron
-    radarCtx.save();
-    radarCtx.translate(cx, cy);
-    radarCtx.rotate(heading);
-    radarCtx.fillStyle = '#ffd48a';
-    radarCtx.beginPath();
-    radarCtx.moveTo(6.5, 0);
-    radarCtx.lineTo(-4.2, -3.8);
-    radarCtx.lineTo(-2.2, 0);
-    radarCtx.lineTo(-4.2, 3.8);
-    radarCtx.closePath();
-    radarCtx.fill();
-    radarCtx.restore();
-
-    radarCtx.restore();
-  }
-
-  function updateOffscreenPointers(snapshot, projectToScreen) {
-    if (!targetPointersEl || typeof projectToScreen !== 'function') {
-      clearPointers();
-      return;
-    }
-
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const isCompact = vw <= 740;
-    const padX = isCompact ? 96 : 114;
-    const padTop = isCompact ? 136 : 86;
-    const padBottom = isCompact ? 228 : 104;
-    const cx = vw / 2;
-    const cy = vh / 2;
-
-    // Re-measure only when the viewport or panel dimensions change.
-    if (bottomLeftCluster && !bottomLeftRect) bottomLeftRect = bottomLeftCluster.getBoundingClientRect();
-    const blRect = bottomLeftRect;
-    const blAvoidRight = blRect && blRect.width > 0 ? blRect.right + 14 : 0;
-    const blAvoidTop = blRect && blRect.height > 0 ? blRect.top - 18 : vh;
-
-    const ship = snapshot?.ship || {};
-    const shipX = Number(ship.x) || 0;
-    const shipZ = Number(ship.z) || 0;
-
-    const items = [];
-    const targets = Array.isArray(snapshot?.activeTargets) ? snapshot.activeTargets : [];
-    for (const t of targets) {
-      if (t.completed || t.done || t.locked) continue;
-      const c = readCoords(t);
-      if (!c) continue;
-      items.push({
-        coords: c,
-        label: t.label || t.name || '目标',
-        kind: t.kind || t.type || 'objective',
-        primary: t.id === snapshot.activePrimaryTarget?.id,
-      });
-    }
-
-    // Add nearby hidden probe signal pointer when within sensor range (~155 units)
-    if (!snapshot?.probeFound) {
-      const pCoords = readCoords(snapshot?.probePos);
-      if (pCoords) {
-        const dist = Math.hypot(pCoords.x - shipX, pCoords.z - shipZ);
-        if (dist <= 155) {
-          items.push({
-            coords: pCoords,
-            label: '历史信号',
-            kind: 'probe',
-          });
-        }
-      }
-    }
-
-    items.sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary)));
-    let used = 0;
-    const maxPointers = isCompact ? 2 : 3;
-    const placed = [];
-
-    for (const item of items) {
-      if (used >= maxPointers) break;
-      const proj = projectToScreen(item.coords.x, item.coords.y, item.coords.z);
-      if (!proj) continue;
-
-      const inBounds =
-        proj.inFront !== false &&
-        proj.visible !== false &&
-        proj.x >= 44 &&
-        proj.x <= vw - 44 &&
-        proj.y >= 64 &&
-        proj.y <= vh - 64;
-
-      if (inBounds) continue;
-
-      const dx = proj.x - cx;
-      const dy = proj.y - cy;
-      const len = Math.hypot(dx, dy);
-      const ux = len > 0.001 ? dx / len : 0;
-      const uy = len > 0.001 ? dy / len : 1;
-
-      const halfW = Math.max(60, cx - padX);
-      const halfHTop = Math.max(60, cy - padTop);
-      const halfHBot = Math.max(60, cy - padBottom);
-      const tx = Math.abs(ux) > 0.0001 ? halfW / Math.abs(ux) : Infinity;
-      const ty =
-        uy < -0.0001
-          ? halfHTop / Math.abs(uy)
-          : uy > 0.0001
-            ? halfHBot / Math.abs(uy)
-            : Infinity;
-      const scale = Math.min(tx, ty);
-
-      let px = cx + ux * scale;
-      let py = cy + uy * scale;
-
-      const node = ensurePointerNode(used);
-      const worldDist = Math.hypot(item.coords.x - shipX, item.coords.z - shipZ);
-      const distText = `${Math.round(worldDist)} 航距`;
-      const nextClass = `target-pointer kind-${item.kind}${item.primary ? ' is-primary' : ''}`;
-
-      if (node.el.hidden) node.el.hidden = false;
-      if (node.lastClass !== nextClass) {
-        node.lastClass = nextClass;
-        node.el.className = nextClass;
-      }
-      if (node.lastLabel !== item.label) {
-        node.lastLabel = item.label;
-        node.label.textContent = item.label;
-      }
-      if (node.lastDist !== distText) {
-        node.lastDist = distText;
-        node.dist.textContent = distText;
-      }
-
-      const pillHalfW = Math.min(104, Math.max(58, (pointerWidths.get(node.el) || 192) / 2 + 8));
-      const pillHalfH = 16;
-      px = Math.max(pillHalfW + 8, Math.min(vw - pillHalfW - 8, px));
-      py = Math.max(padTop, Math.min(vh - padBottom, py));
-
-      if (blAvoidRight > 0 && px - pillHalfW < blAvoidRight && py + pillHalfH > blAvoidTop) {
-        if (blAvoidTop - pillHalfH - 8 >= padTop) {
-          py = blAvoidTop - pillHalfH - 8;
-        } else {
-          px = Math.min(vw - pillHalfW - 8, blAvoidRight + pillHalfW + 8);
-        }
-      }
-
-      for (const prev of placed) {
-        if (Math.abs(px - prev.x) < 130 && Math.abs(py - prev.y) < 30) {
-          py = py >= prev.y ? Math.min(vh - padBottom, prev.y + 32) : Math.max(padTop, prev.y - 32);
-        }
-      }
-      placed.push({ x: px, y: py });
-
-      const angleDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
-      const nextTransform = `translate3d(${Math.round(px)}px, ${Math.round(py)}px, 0) translate(-50%, -50%)`;
-      const nextArrowTransform = `rotate(${angleDeg.toFixed(1)}deg)`;
-      if (node.lastTransform !== nextTransform) {
-        node.lastTransform = nextTransform;
-        node.el.style.transform = nextTransform;
-      }
-      if (node.lastArrowTransform !== nextArrowTransform) {
-        node.lastArrowTransform = nextArrowTransform;
-        node.arrow.style.transform = nextArrowTransform;
-      }
-      used += 1;
-    }
-
-    for (let i = used; i < pointerPool.length; i++) {
-      pointerPool[i].el.hidden = true;
     }
   }
 
@@ -872,12 +341,10 @@ export function createHud(callbacks = {}) {
       }
     }
 
-    // Scan-ready / Docking prompt pill
     if (scanPromptEl) {
       const dockInfo = snapshot.dockingTarget;
       const showScan = snapshot.scanHintVisible && !dockInfo;
       const relicInRange = snapshot.scanTargetKind === 'probe';
-
       const isCoarse = isCoarsePointer;
 
       if (showScan) {
@@ -923,7 +390,6 @@ export function createHud(callbacks = {}) {
       }
     }
 
-    // Timer & recommended time color cues
     const elapsed = Number(snapshot.elapsedSec) || 0;
     const rec = Number(snapshot.recommendedTimeSec ?? level?.recommendedTimeSec) || 60;
     if (timerEl) {
@@ -948,7 +414,6 @@ export function createHud(callbacks = {}) {
       }
     }
 
-    // Combo badge + slim decay bar
     const combo = Number(snapshot.combo) || 0;
     const showCombo = combo > 1;
     if (combo !== lastComboVal) {
@@ -971,7 +436,6 @@ export function createHud(callbacks = {}) {
       }
     }
 
-    // Audio & Camera toolbar states
     if (audioEnabled !== lastAudio) {
       lastAudio = audioEnabled;
       soundBtn?.classList.toggle('is-muted', !audioEnabled);
@@ -981,7 +445,6 @@ export function createHud(callbacks = {}) {
 
     setCameraMode(cameraMode);
 
-    // Ship instruments
     const ship = snapshot.ship || {};
     const shield = ship.shield ?? ship.shields ?? 3;
     const maxShield = ship.maxShield ?? 3;
@@ -1027,7 +490,6 @@ export function createHud(callbacks = {}) {
       }
     }
 
-    // Thermal Gauge (Mercury sunlit heat vs shadow corridor)
     if (thermalRowEl) {
       const hasThermal = Boolean(level?.thermal);
       thermalRowEl.hidden = !hasThermal;
@@ -1049,7 +511,6 @@ export function createHud(callbacks = {}) {
       }
     }
 
-    // Flight telemetry badge (Slingshot / Slipstream / Gravity Well / Braking)
     if (flightStateEl) {
       let stateText = '';
       let stateTone = '';
@@ -1087,7 +548,6 @@ export function createHud(callbacks = {}) {
       }
     }
 
-    // Relic status indicator (hidden on stages without a hidden probe such as EX)
     if (relicPillEl && relicTextEl) {
       const hasProbe = Boolean(level?.hiddenProbeId);
       relicPillEl.hidden = !hasProbe;
@@ -1112,151 +572,13 @@ export function createHud(callbacks = {}) {
       }
     }
 
-    // Fade keycap hint gently once the player starts flying
     if (!hasFlown && (speed > 4.5 || elapsed > 6.5)) {
       hasFlown = true;
       keyHintEl?.classList.add('is-faded');
     }
 
-    drawMiniRadar(snapshot);
-    updateOffscreenPointers(snapshot, projectToScreen);
-  }
-
-  function showPhaseBanner(title, subtitle = 'MISSION PHASE') {
-    if (!phaseBannerEl || !phaseBannerTitleEl) return;
-    if (bannerTimer) clearTimeout(bannerTimer);
-    if (bannerAnim) {
-      bannerAnim.cancel();
-      bannerAnim = null;
-    }
-    phaseBannerTitleEl.textContent = title || '';
-    if (phaseBannerSubtitleEl) phaseBannerSubtitleEl.textContent = subtitle || 'MISSION PHASE';
-    phaseBannerEl.hidden = false;
-    const inner = phaseBannerEl.querySelector('.phase-banner-inner');
-    const reduced = isReducedMotionActive();
-    if (inner && typeof inner.animate === 'function') {
-      bannerAnim = inner.animate(
-        reduced
-          ? [{ opacity: 0 }, { opacity: 1 }]
-          : [
-              { opacity: 0, transform: 'translateY(-10px) scale(0.95)' },
-              { opacity: 1, transform: 'translateY(0) scale(1)' },
-            ],
-        { duration: reduced ? 120 : 380, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
-      );
-    }
-    bannerTimer = setTimeout(() => {
-      if (inner && typeof inner.animate === 'function' && !reduced) {
-        bannerAnim = inner.animate(
-          [
-            { opacity: 1, transform: 'translateY(0) scale(1)' },
-            { opacity: 0, transform: 'translateY(-6px) scale(0.97)' },
-          ],
-          { duration: 220, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }
-        );
-        bannerTimer = setTimeout(() => {
-          if (bannerAnim) {
-            bannerAnim.cancel();
-            bannerAnim = null;
-          }
-          phaseBannerEl.hidden = true;
-          bannerTimer = null;
-        }, 220);
-      } else {
-        if (bannerAnim) {
-          bannerAnim.cancel();
-          bannerAnim = null;
-        }
-        phaseBannerEl.hidden = true;
-        bannerTimer = null;
-      }
-    }, 2400);
-  }
-
-  let damageAnim = null;
-
-  function showToast(msg) {
-    if (!toastEl || !msg) return;
-    if (toastTimer) clearTimeout(toastTimer);
-    toastEl.textContent = msg;
-    if (typeof toastEl.showPopover === 'function') {
-      try {
-        if (!toastEl.matches(':popover-open')) toastEl.showPopover();
-      } catch {
-        // ignore if unsupported or detached
-      }
-    }
-    toastEl.classList.add('is-visible');
-    toastTimer = setTimeout(() => {
-      toastEl.classList.remove('is-visible');
-      if (typeof toastEl.hidePopover === 'function') {
-        try {
-          if (toastEl.matches(':popover-open')) toastEl.hidePopover();
-        } catch {
-          // ignore
-        }
-      }
-      toastTimer = null;
-    }, 2400);
-  }
-
-  function clearToast() {
-    if (toastTimer) {
-      clearTimeout(toastTimer);
-      toastTimer = null;
-    }
-    toastEl?.classList.remove('is-visible');
-    if (toastEl && typeof toastEl.hidePopover === 'function') {
-      try {
-        if (toastEl.matches(':popover-open')) toastEl.hidePopover();
-      } catch {
-        // ignore
-      }
-    }
-  }
-
-  function flashDamage() {
-    if (!damageVignetteEl) return;
-    if (typeof damageVignetteEl.animate === 'function') {
-      if (damageAnim) {
-        damageAnim.cancel();
-        damageAnim = null;
-      }
-      const anim = damageVignetteEl.animate(
-        [{ opacity: 0.92 }, { opacity: 0.52, offset: 0.4 }, { opacity: 0 }],
-        { duration: 480, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
-      );
-      damageAnim = anim;
-      anim.onfinish = () => {
-        if (damageAnim === anim) damageAnim = null;
-      };
-    } else {
-      damageVignetteEl.classList.remove('is-flashing');
-      void damageVignetteEl.offsetWidth;
-      damageVignetteEl.classList.add('is-flashing');
-    }
-  }
-
-  function flashEnergyDenied() {
-    if (!energyTrackEl) return;
-    if (deniedTimer) clearTimeout(deniedTimer);
-    energyTrackEl.classList.add('is-denied');
-    if (!isReducedMotionActive() && typeof energyTrackEl.animate === 'function') {
-      energyTrackEl.animate(
-        [
-          { transform: 'translateX(0)' },
-          { transform: 'translateX(-4px)' },
-          { transform: 'translateX(4px)' },
-          { transform: 'translateX(-2px)' },
-          { transform: 'translateX(0)' },
-        ],
-        { duration: 240, easing: 'ease-out' }
-      );
-    }
-    deniedTimer = setTimeout(() => {
-      energyTrackEl.classList.remove('is-denied');
-      deniedTimer = null;
-    }, 360);
+    radar.draw(snapshot);
+    overlays.updateOffscreenPointers(snapshot, projectToScreen);
   }
 
   return {
@@ -1264,11 +586,11 @@ export function createHud(callbacks = {}) {
     setCameraMode,
     clearTouchControls,
     update,
-    spawnCallout,
-    showPhaseBanner,
-    showToast,
-    clearToast,
-    flashDamage,
-    flashEnergyDenied,
+    spawnCallout: overlays.spawnCallout,
+    showPhaseBanner: notifications.showPhaseBanner,
+    showToast: notifications.showToast,
+    clearToast: notifications.clearToast,
+    flashDamage: notifications.flashDamage,
+    flashEnergyDenied: notifications.flashEnergyDenied,
   };
 }

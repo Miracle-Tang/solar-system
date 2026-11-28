@@ -1,4 +1,4 @@
-import { LEVELS, EX_LEVEL, getLevelById } from '../game/levels.js';
+import { LEVELS, EX_LEVELS, getLevelById } from '../game/levels.js';
 import { VALID_SKINS, VALID_MODULES } from './hangarData.js';
 import { MAX_GHOST_POINTS } from '../game/constants.js';
 
@@ -48,7 +48,7 @@ export const DEFAULT_HANGAR = {
   module: 'balanced',
 };
 
-const EXTRA_SAVE_IDS = [EX_LEVEL.saveId];
+const EXTRA_SAVE_IDS = EX_LEVELS.map((lv) => lv.saveId);
 
 function resolveStorage(storage) {
   if (storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function') {

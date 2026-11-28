@@ -6,6 +6,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clamp, damp, lerp } from '../core/math.js';
 import { createSolarSystem } from './solarObjects.js';
+import { BRIEFING_CAMERA_PRESETS } from './solar/bodyVisuals.js';
 import { createSessionPropsManager } from './sessionProps.js';
 import { disposeAllCachedTextures } from './textures.js';
 import { createShipMesh } from './shipMesh.js';
@@ -315,68 +316,15 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     const sweep = isReducedMotion ? 0.0 : Math.sin(timeVal * 0.16) * 0.18;
     const sunAngle = Math.atan2(-pos.z, -pos.x);
 
-    let dist = Math.max(22, size * 4.1 + 11.5);
-    let height = size * 1.45 + 7.2;
-    let camAngle = sunAngle + 0.56 + sweep;
-    let rightBias = isPreview ? 0.08 : 0.185;
+    const presetFn = BRIEFING_CAMERA_PRESETS[bodyId];
+    const preset = presetFn
+      ? presetFn({ pos, size, sunAngle, sweep, isPreview, getBodyPosition: solarSystem.getBodyPosition })
+      : null;
 
-    if (bodyId === 'saturn') {
-      dist = size * 4.9 + 16;
-      height = size * 2.55 + 15;
-      // -X sunlit side opens Saturn's axial-tilted rings & geometric planet shadow dramatically
-      camAngle = sunAngle - 0.86 + sweep;
-      rightBias = isPreview ? 0.07 : 0.17;
-    } else if (bodyId === 'titan') {
-      // Frame golden-amber Titan in foreground with Saturn & its glowing rings gleaming behind it!
-      const satPos = solarSystem.getBodyPosition('saturn');
-      const awaySatAngle = Math.atan2(pos.z - satPos.z, pos.x - satPos.x);
-      dist = 17.5;
-      height = 7.4;
-      // Blend away-from-Saturn sightline with slight sunlit angle so Titan has a glowing amber crescent + Saturn backdrop
-      camAngle = awaySatAngle + 0.34 + sweep * 0.65;
-      rightBias = isPreview ? 0.06 : 0.17;
-    } else if (bodyId === 'mercury') {
-      // Dramatic sunlit/shadow terminator close-up with boiling Sun gleaming nearby
-      dist = 18.5;
-      height = 6.2;
-      camAngle = sunAngle + 1.15 + sweep * 0.6;
-      rightBias = isPreview ? 0.06 : 0.18;
-    } else if (bodyId === 'uranus') {
-      // Ensure strong +-X component so Uranus's 98 deg vertical tilted ring is displayed wide & unmistakable
-      dist = size * 4.3 + 13;
-      height = size * 1.4 + 6.5;
-      const candA = sunAngle + 0.58;
-      const candB = sunAngle + 1.18;
-      const candC = sunAngle - 1.18;
-      const best =
-        Math.abs(Math.cos(candA)) >= 0.66
-          ? candA
-          : Math.abs(Math.cos(candB)) >= Math.abs(Math.cos(candC))
-            ? candB
-            : candC;
-      camAngle = best + sweep * 0.7;
-      rightBias = isPreview ? 0.07 : 0.18;
-    } else if (bodyId === 'neptune') {
-      dist = size * 4.1 + 12;
-      height = size * 1.35 + 6.5;
-      camAngle = sunAngle + 0.52 + sweep;
-    } else if (bodyId === 'ceres') {
-      dist = 15.5;
-      height = 5.2;
-      camAngle = sunAngle + 0.52 + sweep * 0.7;
-      rightBias = isPreview ? 0.06 : 0.175;
-    } else if (bodyId === 'pluto') {
-      // Close-up framing Tombaugh Regio heart plain with icy Kuiper rocks sparkling behind
-      dist = 16.5;
-      height = 5.4;
-      camAngle = sunAngle + 0.44 + sweep * 0.7;
-      rightBias = isPreview ? 0.06 : 0.175;
-    } else if (bodyId === 'comet') {
-      dist = 28;
-      height = 14.5;
-      camAngle = sunAngle + 0.72 + sweep;
-      rightBias = isPreview ? 0.06 : 0.16;
-    }
+    const dist = preset?.dist ?? Math.max(22, size * 4.1 + 11.5);
+    const height = preset?.height ?? size * 1.45 + 7.2;
+    const camAngle = preset?.camAngle ?? sunAngle + 0.56 + sweep;
+    const rightBias = preset?.rightBias ?? (isPreview ? 0.08 : 0.185);
 
     outPos.set(
       pos.x + Math.cos(camAngle) * dist,

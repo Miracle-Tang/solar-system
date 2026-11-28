@@ -1,5 +1,6 @@
-export { CHAPTERS } from './chapters.js';
-export { validateLevel } from './validator.js';
+export { CHAPTERS, CHAPTERS_BY_ID } from './chapters.js';
+export { validateLevel, validateCampaign } from './validator.js';
+export { stardustLine, stardustArc, orbitHazard, scanObjective, gateSequence } from './builders.js';
 
 import { STAGE_01_EARTH_MOON } from './chapter1/stage01-earth-moon.js';
 import { STAGE_02_MERCURY } from './chapter1/stage02-mercury.js';
@@ -30,10 +31,11 @@ export const LEVELS = [
   STAGE_12_PARKER_HALLEY,
 ];
 
+export const EX_LEVELS = [EX_LEVEL];
 export { EX_LEVEL };
+export const ALL_LEVELS = [...LEVELS, ...EX_LEVELS];
 
 export function getLevelById(id) {
   const numeric = Number(id);
-  if (numeric === EX_LEVEL.id) return EX_LEVEL;
-  return LEVELS.find((lvl) => lvl.id === numeric) || null;
+  return ALL_LEVELS.find((lvl) => lvl.id === numeric) || null;
 }

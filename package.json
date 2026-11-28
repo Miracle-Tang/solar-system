@@ -9,8 +9,10 @@
     "build": "vite build",
     "build:offline": "node scripts/build-offline.mjs",
     "check:offline": "node scripts/build-offline.mjs --check",
+    "gen:index": "node scripts/gen-ai-index.mjs",
+    "check:index": "node scripts/gen-ai-index.mjs --check",
     "preview": "vite preview",
-    "test": "node --test tests/game.test.mjs",
+    "test": "node --test tests/unit/*.test.mjs tests/architecture.test.mjs",
     "test:e2e": "npm run build && node tests/browser.e2e.mjs",
     "test:webkit:offline": "node tests/browser.e2e.mjs --webkit-offline"
   },

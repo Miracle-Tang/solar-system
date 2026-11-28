@@ -1,19 +1,31 @@
 import { angleDiff, clamp, lerp } from '../core/math.js';
-import { computeStardustPoints } from '../core/format.js';
-import { BODIES, BODIES_BY_ID } from '../core/codexData.js';
-import { MAX_GHOST_POINTS, DOCK_CONFIG, SCAN_CONFIG, SCORE_CONFIG, getMasteryRule } from './constants.js';
-import { computeWorldBodies, updateWorldBodiesInPlace, getRadialTangentBasis, resolveOffset } from './session/offsets.js';
+import {
+  MAX_GHOST_POINTS,
+  GHOST_SAMPLE_INTERVAL_SEC,
+  RADAR_MAX_RANGE,
+  STARDUST_CONFIG,
+  SCAN_CONFIG,
+  SCORE_CONFIG,
+  getMasteryRule,
+} from './constants.js';
+import { computeWorldBodies, updateWorldBodiesInPlace, resolveOffset } from './session/offsets.js';
+import {
+  buildPhaseObjectives,
+  buildStardust,
+  buildHazards,
+  buildProbe,
+  updateDynamicEntities,
+} from './session/entities.js';
+import {
+  findWarningHazard,
+  stepStardustCollection,
+  stepObjectives,
+  performScanPulse,
+} from './session/objectives.js';
+import { buildHudSnapshot } from './session/snapshot.js';
 import { SHIP_CONFIG, createShipState, stepShipPhysics, computeTrajectoryPreview } from './physics.js';
 
-const SCAN_COOLDOWN_SEC = 0.42;
-const SCAN_DEFAULT_RADIUS = SCAN_CONFIG.defaultRadius;
-const STARDUST_MAGNET_RADIUS = 11.5;
-const STARDUST_COLLECT_RADIUS = 3.9;
-const COMBO_TIMEOUT_SEC = 4.2;
-const DOCK_TICK_INTERVAL_SEC = 0.35;
-const DOCK_MAX_RELATIVE_SPEED = DOCK_CONFIG.maxRelSpeed;
-export const RADAR_MAX_RANGE = 135;
-const GHOST_SAMPLE_INTERVAL_SEC = 0.45;
+export { RADAR_MAX_RANGE };
 
 export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = false } = {}) {
   if (!level) {
@@ -26,8 +38,8 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
   const shieldRegenScale = modifiers?.shieldRegenScale || 1;
   const sonarDurationScale = modifiers?.sonarDurationScale || 1;
   const dockGraceBonus = modifiers?.dockGraceBonus || 0;
-  const effectiveScanDefault = SCAN_DEFAULT_RADIUS * scanRadiusScale;
-  const effectiveMagnetRadius = STARDUST_MAGNET_RADIUS * magnetRadiusScale;
+  const effectiveScanDefault = SCAN_CONFIG.defaultRadius * scanRadiusScale;
+  const effectiveMagnetRadius = STARDUST_CONFIG.magnetRadius * magnetRadiusScale;
   const objectivesById = new Map(level.phases.flatMap(({ objectives }) =>
     objectives.map((objective) => [objective.id, objective])
   ));
@@ -38,432 +50,127 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     }
   };
 
-  let state = 'briefing';
-  let simTimeSec = level.startSimTimeSec || 0;
-  let elapsedSec = 0;
-  let phaseIndex = 0;
-  let score = 0;
-  let combo = 0;
-  let comboTimer = 0;
-  let damageTaken = 0;
-  let failureSource = null;
-  let dockCorrections = 0;
-  let precisionBoost = false;
-  let primaryTargetId = null;
-  let warningHazardId = null;
-  let scanCooldown = 0;
-  let prevScanInput = false;
-  let prevDashInput = false;
-  let dashDeniedCooldown = 0;
-  let stardustCollectedCount = 0;
-  let probeFound = false;
-  let result = null;
-  let trajectory = [];
-  let scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: effectiveScanDefault, timer: 0 };
-  let dockTickTimer = 0;
-  let planeY = 0;
-  let planeFocusBodyId = level.focusBodyId;
-  let sonarRevealTimer = 0;
-  let thermalWarned = false;
-  let maxHeatReached = 0;
-  let slipstreamChimeTimer = 0;
-  let slipstreamStep = 0;
-  let ghostSampleIntervalSec = GHOST_SAMPLE_INTERVAL_SEC;
-  let nextGhostSampleSec = ghostSampleIntervalSec;
-  let ghostPoints = [];
-  const inRangeLockIds = new Set();
+  const ctx = {
+    level,
+    freeRoam,
+    emit,
+    scanRadiusScale,
+    sonarDurationScale,
+    dockGraceBonus,
+    effectiveScanDefault,
+    effectiveMagnetRadius,
+    objectivesById,
+    state: 'briefing',
+    simTimeSec: level.startSimTimeSec || 0,
+    elapsedSec: 0,
+    phaseIndex: 0,
+    score: 0,
+    combo: 0,
+    comboTimer: 0,
+    damageTaken: 0,
+    failureSource: null,
+    dockCorrections: 0,
+    precisionBoost: false,
+    primaryTargetId: null,
+    warningHazardId: null,
+    scanCooldown: 0,
+    prevScanInput: false,
+    prevDashInput: false,
+    dashDeniedCooldown: 0,
+    stardustCollectedCount: 0,
+    probeFound: false,
+    result: null,
+    trajectory: [],
+    scanPulse: { active: false, x: 0, z: 0, radius: 0, maxRadius: effectiveScanDefault, timer: 0 },
+    dockTickTimer: 0,
+    planeY: 0,
+    planeFocusBodyId: level.focusBodyId,
+    sonarRevealTimer: 0,
+    thermalWarned: false,
+    maxHeatReached: 0,
+    slipstreamChimeTimer: 0,
+    slipstreamStep: 0,
+    ghostSampleIntervalSec: GHOST_SAMPLE_INTERVAL_SEC,
+    nextGhostSampleSec: GHOST_SAMPLE_INTERVAL_SEC,
+    ghostPoints: [],
+    inRangeLockIds: new Set(),
+    bodies: [],
+    bodyPositions: new Map(),
+    ship: null,
+    stardust: [],
+    objectives: [],
+    hazards: [],
+    probe: null,
+    updateDynamicPositions: null,
+    checkPhaseAdvance: null,
+  };
 
-  let bodies = [];
-  let bodyPositions = new Map();
-  let ship = null;
-  let stardust = [];
-  let objectives = [];
-  let hazards = [];
-  let probe = null;
   const prevShip = { x: 0, y: 0, z: 0, angle: 0, roll: 0 };
-  let prevSimTimeSec = simTimeSec;
+  let prevSimTimeSec = ctx.simTimeSec;
   let prevPlaneY = 0;
   const renderShip = {};
   const renderState = { ship: renderShip, simTimeSec: 0, planeY: 0 };
 
   function syncPrevState() {
-    if (ship) {
-      prevShip.x = ship.x || 0;
-      prevShip.y = ship.y || 0;
-      prevShip.z = ship.z || 0;
-      prevShip.angle = ship.angle || 0;
-      prevShip.roll = ship.roll || 0;
+    if (ctx.ship) {
+      prevShip.x = ctx.ship.x || 0;
+      prevShip.y = ctx.ship.y || 0;
+      prevShip.z = ctx.ship.z || 0;
+      prevShip.angle = ctx.ship.angle || 0;
+      prevShip.roll = ctx.ship.roll || 0;
     }
-    prevSimTimeSec = simTimeSec;
-    prevPlaneY = planeY;
-  }
-
-  function buildPhaseObjectives(pIdx) {
-    const phaseDef = level.phases[pIdx];
-    if (!phaseDef) return [];
-    let seqOrder = 0;
-    return phaseDef.objectives.map((def) => {
-      const pos = resolveOffset(def.anchorBodyId, def.offset, bodyPositions, elapsedSec);
-      const isSeq = Boolean(def.sequential);
-      const sequentialIndex = isSeq ? seqOrder++ : -1;
-      return {
-        ...def,
-        type: def.kind,
-        x: pos.x,
-        y: pos.y || 0,
-        z: pos.z,
-        radius: def.radius ?? 7.5,
-        scanRadius: (def.scanRadius ?? SCAN_DEFAULT_RADIUS) * scanRadiusScale,
-        holdDuration: def.holdDuration ?? 1.5,
-        targetCount: def.targetCount ?? 0,
-        completed: false,
-        progress: 0,
-        vx: 0,
-        vz: 0,
-        speedQualified: false,
-        inRange: false,
-        dist: 0,
-        sequentialIndex,
-        locked: isSeq && sequentialIndex > 0,
-      };
-    });
-  }
-
-  function buildStardust() {
-    return (level.stardust || []).map((def) => {
-      const pos = resolveOffset(def.anchorBodyId, def.offset, bodyPositions, 0);
-      return {
-        ...def,
-        x: pos.x,
-        y: pos.y || 0,
-        z: pos.z,
-        collected: false,
-        magnetized: false,
-        pulled: false,
-      };
-    });
-  }
-
-  function buildHazards() {
-    return (level.hazards || []).map((def) => ({
-      ...def,
-      x: 0,
-      y: 0,
-      z: 0,
-      vx: 0,
-      vz: 0,
-      active: false,
-      warning: false,
-      warningProgress: 0,
-      currentRadius: def.minRadius ?? 0,
-      angle: 0,
-      forceX: 0,
-      forceZ: 0,
-      visible: false,
-    }));
-  }
-
-  function buildProbe() {
-    if (!level.hiddenProbe) return null;
-    const pos = resolveOffset(level.hiddenProbe.anchorBodyId, level.hiddenProbe.offset, bodyPositions, 0);
-    return {
-      ...level.hiddenProbe,
-      x: pos.x,
-      y: pos.y || 0,
-      z: pos.z,
-      found: false,
-      visible: false,
-      inRange: false,
-      dist: 0,
-      scanRadius: (level.hiddenProbe.scanRadius ?? 15) * scanRadiusScale,
-    };
+    prevSimTimeSec = ctx.simTimeSec;
+    prevPlaneY = ctx.planeY;
   }
 
   function updateDynamicPositions(dt) {
-    if (bodies.length > 0) {
-      updateWorldBodiesInPlace(bodies, simTimeSec, bodyPositions);
+    if (ctx.bodies.length > 0) {
+      updateWorldBodiesInPlace(ctx.bodies, ctx.simTimeSec, ctx.bodyPositions);
     } else {
-      const world = computeWorldBodies(simTimeSec);
-      bodies = world.bodies;
-      bodyPositions = world.bodyPositions;
+      const world = computeWorldBodies(ctx.simTimeSec);
+      ctx.bodies = world.bodies;
+      ctx.bodyPositions = world.bodyPositions;
     }
 
-    const focusPos = bodyPositions.get(planeFocusBodyId);
+    const focusPos = ctx.bodyPositions.get(ctx.planeFocusBodyId);
     const targetPlaneY = focusPos?.y || 0;
-    planeY = dt > 0 ? lerp(planeY, targetPlaneY, clamp(dt * 4, 0, 1)) : targetPlaneY;
-    if (sonarRevealTimer > 0 && dt > 0) {
-      sonarRevealTimer = Math.max(0, sonarRevealTimer - dt);
+    ctx.planeY = dt > 0 ? lerp(ctx.planeY, targetPlaneY, clamp(dt * 4, 0, 1)) : targetPlaneY;
+    if (ctx.sonarRevealTimer > 0 && dt > 0) {
+      ctx.sonarRevealTimer = Math.max(0, ctx.sonarRevealTimer - dt);
     }
 
-    // Update phase objectives
-    let nextSeqIndex = Infinity;
-    for (const obj of objectives) {
-      if (obj.sequentialIndex >= 0 && !obj.completed && obj.sequentialIndex < nextSeqIndex) {
-        nextSeqIndex = obj.sequentialIndex;
-      }
-    }
-    for (const obj of objectives) {
-      const pos = resolveOffset(obj.anchorBodyId, obj.offset, bodyPositions, elapsedSec);
-      if (obj.kind === 'dock' && dt > 0) {
-        obj.vx = (pos.x - obj.x) / dt;
-        obj.vz = (pos.z - obj.z) / dt;
-      }
-      obj.x = pos.x;
-      obj.y = pos.y || 0;
-      obj.z = pos.z;
-      obj.locked = obj.sequentialIndex >= 0 && obj.sequentialIndex > nextSeqIndex;
-      if (ship) {
-        obj.dist = Math.hypot(obj.x - ship.x, obj.z - ship.z);
-        obj.inRange =
-          !obj.completed &&
-          !obj.locked &&
-          (obj.kind === 'scan' ? obj.dist <= obj.scanRadius : obj.dist <= obj.radius);
-      }
-    }
-    for (const obj of objectives) {
-      if (obj.kind !== 'boost' || obj.completed) continue;
-      const target = objectivesById.get(obj.boostTowardObjectiveId);
-      if (target) {
-        const exit = resolveOffset(target.anchorBodyId, target.offset, bodyPositions, elapsedSec);
-        obj.exitHeading = Math.atan2(exit.z - obj.z, exit.x - obj.x);
-      } else {
-        const basis = getRadialTangentBasis(bodyPositions.get(obj.anchorBodyId));
-        obj.exitHeading = Math.atan2(basis.tz, basis.tx);
-      }
-    }
-
-    // Update stardust (anchored until magnetized toward ship)
-    for (const dust of stardust) {
-      if (dust.collected) continue;
-      if (!dust.magnetized) {
-        const pos = resolveOffset(dust.anchorBodyId, dust.offset, bodyPositions, elapsedSec);
-        dust.x = pos.x;
-        dust.y = pos.y || 0;
-        dust.z = pos.z;
-      }
-    }
-
-    // Update hidden probe
-    if (probe) {
-      const pos = resolveOffset(probe.anchorBodyId, probe.offset, bodyPositions, elapsedSec);
-      probe.x = pos.x;
-      probe.y = pos.y || 0;
-      probe.z = pos.z;
-      probe.visible = phaseIndex >= (probe.phaseMin ?? 0);
-      if (ship) {
-        probe.dist = Math.hypot(probe.x - ship.x, probe.z - ship.z);
-        probe.inRange = probe.visible && !probe.found && probe.dist <= probe.scanRadius;
-      }
-    }
-
-    // Update hazards
-    for (const h of hazards) {
-      const phaseOk = phaseIndex >= (h.phaseMin ?? 0);
-      if (phaseOk && h.activatedAtSec == null) {
-        h.activatedAtSec = elapsedSec;
-      }
-      const hazardAge = phaseOk ? Math.max(0, elapsedSec - (h.activatedAtSec ?? 0)) : 0;
-      h.visible = phaseOk;
-      if (!phaseOk) {
-        h.active = false;
-        h.warning = false;
-        continue;
-      }
-
-      const basePos = resolveOffset(h.anchorBodyId, h.offset, bodyPositions, elapsedSec);
-      let hx = basePos.x;
-      let hz = basePos.z;
-
-      if (h.drift) {
-        const anchor = bodyPositions.get(h.anchorBodyId) || { x: 0, y: 0, z: 0 };
-        const basis = getRadialTangentBasis(anchor);
-        const phase = (h.drift.phase || 0) + elapsedSec * (h.drift.speed || 0.7);
-        const dr = Math.sin(phase) * (h.drift.ampRadial || 0);
-        const dtang = Math.cos(phase * 0.85) * (h.drift.ampTangent || 0);
-        hx += basis.ux * dr + basis.tx * dtang;
-        hz += basis.uz * dr + basis.tz * dtang;
-      }
-
-      const prevX = h.x;
-      const prevZ = h.z;
-      h.x = hx;
-      h.y = basePos.y || 0;
-      h.z = hz;
-      if (h.type === 'slipstream') {
-        h.anchorPos = bodyPositions.get(h.anchorBodyId) || { x: hx, y: h.y, z: hz };
-      }
-      if (dt > 1e-4 && (prevX !== 0 || prevZ !== 0)) {
-        h.vx = (hx - prevX) / dt;
-        h.vz = (hz - prevZ) / dt;
-      } else {
-        h.vx = 0;
-        h.vz = 0;
-      }
-
-      if (h.type === 'wind') {
-        let rx;
-        let rz;
-        if (h.sunOutward) {
-          const sunDist = Math.hypot(hx, hz) || 1;
-          rx = hx / sunDist;
-          rz = hz / sunDist;
-        } else {
-          const anchor = bodyPositions.get(h.anchorBodyId) || { x: 0, y: 0, z: 0 };
-          const dx = hx - anchor.x;
-          const dz = hz - anchor.z;
-          const dist = Math.hypot(dx, dz) || 1;
-          rx = dx / dist;
-          rz = dz / dist;
-        }
-        const tx = -rz;
-        const tz = rx;
-        h.forceX = tx * (h.forceTangent || 0) + rx * (h.forceRadial || 0);
-        h.forceZ = tz * (h.forceTangent || 0) + rz * (h.forceRadial || 0);
-        h.active = true;
-      } else if (h.type === 'heatwave') {
-        const period = h.period || 4.8;
-        const t = (hazardAge % period) / period;
-        h.warning = t < 0.22;
-        h.active = t >= 0.22;
-        h.warningProgress = h.warning ? t / 0.22 : 0;
-        h.currentRadius = h.active
-          ? lerp(h.minRadius || 8, h.maxRadius || 40, clamp((t - 0.22) / 0.78, 0, 1))
-          : (h.minRadius || 8);
-      } else if (h.type === 'plume') {
-        const cycle = h.cycle || 4.6;
-        const warnDur = h.warningDuration || 1.3;
-        const actDur = h.activeDuration || 1.5;
-        const t = hazardAge % cycle;
-        const dormantDur = Math.max(0.4, cycle - warnDur - actDur);
-        if (t < dormantDur) {
-          h.warning = false;
-          h.active = false;
-          h.warningProgress = 0;
-        } else if (t < dormantDur + warnDur) {
-          h.warning = true;
-          h.active = false;
-          h.warningProgress = (t - dormantDur) / warnDur;
-        } else {
-          h.warning = false;
-          h.active = true;
-          h.warningProgress = 1;
-        }
-      } else if (h.type === 'solar_flare') {
-        const cycle = h.cycle || 5.2;
-        const warnDur = h.warningDuration || 1.5;
-        const actDur = h.activeDuration || 1.35;
-        const t = hazardAge % cycle;
-        const dormantDur = Math.max(0.5, cycle - warnDur - actDur);
-        const tracked = h.trackBodyId ? bodyPositions.get(h.trackBodyId) : null;
-        const baseAngle = tracked ? Math.atan2(tracked.z - hz, tracked.x - hx) : 0;
-        // Alternate slightly across cycles so the player can read and weave cleanly
-        const cycleIdx = Math.floor(hazardAge / cycle);
-        const swing = (cycleIdx % 2 === 0 ? 1 : -1) * (h.angleBias || 0.08);
-        h.angle = baseAngle + swing;
-        if (t < dormantDur) {
-          h.warning = false;
-          h.active = false;
-          h.warningProgress = 0;
-        } else if (t < dormantDur + warnDur) {
-          h.warning = true;
-          h.active = false;
-          h.warningProgress = (t - dormantDur) / warnDur;
-        } else {
-          h.warning = false;
-          h.active = true;
-          h.warningProgress = 1;
-        }
-      } else {
-        h.active = true;
-      }
-    }
-
-    // Decay scan pulse visual state
-    if (scanPulse.active && dt > 0) {
-      scanPulse.timer += dt;
-      const frac = clamp(scanPulse.timer / 0.55, 0, 1);
-      scanPulse.radius = scanPulse.maxRadius * frac;
-      if (frac >= 1) scanPulse.active = false;
-    }
-  }
-
-  function resetInternal() {
-    state = 'briefing';
-    simTimeSec = level.startSimTimeSec || 0;
-    elapsedSec = 0;
-    phaseIndex = 0;
-    score = 0;
-    combo = 0;
-    comboTimer = 0;
-    damageTaken = 0;
-    failureSource = null;
-    dockCorrections = 0;
-    precisionBoost = false;
-    primaryTargetId = null;
-    warningHazardId = null;
-    scanCooldown = 0;
-    prevScanInput = false;
-    prevDashInput = false;
-    dashDeniedCooldown = 0;
-    stardustCollectedCount = 0;
-    probeFound = false;
-    result = null;
-    trajectory = [];
-    dockTickTimer = 0;
-    sonarRevealTimer = 0;
-    thermalWarned = false;
-    maxHeatReached = 0;
-    slipstreamChimeTimer = 0;
-    slipstreamStep = 0;
-    ghostSampleIntervalSec = GHOST_SAMPLE_INTERVAL_SEC;
-    nextGhostSampleSec = ghostSampleIntervalSec;
-    ghostPoints = [];
-    planeFocusBodyId = level.focusBodyId;
-    inRangeLockIds.clear();
-    scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: effectiveScanDefault, timer: 0 };
-
-    const world = computeWorldBodies(simTimeSec);
-    bodies = world.bodies;
-    bodyPositions = world.bodyPositions;
-    planeY = bodyPositions.get(level.focusBodyId)?.y || 0;
-
-    stardust = buildStardust();
-    objectives = buildPhaseObjectives(0);
-    hazards = buildHazards();
-    probe = buildProbe();
-
-    const spawnPos = resolveOffset(level.spawn.anchorBodyId, level.spawn.offset, bodyPositions, 0);
-    let spawnAngle = level.spawn.angle ?? 0;
-    if (level.spawn.lookAtObjectiveId) {
-      const targetObj = objectives.find((o) => o.id === level.spawn.lookAtObjectiveId);
-      if (targetObj) {
-        spawnAngle = Math.atan2(targetObj.z - spawnPos.z, targetObj.x - spawnPos.x);
-      }
-    }
-    ship = createShipState({ x: spawnPos.x, y: spawnPos.y || planeY, z: spawnPos.z, angle: spawnAngle });
-    updateDynamicPositions(0);
-    syncPrevState();
-    if (!freeRoam) ghostPoints.push(getGhostPoint());
-    getHudSnapshot();
+    updateDynamicEntities({
+      bodyPositions: ctx.bodyPositions,
+      objectives: ctx.objectives,
+      objectivesById,
+      stardust: ctx.stardust,
+      hazards: ctx.hazards,
+      probe: ctx.probe,
+      ship: ctx.ship,
+      scanPulse: ctx.scanPulse,
+      phaseIndex: ctx.phaseIndex,
+      elapsedSec: ctx.elapsedSec,
+      dt,
+    });
   }
 
   function getGhostPoint() {
-    const anchor = bodyPositions.get(level.focusBodyId);
-    return [ship.x - (anchor?.x ?? 0), ship.z - (anchor?.z ?? 0)];
+    const anchor = ctx.bodyPositions.get(level.focusBodyId);
+    return [ctx.ship.x - (anchor?.x ?? 0), ctx.ship.z - (anchor?.z ?? 0)];
   }
 
   function finishVictory() {
-    const stardustCollected = stardustCollectedCount;
-    const stardustTotal = stardust.length;
-    const efficiency = elapsedSec <= level.recommendedTimeSec;
+    const stardustCollected = ctx.stardustCollectedCount;
+    const stardustTotal = ctx.stardust.length;
+    const efficiency = ctx.elapsedSec <= level.recommendedTimeSec;
     const masteryRule = getMasteryRule(level);
     const masteryStats = {
-      damageTaken,
-      dockCorrections,
-      precisionBoost,
-      maxHeatReached,
+      damageTaken: ctx.damageTaken,
+      dockCorrections: ctx.dockCorrections,
+      precisionBoost: ctx.precisionBoost,
+      maxHeatReached: ctx.maxHeatReached,
       stardustRatio: stardustTotal > 0 ? stardustCollected / stardustTotal : 1,
-      finalEnergy: ship?.energy ?? 0,
+      finalEnergy: ctx.ship?.energy ?? 0,
     };
     const mastery = {
       id: masteryRule.id,
@@ -471,88 +178,88 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       earned: masteryRule.evaluate(masteryStats),
     };
     const stars = 1 + Number(efficiency) + Number(mastery.earned);
-    const timeBonus = Math.max(0, Math.round((level.recommendedTimeSec - elapsedSec) * 18));
-    const shieldBonus = ship.shield * 250;
-    score += 1000 + timeBonus + shieldBonus;
+    const timeBonus = Math.max(0, Math.round((level.recommendedTimeSec - ctx.elapsedSec) * SCORE_CONFIG.speedBonusPerSec));
+    const shieldBonus = ctx.ship.shield * SCORE_CONFIG.shieldRemainingBonus;
+    ctx.score += SCORE_CONFIG.victoryBaseBonus + timeBonus + shieldBonus;
 
     const unlockIds = [
       ...(level.unlockBodyIds || []),
-      ...(probeFound && level.hiddenProbeId ? [level.hiddenProbeId] : []),
+      ...(ctx.probeFound && level.hiddenProbeId ? [level.hiddenProbeId] : []),
     ];
 
-    state = 'victory';
-    result = {
+    ctx.state = 'victory';
+    ctx.result = {
       victory: true,
       levelId: level.id,
       levelName: level.name,
       stars,
       efficiency,
       mastery,
-      elapsedSec,
+      elapsedSec: ctx.elapsedSec,
       recommendedTimeSec: level.recommendedTimeSec,
-      score,
-      damageTaken,
-      shieldRemaining: ship.shield,
+      score: ctx.score,
+      damageTaken: ctx.damageTaken,
+      shieldRemaining: ctx.ship.shield,
       stardustCollected,
       stardustTotal,
-      probeFound,
+      probeFound: ctx.probeFound,
       hiddenProbeId: level.hiddenProbeId || null,
       unlockIds,
-      ghostPoints: [...ghostPoints, getGhostPoint()],
+      ghostPoints: [...ctx.ghostPoints, getGhostPoint()],
     };
-    emit('victory', result);
+    emit('victory', ctx.result);
   }
 
   function finishFailure() {
-    const stardustCollected = stardustCollectedCount;
-    const stardustTotal = stardust.length;
-    state = 'failed';
-    result = {
+    const stardustCollected = ctx.stardustCollectedCount;
+    const stardustTotal = ctx.stardust.length;
+    ctx.state = 'failed';
+    ctx.result = {
       victory: false,
-      failureSource,
-      failurePhase: level.phases[phaseIndex].title,
+      failureSource: ctx.failureSource,
+      failurePhase: level.phases[ctx.phaseIndex].title,
       levelId: level.id,
       levelName: level.name,
       stars: 0,
-      elapsedSec,
+      elapsedSec: ctx.elapsedSec,
       recommendedTimeSec: level.recommendedTimeSec,
-      score,
-      damageTaken,
+      score: ctx.score,
+      damageTaken: ctx.damageTaken,
       shieldRemaining: 0,
       stardustCollected,
       stardustTotal,
-      probeFound,
+      probeFound: ctx.probeFound,
       hiddenProbeId: level.hiddenProbeId || null,
-      unlockIds: probeFound && level.hiddenProbeId ? [level.hiddenProbeId] : [],
+      unlockIds: ctx.probeFound && level.hiddenProbeId ? [level.hiddenProbeId] : [],
     };
-    emit('failed', result);
+    emit('failed', ctx.result);
   }
 
   function checkPhaseAdvance() {
-    if (state !== 'playing') return;
-    const allDone = objectives.length > 0 && objectives.every((o) => o.completed);
+    if (ctx.state !== 'playing') return;
+    const allDone = ctx.objectives.length > 0 && ctx.objectives.every((o) => o.completed);
     if (!allDone) return;
 
-    const completedPhase = level.phases[phaseIndex];
-    score += 500;
+    const completedPhase = level.phases[ctx.phaseIndex];
+    ctx.score += SCORE_CONFIG.phaseBonus;
     emit('phase_complete', {
-      phaseIndex,
+      phaseIndex: ctx.phaseIndex,
       totalPhases: level.phases.length,
       title: completedPhase.title,
-      bonus: 500,
-      x: ship.x,
-      z: ship.z,
+      bonus: SCORE_CONFIG.phaseBonus,
+      x: ctx.ship.x,
+      z: ctx.ship.z,
     });
 
-    if (phaseIndex + 1 < level.phases.length) {
-      phaseIndex += 1;
-      inRangeLockIds.clear();
-      dockTickTimer = 0;
-      objectives = buildPhaseObjectives(phaseIndex);
+    if (ctx.phaseIndex + 1 < level.phases.length) {
+      ctx.phaseIndex += 1;
+      ctx.inRangeLockIds.clear();
+      ctx.dockTickTimer = 0;
+      ctx.objectives = buildPhaseObjectives(level, ctx.phaseIndex, ctx.bodyPositions, ctx.elapsedSec, scanRadiusScale);
       updateDynamicPositions(0);
-      const nextPhase = level.phases[phaseIndex];
+      const nextPhase = level.phases[ctx.phaseIndex];
       emit('phase_start', {
-        phaseIndex,
+        phaseIndex: ctx.phaseIndex,
         totalPhases: level.phases.length,
         title: nextPhase.title,
         subtitle: nextPhase.subtitle,
@@ -562,137 +269,96 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     }
   }
 
+  ctx.updateDynamicPositions = updateDynamicPositions;
+  ctx.checkPhaseAdvance = checkPhaseAdvance;
+
+  function getHudSnapshot() {
+    return buildHudSnapshot(ctx);
+  }
+
+  function resetInternal() {
+    ctx.state = 'briefing';
+    ctx.simTimeSec = level.startSimTimeSec || 0;
+    ctx.elapsedSec = 0;
+    ctx.phaseIndex = 0;
+    ctx.score = 0;
+    ctx.combo = 0;
+    ctx.comboTimer = 0;
+    ctx.damageTaken = 0;
+    ctx.failureSource = null;
+    ctx.dockCorrections = 0;
+    ctx.precisionBoost = false;
+    ctx.primaryTargetId = null;
+    ctx.warningHazardId = null;
+    ctx.scanCooldown = 0;
+    ctx.prevScanInput = false;
+    ctx.prevDashInput = false;
+    ctx.dashDeniedCooldown = 0;
+    ctx.stardustCollectedCount = 0;
+    ctx.probeFound = false;
+    ctx.result = null;
+    ctx.trajectory = [];
+    ctx.dockTickTimer = 0;
+    ctx.sonarRevealTimer = 0;
+    ctx.thermalWarned = false;
+    ctx.maxHeatReached = 0;
+    ctx.slipstreamChimeTimer = 0;
+    ctx.slipstreamStep = 0;
+    ctx.ghostSampleIntervalSec = GHOST_SAMPLE_INTERVAL_SEC;
+    ctx.nextGhostSampleSec = GHOST_SAMPLE_INTERVAL_SEC;
+    ctx.ghostPoints = [];
+    ctx.planeFocusBodyId = level.focusBodyId;
+    ctx.inRangeLockIds.clear();
+    ctx.scanPulse = { active: false, x: 0, z: 0, radius: 0, maxRadius: effectiveScanDefault, timer: 0 };
+
+    const world = computeWorldBodies(ctx.simTimeSec);
+    ctx.bodies = world.bodies;
+    ctx.bodyPositions = world.bodyPositions;
+    ctx.planeY = ctx.bodyPositions.get(level.focusBodyId)?.y || 0;
+
+    ctx.stardust = buildStardust(level, ctx.bodyPositions);
+    ctx.objectives = buildPhaseObjectives(level, 0, ctx.bodyPositions, 0, scanRadiusScale);
+    ctx.hazards = buildHazards(level);
+    ctx.probe = buildProbe(level, ctx.bodyPositions, scanRadiusScale);
+
+    const spawnPos = resolveOffset(level.spawn.anchorBodyId, level.spawn.offset, ctx.bodyPositions, 0);
+    let spawnAngle = level.spawn.angle ?? 0;
+    if (level.spawn.lookAtObjectiveId) {
+      const targetObj = ctx.objectives.find((o) => o.id === level.spawn.lookAtObjectiveId);
+      if (targetObj) {
+        spawnAngle = Math.atan2(targetObj.z - spawnPos.z, targetObj.x - spawnPos.x);
+      }
+    }
+    ctx.ship = createShipState({ x: spawnPos.x, y: spawnPos.y || ctx.planeY, z: spawnPos.z, angle: spawnAngle });
+    updateDynamicPositions(0);
+    syncPrevState();
+    if (!freeRoam) ctx.ghostPoints.push(getGhostPoint());
+    getHudSnapshot();
+  }
+
   function triggerScan() {
-    if (state !== 'playing' || scanCooldown > 0 || !ship?.alive) {
-      return { fired: false, hits: 0, foundEgg: false };
-    }
-    scanCooldown = SCAN_COOLDOWN_SEC;
-    if (level.amberHaze) {
-      sonarRevealTimer = SCAN_CONFIG.sonarDurationSec * sonarDurationScale;
-    }
-    scanPulse = {
-      active: true,
-      x: ship.x,
-      z: ship.z,
-      radius: 1.5,
-      maxRadius: effectiveScanDefault + 1.5,
-      timer: 0,
-    };
-
-    let hits = 0;
-    let foundEgg = false;
-
-    // Check active objectives within generous scan radius
-    for (const obj of objectives) {
-      if (obj.completed || obj.locked) continue;
-      const dist = Math.hypot(obj.x - ship.x, obj.z - ship.z);
-      if (obj.kind === 'scan' && dist <= (obj.scanRadius || effectiveScanDefault)) {
-        obj.completed = true;
-        obj.progress = 1;
-        hits += 1;
-        score += 350;
-        emit('objective_complete', {
-          id: obj.id,
-          kind: obj.kind,
-          label: obj.label,
-          x: obj.x,
-          z: obj.z,
-        });
-      } else if (
-        (obj.kind === 'collect_crystal' || obj.kind === 'pickup_cell') &&
-        dist <= effectiveScanDefault * 0.8
-      ) {
-        obj.completed = true;
-        obj.progress = 1;
-        hits += 1;
-        score += 300;
-        if (obj.kind === 'pickup_cell') {
-          ship.energy = clamp(ship.energy + 65, 0, ship.maxEnergy);
-          if (ship.shield < ship.maxShield) ship.shield += 1;
-        }
-        emit('pickup', {
-          kind: obj.kind === 'pickup_cell' ? 'cell' : 'crystal',
-          x: obj.x,
-          z: obj.z,
-          combo: Math.max(1, combo),
-          score,
-        });
-        emit('objective_complete', {
-          id: obj.id,
-          kind: obj.kind,
-          label: obj.label,
-          x: obj.x,
-          z: obj.z,
-        });
-      }
-    }
-
-    // Jupiter Phase 2 Galilean Moon chain boost on successful moon scan
-    if (level.id === 6 && phaseIndex === 1 && hits > 0) {
-      const sp = Math.hypot(ship.vx, ship.vz);
-      const bx = sp > 2 ? ship.vx / sp : Math.cos(ship.angle);
-      const bz = sp > 2 ? ship.vz / sp : Math.sin(ship.angle);
-      ship.vx += bx * 14;
-      ship.vz += bz * 14;
-      ship.boostTimer = Math.max(ship.boostTimer, 1.1);
-      ship.boostMaxSpeed = Math.max(ship.boostMaxSpeed, 46);
-      ship.energy = clamp(ship.energy + 20, 0, ship.maxEnergy);
-      emit('galilean_boost', { x: ship.x, z: ship.z });
-    }
-
-    // Check hidden historical probe egg!
-    if (probe?.visible && !probe.found) {
-      const pDist = Math.hypot(probe.x - ship.x, probe.z - ship.z);
-      if (pDist <= (probe.scanRadius || 15 * scanRadiusScale)) {
-        probe.found = true;
-        probeFound = true;
-        foundEgg = true;
-        hits += 1;
-        score += 800;
-        emit('probe_found', {
-          id: probe.id,
-          probeId: probe.id,
-          name: probe.name,
-          x: probe.x,
-          z: probe.z,
-          bonus: 800,
-        });
-      }
-    }
-
-    emit('scan', {
-      x: ship.x,
-      z: ship.z,
-      radius: effectiveScanDefault,
-      hits,
-      foundEgg,
-      probeId: foundEgg && probe ? probe.id : null,
-    });
-
-    if (hits > 0) updateDynamicPositions(0);
-    if (!freeRoam) checkPhaseAdvance();
-    return { fired: true, hits, foundEgg };
+    return performScanPulse(ctx);
   }
 
   function start() {
-    if (state !== 'briefing') return;
-    state = 'playing';
+    if (ctx.state !== 'briefing') return;
+    ctx.state = 'playing';
     syncPrevState();
     const firstPhase = level.phases[0];
     emit('phase_start', {
       phaseIndex: 0,
       totalPhases: level.phases.length,
-      title: firstPhase?.title || level.name,
+      title: firstPhase?.title || '',
       subtitle: firstPhase?.subtitle || '',
     });
   }
 
   function pause() {
-    if (state === 'playing') state = 'paused';
+    if (ctx.state === 'playing') ctx.state = 'paused';
   }
 
   function resume() {
-    if (state === 'paused') state = 'playing';
+    if (ctx.state === 'paused') ctx.state = 'playing';
   }
 
   function restart({ autoStart = false } = {}) {
@@ -701,134 +367,106 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
   }
 
   function updateTrajectory() {
-    if (!ship) {
-      trajectory = [];
-      return trajectory;
+    if (!ctx.ship) {
+      ctx.trajectory = [];
+      return ctx.trajectory;
     }
-    if (ship.gravityStrength > 0.1 || ship.braking || ship.boostTimer > 0) {
-      const activeDock = objectives.find(
-        (obj) => obj.kind === 'dock' && !obj.completed && !obj.locked && Math.hypot(obj.x - ship.x, obj.z - ship.z) <= (obj.radius || 11) * 2.2
-      );
-      trajectory = computeTrajectoryPreview(ship, bodies, 28, 0.065, {
-        braking: ship.braking,
-        brakeRelativeTo: activeDock ? { vx: activeDock.vx || 0, vz: activeDock.vz || 0 } : null,
+    const showGravityTrail = ctx.ship.gravityStrength > 0.08 || ctx.ship.braking || ctx.ship.speed > 26;
+    const nearDock = ctx.objectives.some(
+      (obj) => obj.kind === 'dock' && !obj.completed && !obj.locked && Math.hypot(obj.x - ctx.ship.x, obj.z - ctx.ship.z) <= obj.radius * 2.6
+    );
+    if (showGravityTrail || nearDock) {
+      ctx.trajectory = computeTrajectoryPreview(ctx.ship, ctx.bodies, 26, 0.065, {
         linearDragScale: level.linearDragScale,
       });
-      for (const pt of trajectory) pt.y = planeY;
     } else {
-      trajectory = [];
+      ctx.trajectory = [];
     }
-    return trajectory;
+    return ctx.trajectory;
   }
 
   function step(dt = 0.016, input = {}, orbitRate = 1, options = {}) {
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.05);
     const skipSnapshot = Boolean(options?.skipSnapshot);
 
-    if (state !== 'playing') {
+    if (ctx.state !== 'playing') {
       return skipSnapshot ? null : getHudSnapshot();
     }
 
     syncPrevState();
-    simTimeSec += safeDt * (freeRoam ? orbitRate : 1);
-    elapsedSec += safeDt;
-    if (scanCooldown > 0) scanCooldown = Math.max(0, scanCooldown - safeDt);
-    if (dashDeniedCooldown > 0) dashDeniedCooldown = Math.max(0, dashDeniedCooldown - safeDt);
-    if (comboTimer > 0) {
-      comboTimer = Math.max(0, comboTimer - safeDt);
-      if (comboTimer === 0) combo = 0;
+    ctx.simTimeSec += safeDt * (freeRoam ? orbitRate : 1);
+    ctx.elapsedSec += safeDt;
+    if (ctx.scanCooldown > 0) ctx.scanCooldown = Math.max(0, ctx.scanCooldown - safeDt);
+    if (ctx.dashDeniedCooldown > 0) ctx.dashDeniedCooldown = Math.max(0, ctx.dashDeniedCooldown - safeDt);
+    if (ctx.comboTimer > 0) {
+      ctx.comboTimer = Math.max(0, ctx.comboTimer - safeDt);
+      if (ctx.comboTimer === 0) ctx.combo = 0;
     }
 
     updateDynamicPositions(safeDt);
-    const warningHazard = hazards.find((hazard) => {
-      if (!hazard.warning) return false;
-      const dx = ship.x - hazard.x;
-      const dz = ship.z - hazard.z;
-      const distance = Math.hypot(dx, dz);
-      if (hazard.type === 'solar_flare') {
-        const angle = Math.atan2(dz, dx);
-        return distance < hazard.maxR + 10 && Math.abs(Math.atan2(
-          Math.sin(angle - hazard.angle), Math.cos(angle - hazard.angle)
-        )) <= hazard.arcHalfWidth + 0.14;
-      }
-      return distance <= (hazard.maxRadius ?? hazard.radius) + 12;
-    });
-    if (warningHazard && warningHazardId !== warningHazard.id) {
+
+    const warningHazard = findWarningHazard(ctx.hazards, ctx.ship);
+    if (warningHazard && ctx.warningHazardId !== warningHazard.id) {
       emit('hazard_warning', { type: warningHazard.type, anchorBodyId: warningHazard.anchorBodyId });
     }
-    warningHazardId = warningHazard?.id ?? null;
+    ctx.warningHazardId = warningHazard?.id ?? null;
 
-    // Emit 'lock_ready' once each time ship enters scan range of an unscanned objective or probe
-    for (const obj of objectives) {
+    for (const obj of ctx.objectives) {
       const canLock = obj.kind === 'scan' && !obj.completed && !obj.locked && obj.inRange;
-      if (canLock && !inRangeLockIds.has(obj.id)) {
-        inRangeLockIds.add(obj.id);
-        emit('lock_ready', {
-          id: obj.id,
-          label: obj.label,
-          isProbe: false,
-          x: obj.x,
-          z: obj.z,
-        });
-      } else if (!canLock && inRangeLockIds.has(obj.id)) {
-        inRangeLockIds.delete(obj.id);
+      if (canLock && !ctx.inRangeLockIds.has(obj.id)) {
+        ctx.inRangeLockIds.add(obj.id);
+        emit('lock_ready', { id: obj.id, label: obj.label, isProbe: false, x: obj.x, z: obj.z });
+      } else if (!canLock && ctx.inRangeLockIds.has(obj.id)) {
+        ctx.inRangeLockIds.delete(obj.id);
       }
     }
-    if (probe) {
-      const probeLockKey = `probe:${probe.id}`;
-      const canLockProbe = !probe.found && probe.inRange;
-      if (canLockProbe && !inRangeLockIds.has(probeLockKey)) {
-        inRangeLockIds.add(probeLockKey);
+    if (ctx.probe) {
+      const probeLockKey = `probe:${ctx.probe.id}`;
+      const canLockProbe = !ctx.probe.found && ctx.probe.inRange;
+      if (canLockProbe && !ctx.inRangeLockIds.has(probeLockKey)) {
+        ctx.inRangeLockIds.add(probeLockKey);
         emit('lock_ready', {
-          id: probe.id,
-          label: probe.name,
+          id: ctx.probe.id,
+          label: ctx.probe.name,
           isProbe: true,
-          x: probe.x,
-          z: probe.z,
+          x: ctx.probe.x,
+          z: ctx.probe.z,
         });
-      } else if (!canLockProbe && inRangeLockIds.has(probeLockKey)) {
-        inRangeLockIds.delete(probeLockKey);
+      } else if (!canLockProbe && ctx.inRangeLockIds.has(probeLockKey)) {
+        ctx.inRangeLockIds.delete(probeLockKey);
       }
     }
 
-    // Trigger scan on rising edge of input.scan
     const scanPressed = Boolean(input.scan);
-    if (input.scanPressed || (scanPressed && !prevScanInput)) {
+    if (input.scanPressed || (scanPressed && !ctx.prevScanInput)) {
       triggerScan();
     }
-    prevScanInput = scanPressed;
-    if (state !== 'playing') return getHudSnapshot();
+    ctx.prevScanInput = scanPressed;
+    if (ctx.state !== 'playing') return getHudSnapshot();
 
-    // Detect intentional warp dash attempt while energy is below dashCost
     const dashPressedNow = Boolean(input.dash);
-    const dashRisingEdge = dashPressedNow && !prevDashInput;
-    prevDashInput = dashPressedNow;
+    const dashRisingEdge = dashPressedNow && !ctx.prevDashInput;
+    ctx.prevDashInput = dashPressedNow;
     if (
       dashRisingEdge &&
-      ship.alive &&
-      ship.dashTimer <= 0 &&
-      ship.dashCooldown <= 0 &&
-      ship.energy < SHIP_CONFIG.dashCost &&
-      dashDeniedCooldown <= 0
+      ctx.ship.alive &&
+      ctx.ship.dashTimer <= 0 &&
+      ctx.ship.dashCooldown <= 0 &&
+      ctx.ship.energy < SHIP_CONFIG.dashCost &&
+      ctx.dashDeniedCooldown <= 0
     ) {
-      dashDeniedCooldown = 0.45;
-      emit('dash_denied', {
-        energy: ship.energy,
-        needed: SHIP_CONFIG.dashCost,
-        x: ship.x,
-        z: ship.z,
-      });
+      ctx.dashDeniedCooldown = 0.45;
+      emit('dash_denied', { energy: ctx.ship.energy, needed: SHIP_CONFIG.dashCost, x: ctx.ship.x, z: ctx.ship.z });
     }
 
-    // Run ship flight physics against world bodies & active hazards
-    const activeHazards = hazards.filter((h) => h.visible);
-    const nearbyDock = objectives.find((obj) =>
+    const activeHazards = ctx.hazards.filter((h) => h.visible);
+    const nearbyDock = ctx.objectives.find((obj) =>
       obj.kind === 'dock' && !obj.completed && !obj.locked && obj.dist <= obj.radius + 6
     );
     const thermalOpt = level.thermal
-      ? { ...level.thermal, anchorBody: bodyPositions.get(level.thermal.anchorBodyId) }
+      ? { ...level.thermal, anchorBody: ctx.bodyPositions.get(level.thermal.anchorBodyId) }
       : null;
-    const phys = stepShipPhysics(ship, input, safeDt, bodies, activeHazards, {
+    const phys = stepShipPhysics(ctx.ship, input, safeDt, ctx.bodies, activeHazards, {
       noDamage: Boolean(level.noDamage || freeRoam),
       energyDrainPerSec: level.energyDrainPerSec || 0,
       brakeRelativeTo: nearbyDock,
@@ -837,229 +475,51 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       linearDragScale: level.linearDragScale,
       thermal: thermalOpt,
     });
-    ship.y = planeY;
-    damageTaken += phys.damageTaken;
-    if (ship.heat > maxHeatReached) maxHeatReached = ship.heat;
+    ctx.ship.y = ctx.planeY;
+    ctx.damageTaken += phys.damageTaken;
+    if (ctx.ship.heat > ctx.maxHeatReached) ctx.maxHeatReached = ctx.ship.heat;
 
-    if (ship.heat >= 75 && !ship.inShadow) {
-      if (!thermalWarned) {
-        thermalWarned = true;
-        emit('thermal_warn', { heat: ship.heat, x: ship.x, z: ship.z });
+    if (ctx.ship.heat >= 75 && !ctx.ship.inShadow) {
+      if (!ctx.thermalWarned) {
+        ctx.thermalWarned = true;
+        emit('thermal_warn', { heat: ctx.ship.heat, x: ctx.ship.x, z: ctx.ship.z });
       }
-    } else if (ship.heat < 60) {
-      thermalWarned = false;
+    } else if (ctx.ship.heat < 60) {
+      ctx.thermalWarned = false;
     }
 
-    if (ship.inSlipstream) {
-      slipstreamChimeTimer += safeDt;
-      if (slipstreamChimeTimer >= 0.48) {
-        slipstreamChimeTimer -= 0.48;
-        emit('slipstream_tick', { step: slipstreamStep++ });
+    if (ctx.ship.inSlipstream) {
+      ctx.slipstreamChimeTimer += safeDt;
+      if (ctx.slipstreamChimeTimer >= 0.48) {
+        ctx.slipstreamChimeTimer -= 0.48;
+        emit('slipstream_tick', { step: ctx.slipstreamStep++ });
       }
     } else {
-      slipstreamChimeTimer = 0;
+      ctx.slipstreamChimeTimer = 0;
     }
 
-    if (!freeRoam && elapsedSec >= nextGhostSampleSec) {
-      ghostPoints.push(getGhostPoint());
-      // Keep the whole run at a coarser interval and reserve a point for the finish.
-      if (ghostPoints.length >= MAX_GHOST_POINTS) {
-        ghostPoints = ghostPoints.filter((_, index) => index % 2 === 0);
-        ghostSampleIntervalSec *= 2;
+    if (!freeRoam && ctx.elapsedSec >= ctx.nextGhostSampleSec) {
+      ctx.ghostPoints.push(getGhostPoint());
+      if (ctx.ghostPoints.length >= MAX_GHOST_POINTS) {
+        ctx.ghostPoints = ctx.ghostPoints.filter((_, index) => index % 2 === 0);
+        ctx.ghostSampleIntervalSec *= 2;
       }
-      nextGhostSampleSec = ghostPoints.length * ghostSampleIntervalSec;
+      ctx.nextGhostSampleSec = ctx.ghostPoints.length * ctx.ghostSampleIntervalSec;
     }
 
     for (const ev of phys.events) {
-      if (ev.type === 'damage' && ev.shield === 0) failureSource = ev.source;
+      if (ev.type === 'damage' && ev.shield === 0) ctx.failureSource = ev.source;
       emit(ev.type, ev);
     }
 
-    if (!ship.alive && !freeRoam) {
+    if (!ctx.ship.alive && !freeRoam) {
       finishFailure();
       return getHudSnapshot();
     }
 
-    // Stardust magnet pull & collection
-    for (const dust of stardust) {
-      if (dust.collected) continue;
-      const dx = ship.x - dust.x;
-      const dz = ship.z - dust.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist <= STARDUST_COLLECT_RADIUS) {
-        dust.collected = true;
-        dust.magnetized = false;
-        dust.pulled = false;
-        stardustCollectedCount += 1;
-        combo += 1;
-        comboTimer = COMBO_TIMEOUT_SEC;
-        score += computeStardustPoints(combo);
-        emit('pickup', {
-          kind: 'stardust',
-          id: dust.id,
-          x: dust.x,
-          z: dust.z,
-          combo,
-          score,
-          stardustCollected: stardustCollectedCount,
-          stardustTotal: stardust.length,
-        });
-      } else if (dist <= effectiveMagnetRadius) {
-        dust.magnetized = true;
-        dust.pulled = true;
-        const pullSpeed = 28 + (1 - dist / effectiveMagnetRadius) * 26;
-        dust.x += (dx / dist) * pullSpeed * safeDt;
-        dust.z += (dz / dist) * pullSpeed * safeDt;
-      } else if (dust.magnetized && dist > effectiveMagnetRadius * 1.65) {
-        dust.magnetized = false;
-        dust.pulled = false;
-      }
-    }
+    stepStardustCollection(ctx, safeDt);
+    stepObjectives(ctx, safeDt);
 
-    // Evaluate continuous / proximity objectives
-    const stardustCollectedNow = stardustCollectedCount;
-    for (const obj of objectives) {
-      if (obj.completed || obj.locked) continue;
-      const dist = Math.hypot(obj.x - ship.x, obj.z - ship.z);
-      obj.dist = dist;
-
-      if (obj.kind === 'collect_stardust') {
-        const target = obj.targetCount || stardust.length;
-        obj.progress = clamp(stardustCollectedNow / Math.max(1, target), 0, 1);
-        if (stardustCollectedNow >= target) {
-          obj.completed = true;
-          obj.progress = 1;
-          score += 300;
-          emit('objective_complete', {
-            id: obj.id,
-            kind: obj.kind,
-            label: obj.label,
-            x: ship.x,
-            z: ship.z,
-          });
-        }
-      } else if (obj.kind === 'dock') {
-        const holdDur = obj.holdDuration || 1.5;
-        obj.inRange = dist <= obj.radius;
-        obj.speedQualified = Math.hypot(ship.vx - obj.vx, ship.vz - obj.vz) <=
-          (obj.maxRelativeSpeed ?? DOCK_MAX_RELATIVE_SPEED);
-        if (obj.inRange && obj.speedQualified) {
-          obj.dockGraceTimer = 0;
-          obj.progress = clamp(obj.progress + safeDt / holdDur, 0, 1);
-          dockTickTimer += safeDt;
-          if (dockTickTimer >= DOCK_TICK_INTERVAL_SEC && obj.progress < 1) {
-            dockTickTimer -= DOCK_TICK_INTERVAL_SEC;
-            emit('dock_tick', {
-              id: obj.id,
-              progress: obj.progress,
-              x: obj.x,
-              z: obj.z,
-            });
-          }
-          if (obj.progress >= 1) {
-            dockTickTimer = 0;
-            obj.completed = true;
-            score += 450;
-            emit('objective_complete', {
-              id: obj.id,
-              kind: obj.kind,
-              label: obj.label,
-              x: obj.x,
-              z: obj.z,
-            });
-          }
-        } else if (obj.progress > 0) {
-          const graceLimit = DOCK_CONFIG.graceWindowSec + dockGraceBonus;
-          obj.dockGraceTimer = (obj.dockGraceTimer || 0) + safeDt;
-          if (obj.dockGraceTimer > graceLimit) {
-            dockTickTimer = 0;
-            if (!obj.gracePenaltyCounted && obj.progress >= 0.1) {
-              dockCorrections += 1;
-              obj.gracePenaltyCounted = true;
-            }
-            obj.progress = Math.max(0, obj.progress - DOCK_CONFIG.decayRatePerSec * safeDt);
-            if (obj.progress === 0) obj.gracePenaltyCounted = false;
-          }
-        } else {
-          dockTickTimer = 0;
-          obj.dockGraceTimer = 0;
-          obj.gracePenaltyCounted = false;
-        }
-      } else if (obj.kind === 'gate') {
-        if (dist <= (obj.radius || 8)) {
-          obj.completed = true;
-          obj.progress = 1;
-          score += 400;
-          emit('objective_complete', {
-            id: obj.id,
-            kind: obj.kind,
-            label: obj.label,
-            x: obj.x,
-            z: obj.z,
-          });
-          // Re-evaluate sequential gate locks immediately
-          updateDynamicPositions(0);
-        }
-      } else if (obj.kind === 'boost') {
-        if (dist <= (obj.radius || 9.5)) {
-          obj.completed = true;
-          obj.progress = 1;
-          const heading = obj.exitHeading;
-          const speed = Math.hypot(ship.vx, ship.vz);
-          const precision = speed >= 24 && (ship.vx * Math.cos(heading) + ship.vz * Math.sin(heading)) / speed >= 0.78;
-          precisionBoost ||= precision;
-
-          ship.dashTimer = 0;
-          ship.boostTimer = obj.boostDuration;
-          ship.boostMaxSpeed = obj.boostSpeed;
-          ship.angle = heading;
-          ship.heading = heading;
-          ship.forwardX = Math.cos(heading);
-          ship.forwardZ = Math.sin(heading);
-          ship.vx = ship.forwardX * obj.boostSpeed;
-          ship.vz = ship.forwardZ * obj.boostSpeed;
-          ship.speed = obj.boostSpeed;
-          ship.energy = clamp(ship.energy + 40, 0, ship.maxEnergy);
-          score += 400;
-          emit('boost', { id: obj.id, x: obj.x, z: obj.z, precision });
-          emit('objective_complete', {
-            id: obj.id,
-            kind: obj.kind,
-            label: obj.label,
-            x: obj.x,
-            z: obj.z,
-          });
-          if (obj.sequentialIndex >= 0) updateDynamicPositions(0);
-        }
-      } else if (obj.kind === 'pickup_cell' || obj.kind === 'collect_crystal') {
-        if (dist <= (obj.radius || 6)) {
-          obj.completed = true;
-          obj.progress = 1;
-          score += 300;
-          if (obj.kind === 'pickup_cell') {
-            ship.energy = clamp(ship.energy + 65, 0, ship.maxEnergy);
-            if (ship.shield < ship.maxShield) ship.shield += 1;
-          }
-          emit('pickup', {
-            kind: obj.kind === 'pickup_cell' ? 'cell' : 'crystal',
-            id: obj.id,
-            x: obj.x,
-            z: obj.z,
-            combo: Math.max(1, combo),
-            score,
-          });
-          emit('objective_complete', {
-            id: obj.id,
-            kind: obj.kind,
-            label: obj.label,
-            x: obj.x,
-            z: obj.z,
-          });
-        }
-      }
-    }
-
-    // Update gravity / braking trajectory preview
     if (!skipSnapshot) {
       updateTrajectory();
     }
@@ -1068,363 +528,82 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     return skipSnapshot ? null : getHudSnapshot();
   }
 
-  function getHudSnapshot() {
-    const currentPhase = level.phases[phaseIndex] || level.phases[level.phases.length - 1];
-    const stardustCollected = stardustCollectedCount;
-    const stardustTotal = stardust.length;
-
-    // Build readable phase progress text & 0..1 progress value
-    let phaseProgressText = '';
-    let phaseProgress01 = 0;
-    if (objectives.length === 1 && objectives[0].kind === 'collect_stardust') {
-      const target = objectives[0].targetCount || stardustTotal;
-      const clamped = Math.min(stardustCollected, target);
-      phaseProgressText = `${objectives[0].label} ${clamped}/${target}`;
-      phaseProgress01 = clamp(clamped / Math.max(1, target), 0, 1);
-    } else if (objectives.length === 1 && objectives[0].kind === 'dock') {
-      const pct = Math.round(objectives[0].progress * 100);
-      phaseProgressText = `${objectives[0].label} ${pct}%`;
-      phaseProgress01 = objectives[0].progress;
-    } else {
-      const doneCount = objectives.filter((o) => o.completed).length;
-      const total = Math.max(1, objectives.length);
-      phaseProgressText = `${currentPhase.title} ${doneCount}/${total}`;
-      phaseProgress01 = doneCount / total;
-    }
-
-    // Active targets for HUD offscreen pointers & checklist
-    const activeTargets = [];
-    for (const obj of objectives) {
-      if (obj.completed) continue;
-      if (obj.kind === 'collect_stardust') {
-        // Point to nearest uncollected stardust
-        let nearest = null;
-        let bestDist = Infinity;
-        for (const dust of stardust) {
-          if (dust.collected) continue;
-          const d = Math.hypot(dust.x - ship.x, dust.z - ship.z);
-          if (d < bestDist) {
-            bestDist = d;
-            nearest = dust;
-          }
-        }
-        if (nearest) {
-          activeTargets.push({
-            id: obj.id,
-            kind: 'stardust',
-            type: 'stardust',
-            label: obj.label,
-            x: nearest.x,
-            y: nearest.y ?? planeY,
-            z: nearest.z,
-            radius: 3.9,
-            dist: bestDist,
-            inRange: false,
-            progress: obj.progress,
-            completed: false,
-            locked: false,
-            isProbe: false,
-          });
-        }
-      } else {
-        activeTargets.push({
-          id: obj.id,
-          kind: obj.kind,
-          type: obj.kind,
-          label: obj.label,
-          x: obj.x,
-          y: obj.y ?? planeY,
-          z: obj.z,
-          radius: obj.kind === 'scan' ? obj.scanRadius : obj.radius,
-          dist: Math.hypot(obj.x - ship.x, obj.z - ship.z),
-          inRange: obj.inRange,
-          progress: obj.progress,
-          completed: obj.completed,
-          locked: obj.locked,
-          speedQualified: obj.speedQualified,
-          holdDuration: obj.holdDuration,
-          isProbe: false,
-        });
-      }
-    }
-
-    // Build radar blips relative to ship position
-    const radarBlips = [];
-    for (const body of bodies) {
-      const dx = body.x - ship.x;
-      const dz = body.z - ship.z;
-      if (Math.hypot(dx, dz) <= RADAR_MAX_RANGE) {
-        radarBlips.push({
-          kind: 'body',
-          id: body.id,
-          label: body.name,
-          dx,
-          dz,
-          color: body.color,
-          size: body.size,
-        });
-      }
-    }
-    for (const dust of stardust) {
-      if (dust.collected) continue;
-      const dx = dust.x - ship.x;
-      const dz = dust.z - ship.z;
-      if (Math.hypot(dx, dz) <= RADAR_MAX_RANGE) {
-        radarBlips.push({ kind: 'stardust', id: dust.id, dx, dz, color: '#ffd48a', size: 1.2 });
-      }
-    }
-    for (const h of hazards) {
-      if (!h.visible) continue;
-      const dx = h.x - ship.x;
-      const dz = h.z - ship.z;
-      if (Math.hypot(dx, dz) <= RADAR_MAX_RANGE) {
-        radarBlips.push({
-          kind: 'hazard',
-          id: h.id,
-          type: h.type,
-          dx,
-          dz,
-          color: h.type === 'wind' ? '#fbbf24' : '#fb7185',
-          size: h.radius || 3,
-        });
-      }
-    }
-    if (probe?.visible && !probe.found) {
-      const dx = probe.x - ship.x;
-      const dz = probe.z - ship.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist <= RADAR_MAX_RANGE * 1.1) {
-        radarBlips.push({
-          kind: 'probe',
-          id: probe.id,
-          label: probe.name,
-          dx,
-          dz,
-          color: '#c4b5fd',
-          size: 3,
-        });
-      }
-    }
-
-    // Compute primary active target (nearest incomplete unlocked objective) for 3D ship compass chevron
-    let primary = null;
-    let bestPrimaryDist = Infinity;
-    for (const t of activeTargets) {
-      if (t.completed || t.locked) continue;
-      const d = Number.isFinite(t.dist) ? t.dist : Math.hypot(t.x - ship.x, t.z - ship.z);
-      if (d < bestPrimaryDist) {
-        bestPrimaryDist = d;
-        primary = {
-          id: t.id,
-          x: t.x,
-          y: t.y || 0,
-          z: t.z,
-          label: t.label,
-          kind: t.kind,
-          dist: d,
-        };
-      }
-    }
-    const previousPrimary = activeTargets.find((target) => target.id === primaryTargetId && !target.locked);
-    if (previousPrimary && previousPrimary.dist <= bestPrimaryDist * 1.18 + 2) primary = previousPrimary;
-    primaryTargetId = primary?.id ?? null;
-
-    const inRangeScanTarget = activeTargets.find((t) => t.kind === 'scan' && t.inRange && !t.locked) || null;
-    const probeInRange = Boolean(probe && !probe.found && probe.inRange);
-    const scanTargetKind = inRangeScanTarget ? 'objective' : probeInRange ? 'probe' : null;
-    const scanHintVisible = Boolean(scanTargetKind);
-    const scanTargetLabel = inRangeScanTarget?.label ?? (probeInRange ? probe.name || '历史信号' : null);
-    const activeDock = activeTargets.find((t) => t.kind === 'dock' && t.inRange && !t.locked) || null;
-    const dockingTarget = activeDock
-      ? {
-          label: activeDock.label,
-          progress: activeDock.progress,
-          speedQualified: activeDock.speedQualified,
-          holdDuration: activeDock.holdDuration,
-        }
-      : null;
-
-    const comboTimer01 = combo > 0 ? clamp(comboTimer / COMBO_TIMEOUT_SEC, 0, 1) : 0;
-
-    return {
-      level,
-      state,
-      phaseIndex,
-      totalPhases: level.phases.length,
-      phaseTitle: currentPhase.title,
-      phaseSubtitle: currentPhase.subtitle,
-      phaseProgressText,
-      phaseProgress01,
-      elapsedSec,
-      recommendedTimeSec: level.recommendedTimeSec,
-      score,
-      combo,
-      comboTimer01,
-      shieldRegenProgress: ship.shieldRegenProgress || 0,
-      slingshotActive: Boolean(ship.slingshotActive),
-      activePrimaryTarget: primary,
-      ship: { ...ship },
-      stardustCollected,
-      stardustTotal,
-      probeFound,
-      probePos: probe?.visible
-        ? {
-            id: probe.id,
-            name: probe.name,
-            x: probe.x,
-            y: probe.y,
-            z: probe.z,
-            found: probe.found,
-            inRange: probe.inRange,
-            dist: probe.dist,
-          }
-        : null,
-      activeTargets,
-      nearestGravityBody: ship.nearestGravityBody,
-      radarBlips,
-      scanHintVisible,
-      scanTargetLabel,
-      scanTargetKind,
-      dockingTarget,
-      planeY,
-      thermalEnabled: Boolean(level.thermal),
-      heat: ship.heat || 0,
-      inShadow: Boolean(ship.inShadow),
-      inSlipstream: Boolean(ship.inSlipstream),
-      amberHaze: Boolean(level.amberHaze),
-      sonarRevealTimer,
-      result,
-    };
-  }
-
   function snapToBody(bodyId) {
-    const pos = bodyPositions.get(bodyId);
-    if (!pos || !ship) return;
-    if (freeRoam) planeFocusBodyId = bodyId;
-    planeY = pos.y || 0;
+    const pos = ctx.bodyPositions.get(bodyId);
+    if (!pos || !ctx.ship) return;
+    if (freeRoam) ctx.planeFocusBodyId = bodyId;
+    ctx.planeY = pos.y || 0;
     const offsetR = (pos.size || 3) * 3.4 + 8;
-    ship.x = pos.x + offsetR;
-    ship.y = planeY;
-    ship.z = pos.z + offsetR * 0.45;
-    ship.vx = 0;
-    ship.vz = 0;
-    ship.speed = 0;
-    ship.dashTimer = 0;
-    ship.boostTimer = 0;
-    ship.heat = 0;
-    ship.inShadow = false;
-    ship.inSlipstream = false;
-    ship.slingshotActive = false;
-    ship.nearestGravityBody = null;
-    trajectory = [];
+    ctx.ship.x = pos.x + offsetR;
+    ctx.ship.y = ctx.planeY;
+    ctx.ship.z = pos.z + offsetR * 0.45;
+    ctx.ship.vx = 0;
+    ctx.ship.vz = 0;
+    ctx.ship.speed = 0;
+    ctx.ship.dashTimer = 0;
+    ctx.ship.boostTimer = 0;
+    ctx.ship.heat = 0;
+    ctx.ship.inShadow = false;
+    ctx.ship.inSlipstream = false;
+    ctx.ship.slingshotActive = false;
+    ctx.ship.nearestGravityBody = null;
+    ctx.trajectory = [];
     syncPrevState();
   }
 
   function getRenderState(alpha = 1) {
-    if (!ship || state !== 'playing' || alpha >= 0.999) {
-      renderState.ship = ship;
-      renderState.simTimeSec = simTimeSec;
-      renderState.planeY = planeY;
+    if (!ctx.ship || ctx.state !== 'playing' || alpha >= 0.999) {
+      renderState.ship = ctx.ship;
+      renderState.simTimeSec = ctx.simTimeSec;
+      renderState.planeY = ctx.planeY;
       return renderState;
     }
     const t = clamp(alpha, 0, 1);
-    Object.assign(renderShip, ship);
-    renderShip.x = lerp(prevShip.x, ship.x, t);
-    renderShip.y = lerp(prevShip.y, ship.y, t);
-    renderShip.z = lerp(prevShip.z, ship.z, t);
-    renderShip.roll = lerp(prevShip.roll, ship.roll, t);
-    const angle = prevShip.angle + angleDiff(prevShip.angle, ship.angle) * t;
+    Object.assign(renderShip, ctx.ship);
+    renderShip.x = lerp(prevShip.x, ctx.ship.x, t);
+    renderShip.y = lerp(prevShip.y, ctx.ship.y, t);
+    renderShip.z = lerp(prevShip.z, ctx.ship.z, t);
+    renderShip.roll = lerp(prevShip.roll, ctx.ship.roll, t);
+    const angle = prevShip.angle + angleDiff(prevShip.angle, ctx.ship.angle) * t;
     renderShip.angle = angle;
     renderShip.heading = angle;
     renderShip.forwardX = Math.cos(angle);
     renderShip.forwardZ = Math.sin(angle);
     renderState.ship = renderShip;
-    renderState.simTimeSec = lerp(prevSimTimeSec, simTimeSec, t);
-    renderState.planeY = lerp(prevPlaneY, planeY, t);
+    renderState.simTimeSec = lerp(prevSimTimeSec, ctx.simTimeSec, t);
+    renderState.planeY = lerp(prevPlaneY, ctx.planeY, t);
     return renderState;
   }
 
   resetInternal();
 
   return {
-    get level() {
-      return level;
-    },
-    get state() {
-      return state;
-    },
-    get simTimeSec() {
-      return simTimeSec;
-    },
-    get elapsedSec() {
-      return elapsedSec;
-    },
-    get phaseIndex() {
-      return phaseIndex;
-    },
-    get ship() {
-      return ship;
-    },
-    get bodies() {
-      return bodies;
-    },
-    get bodyPositions() {
-      return bodyPositions;
-    },
-    get objectives() {
-      return objectives;
-    },
-    get stardust() {
-      return stardust;
-    },
-    get hazards() {
-      return hazards;
-    },
-    get probe() {
-      return probe;
-    },
-    get nearestGravityBody() {
-      return ship ? ship.nearestGravityBody : null;
-    },
-    get trajectory() {
-      return trajectory;
-    },
-    get scanPulse() {
-      return scanPulse;
-    },
-    get score() {
-      return score;
-    },
-    get combo() {
-      return combo;
-    },
-    get damageTaken() {
-      return damageTaken;
-    },
-    get stardustCollected() {
-      return stardustCollectedCount;
-    },
-    get stardustTotal() {
-      return stardust.length;
-    },
-    get probeFound() {
-      return probeFound;
-    },
-    get planeY() {
-      return planeY;
-    },
-    get sonarRevealTimer() {
-      return sonarRevealTimer;
-    },
-    get result() {
-      return result;
-    },
-    get isFreeRoam() {
-      return freeRoam;
-    },
-    get freeRoamOrbitOnly() {
-      return false;
-    },
+    get level() { return level; },
+    get state() { return ctx.state; },
+    get simTimeSec() { return ctx.simTimeSec; },
+    get elapsedSec() { return ctx.elapsedSec; },
+    get phaseIndex() { return ctx.phaseIndex; },
+    get ship() { return ctx.ship; },
+    get bodies() { return ctx.bodies; },
+    get bodyPositions() { return ctx.bodyPositions; },
+    get objectives() { return ctx.objectives; },
+    get stardust() { return ctx.stardust; },
+    get hazards() { return ctx.hazards; },
+    get probe() { return ctx.probe; },
+    get nearestGravityBody() { return ctx.ship ? ctx.ship.nearestGravityBody : null; },
+    get trajectory() { return ctx.trajectory; },
+    get scanPulse() { return ctx.scanPulse; },
+    get score() { return ctx.score; },
+    get combo() { return ctx.combo; },
+    get damageTaken() { return ctx.damageTaken; },
+    get stardustCollected() { return ctx.stardustCollectedCount; },
+    get stardustTotal() { return ctx.stardust.length; },
+    get probeFound() { return ctx.probeFound; },
+    get planeY() { return ctx.planeY; },
+    get sonarRevealTimer() { return ctx.sonarRevealTimer; },
+    get result() { return ctx.result; },
+    get isFreeRoam() { return freeRoam; },
+    get freeRoamOrbitOnly() { return false; },
     start,
     pause,
     resume,

@@ -1,41 +1,32 @@
-import { BODIES, BODIES_BY_ID, CODEX_BY_ID } from './core/codexData.js';
-import { computeStardustPoints } from './core/format.js';
 import { getModuleModifiers } from './core/hangarData.js';
 import {
   loadSave,
   getLevelRecord,
   writeSave,
-  recordLevelResult,
-  unlockCodexIds,
   resetSave,
   serializeSaveForExport,
   parseImportedSave,
 } from './core/save.js';
+import { createPlaytestRecorder } from './core/playtest.js';
 import { createSoundEngine } from './audio/soundEngine.js';
-import { LEVELS, EX_LEVEL, getLevelById } from './game/levels.js';
+import { CHAPTERS_BY_ID, LEVELS, getLevelById } from './game/levels.js';
 import { createGameSession } from './game/gameSession.js';
-import { createSceneManager, getWallpaperFrame } from './render/sceneManager.js';
+import { createSceneManager } from './render/sceneManager.js';
 import { createMenus } from './ui/menus.js';
 import { createHud } from './ui/hud.js';
 import { createCodexAndModals } from './ui/codexModal.js';
-import { createPhotoOverlay } from './ui/photoOverlay.js';
-import { createObservatoryOverlay } from './ui/observatoryOverlay.js';
-import { createPlaytestRecorder } from './core/playtest.js';
+import { setOverlayVisible as applyOverlayVisible } from './ui/overlayTransition.js';
+import { downloadJsonFile } from './app/download.js';
+import { createSessionFeedback } from './app/sessionFeedback.js';
+import { createInputController } from './app/inputController.js';
+import { createModesController } from './app/modesController.js';
 
 const FLIGHT_STEP_SEC = 0.016;
 const MAX_CATCHUP_SEC = FLIGHT_STEP_SEC * 8;
-const HAZARD_WARNINGS = {
-  heatwave: '热浪即将扩张 · 留出穿越空间',
-  plume: '冰泉即将喷发 · 先绕开预警环',
-  plume_io: '硫磺火山即将喷发 · 先绕开预警环',
-  solar_flare: '太阳喷发预警 · 离开亮起的扇区',
-};
 
 function getNextUnfinishedLevel(save) {
   for (const lv of LEVELS) {
-    if (!getLevelRecord(save, lv)?.completed) {
-      return lv;
-    }
+    if (!getLevelRecord(save, lv)?.completed) return lv;
   }
   return LEVELS[LEVELS.length - 1];
 }
@@ -81,18 +72,12 @@ function initApp() {
   let lastFlightSnapshot = null;
   let codexFocusedFromTitle = false;
 
-  // Photo / Wallpaper mode state
-  let photoMode = false;
-  let photoPrevState = 'title';
-  let photoPrevFocus = 'earth';
-  let photoTimeScale = 0;
-  let photoSimOffset = 0;
+  let rafId = 0;
+  let lastFrameTime = 0;
+  let firstRenderPending = true;
+  let flightTimePending = 0;
 
-  // Observatory Free Roam state
-  let obsBodyId = 'saturn';
-  let obsTimeScale = 1;
-  let obsFreePilot = false;
-  let obsReturnFocus = 'saturn';
+  const setOverlayVisible = (el, show) => applyOverlayVisible(el, show, reducedMotionEnabled);
 
   function getGhostPointsForLevel(level) {
     if (save.settings.showGhost === false || !level?.saveId) return null;
@@ -104,22 +89,12 @@ function initApp() {
       sound.setAtmosphere('observatory');
     } else if (appState === 'briefing' || appState === 'playing' || appState === 'paused') {
       const ch = Number(currentLevel?.chapter) || 1;
-      sound.setAtmosphere(`chapter${Math.max(1, Math.min(3, ch))}`);
+      const chapterDef = CHAPTERS_BY_ID.get(ch);
+      sound.setAtmosphere(chapterDef?.atmosphere || `chapter${((ch - 1) % 3) + 1}`);
     } else {
       sound.setAtmosphere('title');
     }
   }
-
-  const keysDown = new Set();
-  const touchKeys = new Map();
-  let scanPressed = false;
-  let dashPressed = false;
-  let rafId = 0;
-  let lastFrameTime = 0;
-  let firstRenderPending = true;
-  let flightTimePending = 0;
-  let lastBounceFeedbackMs = 0;
-  let lastDeflectFeedbackMs = 0;
 
   function syncReducedMotion() {
     const enabled = reducedMotionEnabled();
@@ -130,11 +105,9 @@ function initApp() {
 
   motionPreference.addEventListener('change', syncReducedMotion);
 
-  // First valid gesture unlocks Web Audio cleanly and detaches listeners once running
   let audioActivated = false;
   function unlockAudioOnGesture() {
-    if (audioActivated) return;
-    if (!save.settings.sound) return;
+    if (audioActivated || !save.settings.sound) return;
     if (sound.activate()) {
       audioActivated = true;
       window.removeEventListener('pointerdown', unlockAudioOnGesture);
@@ -144,6 +117,18 @@ function initApp() {
   window.addEventListener('pointerdown', unlockAudioOnGesture, { passive: true });
   window.addEventListener('keydown', unlockAudioOnGesture, { passive: true });
 
+  function toggleSoundSetting() {
+    const next = !save.settings.sound;
+    save.settings.sound = next;
+    writeSave(save);
+    sound.setEnabled(next);
+    if (next) {
+      sound.activate();
+      sound.playClick();
+    }
+    hud.showToast(next ? '音效已开启' : '音效已静音');
+  }
+
   const modals = createCodexAndModals({
     onTogglePlaytest(enabled) {
       playtest.setEnabled(enabled, session?.elapsedSec ?? 0);
@@ -151,15 +136,7 @@ function initApp() {
     onExportPlaytest() {
       const report = playtest.report(session?.elapsedSec ?? 0);
       if (!report.attempts.length) return false;
-      const file = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(file);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'solaris-playtest.json';
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadJsonFile('solaris-playtest.json', report);
       return true;
     },
     onUpdateSetting(key, val) {
@@ -182,14 +159,7 @@ function initApp() {
       }
     },
     onExportSave() {
-      const json = serializeSaveForExport(save);
-      const file = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(file);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'solaris-save-backup.json';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadJsonFile('solaris-save-backup.json', serializeSaveForExport(save));
       hud.showToast('航行存档已导出为 JSON');
       return true;
     },
@@ -245,7 +215,7 @@ function initApp() {
     onFocusBody3D(bodyId) {
       if (!session && bodyId) {
         if (appState === 'title') codexFocusedFromTitle = true;
-        obsReturnFocus = bodyId;
+        modes.setReturnFocus(bodyId);
         scene.setCameraMode('preview', bodyId);
         requestFrame();
       }
@@ -255,27 +225,8 @@ function initApp() {
     },
   });
 
-  function toggleSoundSetting() {
-    const next = !save.settings.sound;
-    save.settings.sound = next;
-    writeSave(save);
-    sound.setEnabled(next);
-    if (next) {
-      sound.activate();
-      sound.playClick();
-    }
-    hud.showToast(next ? '音效已开启' : '音效已静音');
-  }
-
   const hud = createHud({
-    onTouchInput(code, pointerId, pressed) {
-      if (!pressed) {
-        touchKeys.delete(pointerId);
-      } else if (appState === 'playing' && !pausedByDialog) {
-        touchKeys.set(pointerId, code);
-        queueFlightPress(code);
-      }
-    },
+    onTouchInput: (code, pointerId, pressed) => inputCtrl.handleTouchInput(code, pointerId, pressed),
     onPause() {
       if (appState === 'playing') {
         sound.playClick();
@@ -288,83 +239,124 @@ function initApp() {
         toggleCameraView();
       }
     },
-    onToggleSound() {
-      toggleSoundSetting();
-    },
+    onToggleSound: () => toggleSoundSetting(),
     onOpenCodex() {
       sound.playClick();
       openCodexModal();
     },
     onEnterPhoto() {
       sound.playClick();
-      enterPhotoMode();
+      modes.enterPhotoMode();
     },
   });
 
   const menus = createMenus({
     onStartContinue() {
-      const target = getNextUnfinishedLevel(save);
-      openLevelBriefing(target.id);
+      openLevelBriefing(getNextUnfinishedLevel(save).id);
     },
-    onOpenMap() {
-      enterMap();
-    },
-    onSelectLevel(levelId) {
-      openLevelBriefing(levelId);
-    },
+    onOpenMap: () => enterMap(),
+    onSelectLevel: (levelId) => openLevelBriefing(levelId),
     onPreviewLevel(levelId) {
-      if (appState !== 'map' || photoMode) return;
+      if (appState !== 'map' || modes.photoMode) return;
       const lv = getLevelById(levelId);
       if (!lv) return;
-      obsReturnFocus = lv.focusBodyId;
+      modes.setReturnFocus(lv.focusBodyId);
       if (Number.isFinite(lv.startSimTimeSec)) {
         titleSimTime = lv.startSimTimeSec;
         scene.syncSolarSystem(titleSimTime);
       }
       scene.setCameraMode('preview', lv.focusBodyId);
     },
-    onHoverSfx() {
-      sound.playHover();
-    },
-    onLaunchMission() {
-      launchCurrentMission();
-    },
-    onResume() {
-      resumeMission();
-    },
-    onRestart() {
-      restartMission();
-    },
-    onNextLevel() {
-      goToNextLevel();
-    },
-    onReturnTitle() {
-      enterTitle();
-    },
-    onOpenCodex(focusId) {
-      openCodexModal(focusId);
-    },
-    onOpenSettings() {
-      openSettingsModal();
-    },
-    onOpenHelp() {
-      openHelpModal();
-    },
-    onOpenHangar() {
-      openHangarModal();
-    },
-    onOpenObservatory() {
-      enterObservatory('saturn');
-    },
-    onEnterPhoto() {
-      enterPhotoMode();
-    },
-    onClickSfx() {
-      sound.playClick();
+    onHoverSfx: () => sound.playHover(),
+    onLaunchMission: () => launchCurrentMission(),
+    onResume: () => resumeMission(),
+    onRestart: () => restartMission(),
+    onNextLevel: () => goToNextLevel(),
+    onReturnTitle: () => enterTitle(),
+    onOpenCodex: (focusId) => openCodexModal(focusId),
+    onOpenSettings: () => openSettingsModal(),
+    onOpenHelp: () => openHelpModal(),
+    onOpenHangar: () => openHangarModal(),
+    onOpenObservatory: () => modes.enterObservatory('saturn'),
+    onEnterPhoto: () => modes.enterPhotoMode(),
+    onClickSfx: () => sound.playClick(),
+  });
+
+  const inputCtrl = createInputController({
+    sound,
+    hud,
+    modals,
+    getState: () => ({
+      appState,
+      pausedByDialog,
+      photoMode: modes.photoMode,
+      obsFreePilot: modes.obsFreePilot,
+      lastResultVictory,
+    }),
+    onClearPendingTime: () => { flightTimePending = 0; },
+    actions: {
+      enterPhotoMode: () => modes.enterPhotoMode(),
+      exitPhotoMode: () => modes.exitPhotoMode(),
+      enterTitle: () => enterTitle(),
+      enterMap: () => enterMap(),
+      launchCurrentMission: () => launchCurrentMission(),
+      restartMission: () => restartMission(),
+      goToNextLevel: () => goToNextLevel(),
+      resumeMission: () => resumeMission(),
+      enterPause: () => enterPause(),
+      openCodexModal: () => openCodexModal(),
+      toggleSoundSetting: () => toggleSoundSetting(),
+      toggleCameraView: () => toggleCameraView(),
     },
   });
 
-  // Sync initial save state into UI
+  const feedback = createSessionFeedback({
+    canvas,
+    sound,
+    scene,
+    hud,
+    menus,
+    modals,
+    playtest,
+    reducedMotionEnabled,
+    clearFlightInput: () => inputCtrl.clearFlightInput(),
+    syncAtmosphereForState,
+    getContext: () => ({ session, currentLevel, save, newlyUnlockedInRun }),
+    onVictoryResult(effectDur) {
+      resultEffectsRemaining = effectDur;
+      lastResultVictory = true;
+      appState = 'result';
+    },
+    onFailedResult() {
+      lastResultVictory = false;
+      appState = 'result';
+    },
+  });
+
+  const modes = createModesController({
+    canvas,
+    sound,
+    scene,
+    hud,
+    menus,
+    modals,
+    setOverlayVisible,
+    reducedMotionEnabled,
+    clearFlightInput: () => inputCtrl.clearFlightInput(),
+    clearSession: () => clearSession(),
+    syncAtmosphereForState,
+    handleSessionEvent: feedback.handleSessionEvent,
+    requestFrame,
+    startLoop,
+    enterTitle: () => enterTitle(),
+    getAppContext: () => ({ appState, session, cameraViewMode, currentLevel, titleSimTime, save }),
+    setAppContext(patch) {
+      if ('pausedByDialog' in patch) pausedByDialog = patch.pausedByDialog;
+      if ('appState' in patch) appState = patch.appState;
+      if ('session' in patch) session = patch.session;
+    },
+  });
+
   menus.updateSave(save);
   modals.updateCodex(save.unlockedCodex);
   menus.showScreen('title');
@@ -372,13 +364,12 @@ function initApp() {
   scene.setCameraMode('title');
   syncAtmosphereForState();
 
-  // Auto-resume gameplay if a native dialog paused it, and restore title camera if Codex previewed a body
   for (const id of ['codexDialog', 'settingsDialog', 'helpDialog', 'hangarDialog']) {
     const dlg = document.getElementById(id);
     dlg?.addEventListener('close', () => {
       if (id === 'codexDialog' && codexFocusedFromTitle) {
         codexFocusedFromTitle = false;
-        if (appState === 'title' && !photoMode && !session) {
+        if (appState === 'title' && !modes.photoMode && !session) {
           scene.setCameraMode('title');
           requestFrame();
         }
@@ -395,51 +386,12 @@ function initApp() {
     });
   }
 
-  function spawnWorldCallout(x, z, text, tone = 'cyan') {
-    if (typeof hud.spawnCallout !== 'function' || !text) return;
-    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-    const proj = scene.projectToScreen(x, 1.8, z);
-    if (!proj || proj.inFront === false) return;
-    hud.spawnCallout(proj.x, proj.y, text, tone);
-  }
-
-  const overlayHideTimers = new WeakMap();
-  function setOverlayVisible(el, show) {
-    if (!el) return;
-    const prevTimer = overlayHideTimers.get(el);
-    if (prevTimer) {
-      clearTimeout(prevTimer);
-      overlayHideTimers.delete(el);
-    }
-    if (show) {
-      el.classList.remove('is-leaving');
-      el.removeAttribute('aria-hidden');
-      el.hidden = false;
-      return;
-    }
-    if (el.hidden) return;
-    if (reducedMotionEnabled()) {
-      el.classList.remove('is-leaving');
-      el.hidden = true;
-      return;
-    }
-    el.classList.add('is-leaving');
-    el.setAttribute('aria-hidden', 'true');
-    const timer = setTimeout(() => {
-      overlayHideTimers.delete(el);
-      el.classList.remove('is-leaving');
-      el.removeAttribute('aria-hidden');
-      el.hidden = true;
-    }, 150);
-    overlayHideTimers.set(el, timer);
-  }
-
   function clearSession() {
     playtest.finish('left-mission', session?.elapsedSec ?? 0);
     resultEffectsRemaining = 0;
     lastFlightSnapshot = null;
     sound.setThrust(0);
-    clearFlightInput();
+    inputCtrl.clearFlightInput();
     hud.clearToast();
     if (session) {
       session = null;
@@ -449,9 +401,7 @@ function initApp() {
   }
 
   function enterTitle() {
-    if (photoMode) exitPhotoMode(true);
-    observatoryOverlay.hide();
-    obsFreePilot = false;
+    modes.leaveSpecialModes();
     codexFocusedFromTitle = false;
     pausedByDialog = false;
     clearSession();
@@ -464,9 +414,7 @@ function initApp() {
   }
 
   function enterMap() {
-    if (photoMode) exitPhotoMode(true);
-    observatoryOverlay.hide();
-    obsFreePilot = false;
+    modes.leaveSpecialModes();
     codexFocusedFromTitle = false;
     pausedByDialog = false;
     clearSession();
@@ -474,7 +422,7 @@ function initApp() {
     menus.updateSave(save);
     menus.showScreen('map');
     const defaultLevel = getNextUnfinishedLevel(save);
-    obsReturnFocus = defaultLevel.focusBodyId;
+    modes.setReturnFocus(defaultLevel.focusBodyId);
     if (Number.isFinite(defaultLevel.startSimTimeSec)) {
       titleSimTime = defaultLevel.startSimTimeSec;
       scene.syncSolarSystem(titleSimTime, 0);
@@ -487,206 +435,12 @@ function initApp() {
 
   function goToNextLevel() {
     const idx = LEVELS.findIndex((l) => l.id === currentLevel?.id);
-    if (idx >= 0 && idx + 1 < LEVELS.length) {
-      openLevelBriefing(LEVELS[idx + 1].id);
-    } else {
-      enterMap();
-    }
-  }
-
-  function handleSessionEvent(type, payload = {}) {
-    if (!session) return;
-    if (playtest.enabled && type === 'phase_start' && payload.phaseIndex === 0 && !session.isFreeRoam) {
-      playtest.start(currentLevel.id, performance.now(), {
-        width: canvas.clientWidth,
-        height: canvas.clientHeight,
-        pixelRatio: window.devicePixelRatio,
-        reducedMotion: reducedMotionEnabled(),
-      });
-    }
-    if (!session.isFreeRoam) {
-      playtest.event(type, payload, session);
-    }
-
-    if (type === 'phase_start') {
-      const label = `阶段 ${(payload.phaseIndex ?? 0) + 1} / ${payload.totalPhases ?? 1}`;
-      hud.showPhaseBanner(payload.title || '', label);
-    } else if (type === 'phase_complete') {
-      sound.playPhaseComplete();
-      scene.emitVfx('phase_complete', payload);
-      spawnWorldCallout(payload.x, payload.z, `阶段完成 +${payload.bonus || 500}`, 'emerald');
-      hud.showToast(`阶段达成 · +${payload.bonus || 500} 分`);
-    } else if (type === 'lock_ready') {
-      sound.playLockTick();
-      if (payload.isProbe) {
-        spawnWorldCallout(payload.x, payload.z, '◆ 信号锁定', 'violet');
-      }
-    } else if (type === 'dock_tick') {
-      sound.playDockTick(payload.progress || 0);
-    } else if (type === 'scan') {
-      if (currentLevel?.amberHaze) {
-        sound.playSonarPing();
-      } else {
-        sound.playScan(Boolean(payload.foundEgg));
-      }
-      scene.emitVfx('scan', payload);
-      if ((payload.hits || 0) === 0 && session?.ship) {
-        const ship = session.ship;
-        const nearObj = (session.objectives || []).some((obj) => {
-          if (obj.completed || obj.locked || obj.kind !== 'scan') return false;
-          const r = obj.scanRadius || 14.5;
-          return Math.hypot(obj.x - ship.x, obj.z - ship.z) <= r * 2.2;
-        });
-        const nearProbe =
-          session.probe?.visible &&
-          !session.probe.found &&
-          Math.hypot(session.probe.x - ship.x, session.probe.z - ship.z) <= (session.probe.scanRadius || 15) * 2.2;
-        if (nearObj || nearProbe) {
-          spawnWorldCallout(ship.x, ship.z, '再靠近一些', 'cyan');
-        }
-      }
-    } else if (type === 'pickup') {
-      sound.playPickup(payload.combo || 1);
-      scene.emitVfx('pickup', payload);
-      const pts = payload.kind === 'stardust' ? computeStardustPoints(payload.combo || 1) : 300;
-      const tag =
-        payload.kind === 'cell'
-          ? '⚡ 能量充能'
-          : payload.combo > 1
-            ? `+${pts} ×${payload.combo}`
-            : `+${pts}`;
-      spawnWorldCallout(payload.x, payload.z, tag, payload.kind === 'cell' ? 'emerald' : 'gold');
-    } else if (type === 'dash') {
-      sound.playDash();
-      scene.emitVfx('dash', payload);
-    } else if (type === 'dash_denied') {
-      sound.playDenied();
-      hud.flashEnergyDenied();
-    } else if (type === 'dash_deflect') {
-      const now = performance.now();
-      if (now - lastDeflectFeedbackMs >= 220) {
-        lastDeflectFeedbackMs = now;
-        sound.playDeflect();
-        scene.emitVfx('dash_deflect', payload);
-        spawnWorldCallout(payload.x, payload.z, '⚡ 冲刺破障', 'gold');
-      }
-    } else if (type === 'bounce') {
-      const now = performance.now();
-      if (now - lastBounceFeedbackMs >= 450) {
-        lastBounceFeedbackMs = now;
-        sound.playBounce();
-        scene.emitVfx('bounce', payload);
-        spawnWorldCallout(payload.x, payload.z, '大气斥力偏转', 'cyan');
-      }
-    } else if (type === 'boost') {
-      sound.playSlingshot();
-      scene.emitVfx('boost', payload);
-      spawnWorldCallout(payload.x, payload.z, '⚡ 超级加速!', 'gold');
-      hud.showToast(payload.precision ? '精准切入 · 助推路线达成' : '已进入助推航线');
-    } else if (type === 'slingshot') {
-      sound.playSlingshot();
-      scene.emitVfx('slingshot', payload);
-      spawnWorldCallout(payload.x, payload.z, '⚡ 引力弹弓!', 'gold');
-      hud.showToast(`⚡ 借助${payload.bodyName || '行星'}引力弹弓加速！`);
-    } else if (type === 'galilean_boost') {
-      sound.playSlingshot();
-      scene.emitVfx('slingshot', payload);
-      spawnWorldCallout(payload.x, payload.z, '⚡ 卫星引力链加速!', 'gold');
-    } else if (type === 'slipstream_tick') {
-      sound.playSlipstreamChime(payload.step || 0);
-    } else if (type === 'thermal_warn') {
-      sound.playThermalWarn();
-      hud.showToast('⚠ 向日面过热 · 切入水星背日影廊降温');
-    } else if (type === 'thermal_overload') {
-      hud.showToast('日照过热 · 护盾受损');
-    } else if (type === 'hazard_warning') {
-      sound.playWarning();
-      const warnKey = payload.type === 'plume' && payload.anchorBodyId === 'io' ? 'plume_io' : payload.type;
-      hud.showToast(HAZARD_WARNINGS[warnKey] || HAZARD_WARNINGS[payload.type]);
-    } else if (type === 'damage') {
-      sound.playDamage();
-      scene.emitVfx('damage', payload);
-      hud.flashDamage();
-      spawnWorldCallout(payload.x, payload.z, '护盾受损!', 'coral');
-    } else if (type === 'shield_regen') {
-      sound.playShieldRegen();
-      scene.emitVfx('shield_regen', payload);
-      spawnWorldCallout(payload.x, payload.z, '✦ 护盾回充', 'cyan');
-      hud.showToast('离子护盾已充能恢复');
-    } else if (type === 'objective_complete') {
-      if (payload.kind === 'dock') sound.playDockComplete();
-      else if (payload.kind === 'gate') sound.playObjectiveComplete();
-      scene.emitVfx('pickup', payload);
-      if (payload.label) {
-        spawnWorldCallout(payload.x, payload.z, `✓ ${payload.label}`, 'cyan');
-        hud.showToast(`✓ ${payload.label}`);
-      }
-    } else if (type === 'probe_found') {
-      scene.emitVfx('probe_found', payload);
-      spawnWorldCallout(payload.x, payload.z, `◆ ${payload.name || '历史探测器'} +800`, 'violet');
-      if (payload.probeId) {
-        const added = unlockCodexIds(save, [payload.probeId]);
-        for (const id of added) newlyUnlockedInRun.add(id);
-        writeSave(save);
-        menus.updateSave(save);
-        modals.updateCodex(save.unlockedCodex);
-      }
-      hud.showToast(`◆ 解密彩蛋：${payload.name || '未知信号'}`);
-    } else if (type === 'victory') {
-      sound.setThrust(0);
-      sound.playVictory();
-      scene.emitVfx('victory', { x: session.ship.x, z: session.ship.z });
-      resultEffectsRemaining = reducedMotionEnabled() ? 0 : 0.72;
-      clearFlightInput();
-      lastResultVictory = true;
-
-      const campaignWasComplete = LEVELS.every((level) => getLevelRecord(save, level)?.completed);
-      const res = recordLevelResult(save, currentLevel.id, {
-        stars: payload.stars,
-        timeSec: payload.elapsedSec,
-        score: payload.score,
-        unlockIds: payload.unlockIds || [],
-        levelOverride: currentLevel,
-        ghostPoints: payload.ghostPoints || null,
-      });
-      for (const id of res.newlyUnlocked) newlyUnlockedInRun.add(id);
-      writeSave(save);
-      menus.updateSave(save);
-      modals.updateCodex(save.unlockedCodex);
-
-      const unlockedItems = Array.from(newlyUnlockedInRun)
-        .map((id) => CODEX_BY_ID.get(id))
-        .filter(Boolean);
-
-      appState = 'result';
-      syncAtmosphereForState();
-      hud.clearToast();
-      hud.setVisible(false);
-      const campaignCompletedNow = !campaignWasComplete &&
-        LEVELS.every((level) => getLevelRecord(save, level)?.completed);
-      menus.showResult({ ...payload, level: currentLevel, campaignCompletedNow }, unlockedItems);
-    } else if (type === 'failed') {
-      sound.setThrust(0);
-      sound.playFail();
-      clearFlightInput();
-      lastResultVictory = false;
-
-      const unlockedItems = Array.from(newlyUnlockedInRun)
-        .map((id) => CODEX_BY_ID.get(id))
-        .filter(Boolean);
-
-      appState = 'result';
-      syncAtmosphereForState();
-      hud.clearToast();
-      hud.setVisible(false);
-      menus.showResult({ ...payload, level: currentLevel }, unlockedItems);
-    }
+    if (idx >= 0 && idx + 1 < LEVELS.length) openLevelBriefing(LEVELS[idx + 1].id);
+    else enterMap();
   }
 
   function openLevelBriefing(levelId) {
-    if (photoMode) exitPhotoMode(true);
-    observatoryOverlay.hide();
-    obsFreePilot = false;
+    modes.leaveSpecialModes();
     codexFocusedFromTitle = false;
     playtest.finish('left-mission', session?.elapsedSec ?? 0);
     const level = getLevelById(levelId) || LEVELS[0];
@@ -695,13 +449,13 @@ function initApp() {
     resultEffectsRemaining = 0;
     lastFlightSnapshot = null;
     newlyUnlockedInRun = new Set();
-    clearFlightInput();
+    inputCtrl.clearFlightInput();
     hud.clearToast();
     sound.setThrust(0);
 
     scene.disposeSession();
     session = createGameSession(level, {
-      onEvent: handleSessionEvent,
+      onEvent: feedback.handleSessionEvent,
       modifiers: getModuleModifiers(save.hangar?.module),
     });
     scene.syncSession(session, 0.016, null, getGhostPointsForLevel(level));
@@ -717,9 +471,8 @@ function initApp() {
   function launchCurrentMission() {
     if (!session || appState !== 'briefing') return;
     unlockAudioOnGesture();
-    clearFlightInput();
-    lastBounceFeedbackMs = 0;
-    lastDeflectFeedbackMs = 0;
+    inputCtrl.clearFlightInput();
+    feedback.resetThrottle();
     appState = 'playing';
     syncAtmosphereForState();
     menus.showScreen('none');
@@ -737,7 +490,7 @@ function initApp() {
   function enterPause() {
     if (appState !== 'playing' || !session) return;
     pausedByDialog = false;
-    clearFlightInput();
+    inputCtrl.clearFlightInput();
     sound.setThrust(0);
     session.pause();
     appState = 'paused';
@@ -747,7 +500,7 @@ function initApp() {
   function resumeMission() {
     if (appState !== 'paused' || !session) return;
     pausedByDialog = false;
-    clearFlightInput();
+    inputCtrl.clearFlightInput();
     session.resume();
     appState = 'playing';
     menus.showScreen('none');
@@ -758,20 +511,19 @@ function initApp() {
 
   function restartMission() {
     if (!currentLevel) return;
-    if (photoMode) exitPhotoMode(true);
+    if (modes.photoMode) modes.exitPhotoMode(true);
     playtest.finish('restart', session?.elapsedSec ?? 0);
     pausedByDialog = false;
     resultEffectsRemaining = 0;
     newlyUnlockedInRun = new Set();
-    clearFlightInput();
+    inputCtrl.clearFlightInput();
     hud.clearToast();
     sound.setThrust(0);
-    lastBounceFeedbackMs = 0;
-    lastDeflectFeedbackMs = 0;
+    feedback.resetThrottle();
 
     scene.disposeSession();
     session = createGameSession(currentLevel, {
-      onEvent: handleSessionEvent,
+      onEvent: feedback.handleSessionEvent,
       modifiers: getModuleModifiers(save.hangar?.module),
     });
     appState = 'playing';
@@ -798,7 +550,7 @@ function initApp() {
   function pauseIfPlayingForDialog() {
     if (appState === 'playing' && session) {
       pausedByDialog = true;
-      clearFlightInput();
+      inputCtrl.clearFlightInput();
       sound.setThrust(0);
       session.pause();
     }
@@ -825,421 +577,14 @@ function initApp() {
     modals.openHangar(save);
   }
 
-  // ---------------- Photo / Wallpaper Mode & Observatory Free Roam ----------------
-  const photoOverlay = createPhotoOverlay({
-    canvas,
-    getWallpaperFrame,
-    setOverlayVisible,
-    onClickSound: () => sound.playClick(),
-    onOrbit: (dAz, dEl) => {
-      scene.orbitPhoto(dAz, dEl);
-      requestFrame();
-    },
-    onZoom: (delta) => {
-      scene.zoomPhoto(delta);
-      requestFrame();
-    },
-    onSetFov: (fov) => {
-      scene.setPhotoFov(fov);
-      requestFrame();
-    },
-    onResetView: () => {
-      scene.resetPhotoView();
-      requestFrame();
-    },
-    onSpeedChange: (speed) => {
-      photoTimeScale = speed;
-    },
-    onCapture: (cinema) => {
-      sound.playShutter();
-      const dataUrl = scene.captureWallpaperDataUrl(cinema);
-      if (dataUrl) {
-        const link = document.createElement('a');
-        link.href = dataUrl;
-        link.download = `solaris-${photoPrevFocus || 'cosmos'}.png`;
-        document.body.append(link);
-        link.click();
-        link.remove();
-        hud.showToast('高清壁纸 PNG 已导出');
-      }
-    },
-    onExit: () => exitPhotoMode(),
-    isActive: () => photoMode,
-  });
-
-  const observatoryOverlay = createObservatoryOverlay({
-    setOverlayVisible,
-    onClickSound: () => sound.playClick(),
-    onSelectBody: (bodyId) => {
-      obsBodyId = bodyId;
-      if (obsFreePilot && session) {
-        session.snapToBody(bodyId);
-        scene.resetShipEffects?.();
-        scene.setCameraMode('chase', bodyId);
-      } else {
-        scene.setCameraMode('observatory', bodyId);
-      }
-      updateObservatoryInfo();
-      requestFrame();
-    },
-    onSelectSpeed: (speed) => {
-      obsTimeScale = speed;
-      updateObservatoryInfo();
-    },
-    onToggleFreePilot: () => toggleObservatoryFreePilot(),
-    onOpenPhoto: () => enterPhotoMode(),
-    onBack: () => enterTitle(),
-  });
-
-  function syncPhotoFrame() {
-    photoOverlay.syncFrame();
-  }
-
-  function updateObservatoryInfo() {
-    observatoryOverlay.updateInfo({
-      bodyId: obsBodyId,
-      timeScale: obsTimeScale,
-      freePilot: obsFreePilot,
-    });
-  }
-
-  function enterPhotoMode() {
-    if (photoMode || modals.isOpen()) return;
-    photoPrevState = appState;
-    if ((appState === 'playing' || (appState === 'observatory' && obsFreePilot)) && session) {
-      session.pause();
-      sound.setThrust(0);
-      clearFlightInput();
-    }
-    photoPrevFocus = appState === 'observatory'
-      ? obsBodyId
-      : session?.level?.focusBodyId || obsReturnFocus || 'earth';
-    photoMode = true;
-    photoTimeScale = 0;
-    photoSimOffset = 0;
-    scene.setCameraMode('photo', photoPrevFocus);
-
-    menus.showScreen('none');
-    hud.setVisible(false);
-    observatoryOverlay.hide();
-    photoOverlay.show();
-    startLoop();
-  }
-
-  function exitPhotoMode(silent = false) {
-    if (!photoMode) return;
-    photoMode = false;
-    photoSimOffset = 0;
-    photoOverlay.hide();
-    if (silent) return;
-
-    if (photoPrevState === 'observatory') {
-      if (obsFreePilot && session) session.resume();
-      observatoryOverlay.show();
-      scene.setCameraMode(obsFreePilot && session ? 'chase' : 'observatory', obsBodyId);
-    } else if (photoPrevState === 'playing' && session) {
-      session.resume();
-      hud.setVisible(true);
-      scene.setCameraMode(cameraViewMode, currentLevel?.focusBodyId);
-      canvas.focus({ preventScroll: true });
-    } else if (photoPrevState === 'paused') {
-      menus.showScreen('pause');
-      scene.setCameraMode(cameraViewMode, currentLevel?.focusBodyId);
-    } else if (photoPrevState === 'briefing') {
-      menus.showScreen('briefing');
-      scene.setCameraMode('briefing', currentLevel?.focusBodyId);
-    } else if (photoPrevState === 'map') {
-      menus.showScreen('map');
-      scene.setCameraMode('preview', photoPrevFocus);
-    } else {
-      menus.showScreen('title');
-      scene.setCameraMode('title');
-    }
-    startLoop();
-  }
-
-  function enterObservatory(bodyId = 'saturn') {
-    if (photoMode) exitPhotoMode(true);
-    clearSession();
-    pausedByDialog = false;
-    obsBodyId = BODIES_BY_ID.has(bodyId) ? bodyId : 'saturn';
-    obsTimeScale = reducedMotionEnabled() ? 0 : 1;
-    obsFreePilot = false;
-    appState = 'observatory';
-    syncAtmosphereForState();
-    menus.showScreen('none');
-    hud.setVisible(false);
-    observatoryOverlay.show();
-    scene.syncSolarSystem(titleSimTime, 0);
-    scene.setCameraMode('observatory', obsBodyId);
-    updateObservatoryInfo();
-    startLoop();
-  }
-
-  function toggleObservatoryFreePilot() {
-    obsFreePilot = !obsFreePilot;
-    clearFlightInput();
-    sound.setThrust(0);
-    scene.disposeSession();
-    if (obsFreePilot) {
-      const roamTemplate = {
-        ...EX_LEVEL,
-        id: 0,
-        saveId: 'observatory-roam',
-        focusBodyId: obsBodyId,
-        startSimTimeSec: titleSimTime,
-        noDamage: true,
-        stardust: [],
-        hazards: [],
-        hiddenProbe: null,
-        phases: [{ id: 'roam', title: '自由巡航', subtitle: '', objectives: [] }],
-      };
-      session = createGameSession(roamTemplate, {
-        freeRoam: true,
-        onEvent: handleSessionEvent,
-        modifiers: getModuleModifiers(save.hangar?.module),
-      });
-      session.start();
-      session.snapToBody(obsBodyId);
-      scene.syncSession(session, 0.016);
-      scene.setCameraMode('chase', obsBodyId);
-      canvas.focus({ preventScroll: true });
-    } else {
-      session = null;
-      scene.setCameraMode('observatory', obsBodyId);
-    }
-    updateObservatoryInfo();
-    requestFrame();
-  }
-
-  // ---------------- Keyboard Input ----------------
-  const PREVENT_SCROLL_CODES = new Set([
-    'Space',
-    'ArrowUp',
-    'ArrowDown',
-    'ArrowLeft',
-    'ArrowRight',
-  ]);
-
-  function isEditableTarget(target) {
-    if (!target) return false;
-    const tag = target.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
-  }
-
-  const FLIGHT_CODES = new Set([
-    'KeyW', 'KeyS', 'KeyA', 'KeyD', 'ShiftLeft', 'ShiftRight', ...PREVENT_SCROLL_CODES,
-  ]);
-
-  function queueFlightPress(code) {
-    if (code === 'Space') scanPressed = true;
-    if (code === 'ShiftLeft' || code === 'ShiftRight') dashPressed = true;
-  }
-
-  function clearFlightInput() {
-    keysDown.clear();
-    touchKeys.clear();
-    scanPressed = false;
-    dashPressed = false;
-    flightTimePending = 0;
-    hud.clearTouchControls();
-  }
-
-  window.addEventListener('keydown', (e) => {
-    const code = e.code;
-    const activatesButton =
-      (code === 'Space' || code === 'Enter') && e.target?.closest?.('button, a[href], [role="button"]');
-
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (isEditableTarget(e.target) && !(photoMode && (code === 'KeyH' || code === 'Escape'))) return;
-
-    // When native <dialog> is open, let native Escape close it; allow C to toggle Codex
-    if (modals.isOpen()) {
-      if (code === 'KeyC' && !e.repeat) {
-        const codexDlg = document.getElementById('codexDialog');
-        if (codexDlg?.open) {
-          e.preventDefault();
-          modals.closeAll();
-        }
-      }
-      return;
-    }
-
-    if (photoMode) {
-      if ((code === 'KeyH' || code === 'Escape') && !e.repeat) {
-        e.preventDefault();
-        sound.playClick();
-        exitPhotoMode();
-      }
-      return;
-    }
-
-    if (code === 'KeyH' && !e.repeat && appState !== 'result') {
-      e.preventDefault();
-      sound.playClick();
-      enterPhotoMode();
-      return;
-    }
-
-    if (appState === 'observatory') {
-      if (code === 'Escape' && !e.repeat) {
-        e.preventDefault();
-        sound.playClick();
-        enterTitle();
-        return;
-      }
-      if (obsFreePilot && !activatesButton && FLIGHT_CODES.has(code)) {
-        if (PREVENT_SCROLL_CODES.has(code)) e.preventDefault();
-        if (!e.repeat) queueFlightPress(code);
-        keysDown.add(code);
-      }
-      return;
-    }
-
-    if (appState === 'briefing') {
-      if (activatesButton) return;
-      if ((code === 'Space' || code === 'Enter') && !e.repeat) {
-        e.preventDefault();
-        sound.playClick();
-        launchCurrentMission();
-      } else if (code === 'Escape' && !e.repeat) {
-        e.preventDefault();
-        sound.playClick();
-        enterMap();
-      }
-      return;
-    }
-
-    if (appState === 'result') {
-      if (code === 'KeyR' && !e.repeat) {
-        e.preventDefault();
-        sound.playClick();
-        restartMission();
-      } else if ((code === 'Space' || code === 'Enter') && !e.repeat) {
-        if (activatesButton) return;
-        e.preventDefault();
-        sound.playClick();
-        if (lastResultVictory) {
-          goToNextLevel();
-        } else {
-          restartMission();
-        }
-      } else if (code === 'Escape' && !e.repeat) {
-        e.preventDefault();
-        sound.playClick();
-        enterMap();
-      }
-      return;
-    }
-
-    if (appState === 'map') {
-      if (code === 'Escape' && !e.repeat) {
-        e.preventDefault();
-        sound.playClick();
-        enterTitle();
-      }
-      return;
-    }
-
-    if (appState === 'paused') {
-      if ((code === 'Escape' || code === 'KeyP') && !e.repeat) {
-        e.preventDefault();
-        sound.playClick();
-        resumeMission();
-      } else if (code === 'KeyR' && !e.repeat) {
-        e.preventDefault();
-        sound.playClick();
-        restartMission();
-      } else if (code === 'KeyC' && !e.repeat) {
-        e.preventDefault();
-        sound.playClick();
-        openCodexModal();
-      } else if (code === 'KeyM' && !e.repeat) {
-        e.preventDefault();
-        toggleSoundSetting();
-      }
-      return;
-    }
-
-    if (appState === 'playing') {
-      if (activatesButton) return;
-      if (PREVENT_SCROLL_CODES.has(code)) {
-        e.preventDefault();
-      }
-
-      if (code === 'KeyV' && !e.repeat) {
-        sound.playClick();
-        toggleCameraView();
-        return;
-      }
-      if (code === 'KeyM' && !e.repeat) {
-        toggleSoundSetting();
-        return;
-      }
-      if (code === 'KeyC' && !e.repeat) {
-        sound.playClick();
-        openCodexModal();
-        return;
-      }
-      if (code === 'KeyR' && !e.repeat) {
-        sound.playClick();
-        restartMission();
-        hud.showToast('快速重开本关');
-        return;
-      }
-      if ((code === 'KeyP' || code === 'Escape') && !e.repeat) {
-        sound.playClick();
-        enterPause();
-        return;
-      }
-
-      if (FLIGHT_CODES.has(code)) {
-        if (!e.repeat) queueFlightPress(code);
-        keysDown.add(code);
-      }
-    }
-  });
-
-  window.addEventListener('keyup', (e) => {
-    keysDown.delete(e.code);
-  });
-
-  window.addEventListener('blur', () => {
-    clearFlightInput();
-    sound.setThrust(0);
-  });
-
-  // ---------------- Resize & M4 Thermal Visibility Pause ----------------
   window.addEventListener('resize', () => {
     scene.resize();
-    if (photoMode) syncPhotoFrame();
+    if (modes.photoMode) modes.syncPhotoFrame();
     requestFrame();
   });
 
-  function isFlightKeyHeld(code) {
-    if (keysDown.has(code)) return true;
-    for (const touchCode of touchKeys.values()) {
-      if (touchCode === code) return true;
-    }
-    return false;
-  }
-
-  function readFlightInput() {
-    const input = {
-      thrust: isFlightKeyHeld('KeyW') || isFlightKeyHeld('ArrowUp'),
-      brake: isFlightKeyHeld('KeyS') || isFlightKeyHeld('ArrowDown'),
-      left: isFlightKeyHeld('KeyA') || isFlightKeyHeld('ArrowLeft'),
-      right: isFlightKeyHeld('KeyD') || isFlightKeyHeld('ArrowRight'),
-      dash: dashPressed,
-      scanPressed,
-    };
-    scanPressed = false;
-    dashPressed = false;
-    return input;
-  }
-
   function isSceneFrozen() {
-    if (photoMode) return false;
+    if (modes.photoMode) return false;
     return appState === 'paused' || (appState === 'result' && resultEffectsRemaining <= 0) || pausedByDialog;
   }
 
@@ -1249,28 +594,28 @@ function initApp() {
 
     const elapsed = lastFrameTime ? Math.max(0, (now - lastFrameTime) / 1000) : FLIGHT_STEP_SEC;
     const dt = Math.min(0.05, elapsed);
-    if (lastFrameTime && !photoMode && !modals.isOpen() && !isSceneFrozen()) {
+    if (lastFrameTime && !modes.photoMode && !modals.isOpen() && !isSceneFrozen()) {
       scene.adaptResolution(elapsed);
     }
     lastFrameTime = now;
 
     let hudTickSnapshot = null;
-    if (photoMode) {
-      const pDt = dt * photoTimeScale;
+    if (modes.photoMode) {
+      const pDt = dt * modes.photoTimeScale;
       if (session) {
-        if (photoTimeScale > 0) photoSimOffset += pDt * 0.65;
+        if (modes.photoTimeScale > 0) modes.photoSimOffset += pDt * 0.65;
         const photoGhost = session.isFreeRoam ? null : getGhostPointsForLevel(currentLevel);
-        scene.syncSession(session, pDt, null, photoGhost, 1, photoSimOffset);
+        scene.syncSession(session, pDt, null, photoGhost, 1, modes.photoSimOffset);
       } else {
         titleSimTime += pDt * 0.65;
         scene.syncSolarSystem(titleSimTime, pDt);
       }
     } else if (appState === 'observatory') {
-      if (obsFreePilot && session) {
+      if (modes.obsFreePilot && session) {
         flightTimePending = Math.min(MAX_CATCHUP_SEC, flightTimePending + elapsed);
         while (flightTimePending + 1e-9 >= FLIGHT_STEP_SEC) {
           flightTimePending -= FLIGHT_STEP_SEC;
-          session.step(FLIGHT_STEP_SEC, readFlightInput(), obsTimeScale, { skipSnapshot: true });
+          session.step(FLIGHT_STEP_SEC, inputCtrl.readFlightInput(), modes.obsTimeScale, { skipSnapshot: true });
         }
         sound.setThrust(session.ship.thrustLevel);
         const alpha = reducedMotionEnabled() ? 1 : Math.min(1, Math.max(0, flightTimePending / FLIGHT_STEP_SEC));
@@ -1278,7 +623,7 @@ function initApp() {
         titleSimTime = rState.simTimeSec;
         scene.syncSession(session, dt, null, null, alpha);
       } else {
-        titleSimTime += dt * obsTimeScale;
+        titleSimTime += dt * modes.obsTimeScale;
         scene.syncSolarSystem(titleSimTime, dt);
       }
     } else if (session) {
@@ -1287,7 +632,7 @@ function initApp() {
         let stepped = 0;
         while (flightTimePending + 1e-9 >= FLIGHT_STEP_SEC && appState === 'playing') {
           flightTimePending -= FLIGHT_STEP_SEC;
-          session.step(FLIGHT_STEP_SEC, readFlightInput(), 1, { skipSnapshot: true });
+          session.step(FLIGHT_STEP_SEC, inputCtrl.readFlightInput(), 1, { skipSnapshot: true });
           stepped += 1;
         }
         if (appState === 'playing') {
@@ -1318,12 +663,12 @@ function initApp() {
 
     const frozen = isSceneFrozen();
     const viewDt = frozen ? 0 : dt;
-    scene.render(photoMode ? viewDt * photoTimeScale : viewDt, viewDt);
-    if (hudTickSnapshot && appState === 'playing' && !photoMode) {
+    scene.render(modes.photoMode ? viewDt * modes.photoTimeScale : viewDt, viewDt);
+    if (hudTickSnapshot && appState === 'playing' && !modes.photoMode) {
       hud.update(hudTickSnapshot, scene.projectToScreen, save.settings.sound, cameraViewMode);
     }
     if (playtest.enabled || firstRenderPending) {
-      playtest.sampleFrame(now, performance.now(), appState === 'playing' && !pausedByDialog && !photoMode, save.settings.quality);
+      playtest.sampleFrame(now, performance.now(), appState === 'playing' && !pausedByDialog && !modes.photoMode, save.settings.quality);
       firstRenderPending = false;
     }
     if (appState === 'result') resultEffectsRemaining = Math.max(0, resultEffectsRemaining - dt);
@@ -1351,7 +696,7 @@ function initApp() {
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      clearFlightInput();
+      inputCtrl.clearFlightInput();
       sound.setThrust(0);
       sound.suspend();
       stopLoop();
