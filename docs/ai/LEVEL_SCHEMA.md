@@ -35,6 +35,8 @@
 | `phases` | Yes | array | `[{ id, title, subtitle, objectives: [...] }]`. |
 | `hazards` | Yes | array | `[{ id, type, anchorBodyId, offset?, phaseMin?, ... }]`. |
 
+A phase defaults to requiring every non-optional objective. Use `requiredCount` for alternative routes and `optional: true` for objectives that only award score. A crystal may set `clearHazardId` to require a physical fly-through while the linked plume is inactive. Boosts may set `precisionBoostSpeed` to reward an aligned, high-speed entry.
+
 ## 2. Relative Coordinate (`offset`) Modes
 
 Resolved in `src/game/session/offsets.js` (`resolveOffset`):

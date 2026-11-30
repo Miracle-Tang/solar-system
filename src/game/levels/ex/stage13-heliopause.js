@@ -1,7 +1,7 @@
 export const EX_LEVEL = {
   id: 13,
   saveId: 'heliopause-ex',
-  code: 'EX',
+  code: 'EX 01',
   chapter: 3,
   chapterName: '额外深空挑战',
   name: '太阳系大巡礼 · 日球层顶',

@@ -550,7 +550,7 @@ export function createSolarSystem(scene) {
     gravityInfo = null,
     reducedMotion = false,
     performanceMode = false,
-    ship = null
+    { ship = null, deferBackgroundTextures = false } = {}
   ) {
     const jumped = lastSimTime === null || Math.abs(simTimeSec - lastSimTime) > 1.5;
     lastSimTime = simTimeSec;
@@ -558,7 +558,7 @@ export function createSolarSystem(scene) {
 
     if (priorityTextureIds.length > 0) {
       hydrateBody(priorityTextureIds.shift());
-    } else if (pendingTextureIds.length > 0 && dt > 0) {
+    } else if (!deferBackgroundTextures && pendingTextureIds.length > 0 && dt > 0) {
       hydrationCooldown -= dt;
       if (hydrationCooldown <= 0) {
         hydrateBody(pendingTextureIds.shift());

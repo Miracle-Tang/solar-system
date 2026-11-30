@@ -3,6 +3,7 @@ import { gateSequence, scanObjective, stardustLine } from '../builders.js';
 export const STAGE_15_EUROPA = {
   id: 15,
   saveId: 'europa-ice-survey',
+  flightRuleset: 4,
   code: '15',
   chapter: 2,
   chapterName: '额外深空挑战',
@@ -17,8 +18,8 @@ export const STAGE_15_EUROPA = {
   startSimTimeSec: 2,
   mastery: 'tangent',
   unlockBodyIds: ['europa'],
-  briefing: '从木星外侧进入加速环，沿出射方向飞掠欧罗巴，扫描冰壳测绘点，再依次穿过两座中继门传回观测数据。',
-  tip: '想拿精通星，先沿金色出射箭头加速切入。过环后注意留出制动距离，避免冲过测绘点。',
+  briefing: '选择近轨助推或外轨进场。两条路线均汇合到冰壳测绘点，再依次穿过两座中继门传回数据。',
+  tip: '近轨可高速切入金色助推环挑战精通。外轨更平缓，扫描前可顺路采集冰壳样本。',
   spawn: {
     anchorBodyId: 'europa',
     offset: { radial: 12, tangent: -43 },
@@ -30,12 +31,16 @@ export const STAGE_15_EUROPA = {
   phases: [
     {
       id: 'l15_injection',
-      title: '校准飞掠入射方向',
-      subtitle: '飞入金色助推环。沿出射箭头高速切入可达成精通。',
+      title: '选择近轨助推或外轨进场',
+      subtitle: '金色助推环与外轨门二选一。高速精准切入助推环可达成精通。',
+      requiredCount: 1,
       objectives: [{
         id: 'l15_boost', kind: 'boost', label: '欧罗巴交会助推环', anchorBodyId: 'europa',
         offset: { radial: 12, tangent: -14 }, radius: 6, boostSpeed: 43,
-        boostDuration: 0.75, boostTowardObjectiveId: 'l15_survey',
+        precisionBoostSpeed: 52, boostDuration: 0.75, boostTowardObjectiveId: 'l15_survey',
+      }, {
+        id: 'l15_outer', kind: 'gate', label: '外轨进场门', anchorBodyId: 'europa',
+        offset: { radial: 38, tangent: -28 }, radius: 7,
       }],
     },
     {
@@ -44,6 +49,10 @@ export const STAGE_15_EUROPA = {
       subtitle: '进入扫描范围后按 Space，横穿冰裂纹测绘航带。',
       objectives: [
         scanObjective('l15_survey', '冰裂纹测绘点', 'europa', { radial: 12, tangent: 6 }, 9),
+        {
+          id: 'l15_sample', kind: 'collect_crystal', label: '选做 · 冰壳样本', optional: true,
+          anchorBodyId: 'europa', offset: { radial: 27, tangent: 3 }, radius: 5,
+        },
       ],
     },
     {

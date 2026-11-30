@@ -824,6 +824,17 @@ async function run() {
     }, { key: SAVE_KEY, allIds: ALL_31_CODEX_IDS, levelKeys: LEVELS.map((level) => level.saveId) });
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForTimeout(700);
+    await page.locator('#titleSettingsBtn').click();
+    const prior = await page.evaluate((key) => localStorage.getItem(key), SAVE_KEY);
+    await page.locator('#importSaveInput').setInputFiles({
+      name: 'unrelated.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{"weather":"sunny"}'),
+    });
+    await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('存档格式无效'));
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), SAVE_KEY), prior);
+    await page.locator('#settingsDialog [data-close-dialog]').click();
+
     await page.click('#titleCodexBtn');
     await page.waitForTimeout(300);
     assert.ok(await page.isVisible('#codexCompleteBadge'), '31/31 Codex completion badge should be visible');

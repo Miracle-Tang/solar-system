@@ -49,6 +49,11 @@ export const DOCK_CONFIG = {
   tickIntervalSec: 0.35,
 };
 
+export const THERMAL_SHADOW_CONFIG = {
+  extraWidth: 3.6,
+  length: 36,
+};
+
 export const SCORE_CONFIG = {
   scanObjective: 350,
   pickupCrystalOrCell: 300,
@@ -89,8 +94,8 @@ export const MASTERY_RULES = {
   },
   'cool-run': {
     id: 'cool-run',
-    label: '全程热负荷不超过 75%',
-    evaluate: (stats) => stats.maxHeatReached <= 75,
+    label: '在影廊飞行至少 1 秒，且热负荷不超过 75%',
+    evaluate: (stats) => stats.shadowTimeSec >= 1 && stats.maxHeatReached <= 75,
   },
   'ring-flow': {
     id: 'ring-flow',

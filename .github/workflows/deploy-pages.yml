@@ -41,8 +41,13 @@ jobs:
       - name: Check offline standalone bundle sync
         run: npm run check:offline
 
+      - name: Check source index sync
+        run: npm run check:index
+
       - name: Build production bundle
-        run: npm run build
+        run: |
+          npm run build
+          cp play.html dist/play.html
 
       - name: Install Chromium for browser tests
         run: npx playwright install --with-deps chromium

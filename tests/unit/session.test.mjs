@@ -187,13 +187,57 @@ test('Jupiter and finale launch only once from each boost ring in its intended d
     run.step(1 / 60);
     assert.equal(boosts.length, 1);
     assert.ok(run.ship.energy >= 50 && run.ship.energy < 51);
-    const anchor = run.bodyPositions.get(ring.anchorBodyId);
-    const dx = exit ? exit.x - ring.x : -anchor.z;
-    const dz = exit ? exit.z - ring.z : anchor.x;
-    assert.ok((run.ship.vx * dx + run.ship.vz * dz) / Math.hypot(dx, dz) > ring.boostSpeed - 0.01);
+    const exitTarget = id === 6
+      ? run.objectives.find((objective) => objective.id === ring.boostTowardObjectiveId)
+      : exit;
+    const exitAngle = Math.atan2(exitTarget.z - ring.z, exitTarget.x - ring.x);
+    assert.ok(Math.abs(angleDiff(run.ship.angle, exitAngle)) < 0.02);
+    assert.ok(Math.hypot(run.ship.vx, run.ship.vz) >= ring.boostSpeed - 0.01);
     run.step(1 / 60);
     assert.equal(boosts.length, 1);
   }
+});
+
+test('a precise Jupiter entry gets a faster launch than a slow entry', () => {
+  const boosts = [];
+  const run = createGameSession(getLevelById(6), {
+    onEvent(type, payload) {
+      if (type === 'boost') boosts.push(payload);
+    },
+  });
+  run.start();
+  const ring = run.objectives[0];
+  const heading = ring.exitHeading;
+  Object.assign(run.ship, {
+    x: ring.x, z: ring.z, angle: heading,
+    vx: Math.cos(heading) * 30, vz: Math.sin(heading) * 30,
+  });
+  run.step(0.016);
+  assert.equal(boosts[0].precision, true);
+  assert.ok(Math.hypot(run.ship.vx, run.ship.vz) >= ring.precisionBoostSpeed - 0.01);
+});
+
+test('Enceladus samples require an inactive plume and a physical fly-through', () => {
+  const run = createGameSession(getLevelById(14));
+  run.start();
+  const entry = run.objectives[0];
+  Object.assign(run.ship, { x: entry.x, z: entry.z, vx: 0, vz: 0 });
+  run.step(0.016);
+  assert.equal(run.phaseIndex, 1);
+  const hazard = run.hazards[0];
+  while (!hazard.active && run.elapsedSec < 5) run.step(0.016);
+  assert.ok(hazard.active);
+
+  const sample = run.objectives[0];
+  Object.assign(run.ship, { x: sample.x, z: sample.z, vx: 0, vz: 0 });
+  run.step(0.016, { scanPressed: true });
+  assert.equal(sample.completed, false);
+  while (hazard.active && run.elapsedSec < 6) {
+    Object.assign(run.ship, { x: sample.x, z: sample.z, vx: 0, vz: 0 });
+    run.step(0.016);
+  }
+  assert.equal(sample.completed, true);
+  assert.equal(run.objectives[1].locked, false);
 });
 
 test('gameSession: emits dash_denied on insufficient energy and populates scanTargetLabel & dockingTarget', () => {

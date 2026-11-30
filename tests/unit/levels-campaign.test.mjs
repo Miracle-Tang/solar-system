@@ -130,6 +130,44 @@ test('campaign: an input-driven baseline completes every main and EX mission', (
   }
 });
 
+test('Mercury and Europa each accept both flight routes', () => {
+  const runs = new Map();
+  for (const [id, route] of [[2, 'l2m_sun_gate'], [2, 'l2m_shadow_gate'],
+    [15, 'l15_boost'], [15, 'l15_outer']]) {
+    const completed = [];
+    const run = createGameSession(getLevelById(id), {
+      onEvent(type, payload) {
+        if (type === 'objective_complete') completed.push(payload.id);
+      },
+    });
+    run.start();
+    const pilot = createCampaignPilot(0.016, route);
+    for (let frame = 0; frame < 2500 && run.state === 'playing'; frame++) {
+      run.step(0.016, pilot(run, frame));
+    }
+    assert.equal(run.state, 'victory', route);
+    assert.equal(completed[0], route);
+    runs.set(route, run);
+  }
+  assert.equal(runs.get('l2m_sun_gate').result.mastery.earned, false);
+  assert.equal(runs.get('l2m_shadow_gate').result.mastery.earned, true);
+  assert.ok(runs.get('l2m_sun_gate').elapsedSec < runs.get('l2m_shadow_gate').elapsedSec);
+});
+
+test('level validation rejects unreachable goals and invalid route coordinates', () => {
+  const level = structuredClone(LEVELS[0]);
+  const scan = level.phases[0].objectives[0];
+  scan.scanRadius = -50;
+  scan.offset = { towardBodyId: 'unknown-planet', t: 'not a number' };
+  level.phases[1].id = level.phases[0].id;
+  level.phases[1].requiredCount = 99;
+  level.phases[1].objectives[0].targetCount = level.stardust.length + 1;
+  const errors = validateLevel(level, BODIES_BY_ID).join('\n');
+  for (const field of ['scanRadius', 'offset.towardBodyId', 'offset.t', 'duplicate phase id', 'requiredCount', 'targetCount']) {
+    assert.ok(errors.includes(field), errors);
+  }
+});
+
 test('EX Saturn boost aims at the Neptune objective in the next phase', () => {
   const run = createGameSession(EX_LEVEL);
   const origin = run.objectives.find(({ id }) => id === 'l13_sat_boost');

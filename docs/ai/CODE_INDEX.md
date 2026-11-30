@@ -19,7 +19,7 @@
 | Code | `saveId` | Chapter | Focus Body | Hidden Probe | Mastery | Target Time |
 | --- | --- | --- | --- | --- | --- | --- |
 | 01 | `earth-moon` | Ch.1 | `earth` | `apollo11` | `dock` | 65s |
-| 02 | `mercury` | Ch.1 | `mercury` | `bepicolombo` | `cool-run` | 68s |
+| 02 | `mercury` | Ch.1 | `mercury` | `bepicolombo` | `cool-run` | 45s |
 | 03 | `venus` | Ch.1 | `venus` | `magellan` | `no-damage` | 70s |
 | 04 | `mars` | Ch.1 | `mars` | `ingenuity` | `no-damage` | 72s |
 | 05 | `asteroid-belt` | Ch.2 | `ceres` | `dawn` | `no-damage` | 78s |
@@ -30,7 +30,7 @@
 | 10 | `neptune` | Ch.3 | `neptune` | `voyager1` | `energy-reserve` | 85s |
 | 11 | `pluto` | Ch.3 | `pluto` | `newhorizons` | `no-damage` | 84s |
 | 12 | `comet-finale` | Ch.3 | `comet` | `parker` | `no-damage` | 90s |
-| EX | `heliopause-ex` | Ch.3 | `neptune` | — | `grand-slingshot` | 120s |
+| EX 01 | `heliopause-ex` | Ch.3 | `neptune` | — | `grand-slingshot` | 120s |
 | 14 | `enceladus-plume` | Ch.2 | `enceladus` | — | `clean-dock` | 38s |
 | 15 | `europa-ice-survey` | Ch.2 | `europa` | — | `tangent` | 45s |
 
@@ -51,16 +51,16 @@
 | `src/core/hangarData.js` | 124 | `HANGAR_SKINS`, `HANGAR_MODULES`, `VALID_SKINS`, `VALID_MODULES`, `SHIP_SKINS`, `getModuleModifiers` |
 | `src/core/math.js` | 34 | `TAU`, `clamp`, `lerp`, `damp`, `mod`, `angleDiff`, `mulberry32` |
 | `src/core/playtest.js` | 88 | `createPlaytestRecorder` |
-| `src/core/save.js` | 389 | `SAVE_KEY`, `FLIGHT_RULESET_VERSION`, `getFlightRuleset`, `DEFAULT_SETTINGS`, `DEFAULT_HANGAR`, `getLevelRecord`, `loadSave`, `writeSave` (+5) |
-| `src/game/constants.js` | 116 | `MAX_GHOST_POINTS`, `GHOST_SAMPLE_INTERVAL_SEC`, `RADAR_MAX_RANGE`, `VALID_OBJECTIVE_KINDS`, `VALID_HAZARD_TYPES`, `STARDUST_CONFIG`, `SCAN_CONFIG`, `DOCK_CONFIG` (+3) |
-| `src/game/gameSession.js` | 619 | `createGameSession`, `RADAR_MAX_RANGE` |
+| `src/core/save.js` | 411 | `SAVE_KEY`, `FLIGHT_RULESET_VERSION`, `getFlightRuleset`, `DEFAULT_SETTINGS`, `DEFAULT_HANGAR`, `getLevelRecord`, `loadSave`, `writeSave` (+5) |
+| `src/game/constants.js` | 121 | `MAX_GHOST_POINTS`, `GHOST_SAMPLE_INTERVAL_SEC`, `RADAR_MAX_RANGE`, `VALID_OBJECTIVE_KINDS`, `VALID_HAZARD_TYPES`, `STARDUST_CONFIG`, `SCAN_CONFIG`, `DOCK_CONFIG` (+4) |
+| `src/game/gameSession.js` | 628 | `createGameSession`, `RADAR_MAX_RANGE` |
 | `src/game/levels/builders.js` | 89 | `stardustLine`, `stardustArc`, `orbitHazard`, `scanObjective`, `gateSequence` |
 | `src/game/levels/chapter1/stage01-earth-moon.js` | 106 | `STAGE_01_EARTH_MOON` |
-| `src/game/levels/chapter1/stage02-mercury.js` | 136 | `STAGE_02_MERCURY` |
+| `src/game/levels/chapter1/stage02-mercury.js` | 117 | `STAGE_02_MERCURY` |
 | `src/game/levels/chapter1/stage03-venus.js` | 136 | `STAGE_03_VENUS` |
 | `src/game/levels/chapter1/stage04-mars.js` | 130 | `STAGE_04_MARS` |
 | `src/game/levels/chapter2/stage05-ceres-belt.js` | 155 | `STAGE_05_CERES_BELT` |
-| `src/game/levels/chapter2/stage06-jupiter.js` | 120 | `STAGE_06_JUPITER` |
+| `src/game/levels/chapter2/stage06-jupiter.js` | 126 | `STAGE_06_JUPITER` |
 | `src/game/levels/chapter2/stage07-saturn.js` | 182 | `STAGE_07_SATURN` |
 | `src/game/levels/chapter2/stage08-titan.js` | 157 | `STAGE_08_TITAN` |
 | `src/game/levels/chapter3/stage09-uranus.js` | 146 | `STAGE_09_URANUS` |
@@ -69,25 +69,25 @@
 | `src/game/levels/chapter3/stage12-parker-halley.js` | 172 | `STAGE_12_PARKER_HALLEY` |
 | `src/game/levels/chapters.js` | 13 | `CHAPTERS`, `CHAPTERS_BY_ID` |
 | `src/game/levels/ex/stage13-heliopause.js` | 127 | `EX_LEVEL` |
-| `src/game/levels/ex/stage14-enceladus.js` | 73 | `STAGE_14_ENCELADUS` |
-| `src/game/levels/ex/stage15-europa.js` | 71 | `STAGE_15_EUROPA` |
+| `src/game/levels/ex/stage14-enceladus.js` | 74 | `STAGE_14_ENCELADUS` |
+| `src/game/levels/ex/stage15-europa.js` | 80 | `STAGE_15_EUROPA` |
 | `src/game/levels/index.js` | 44 | `LEVELS`, `EX_LEVELS`, `ALL_LEVELS`, `getLevelById`, `CHAPTERS`, `CHAPTERS_BY_ID`, `validateLevel`, `validateCampaign` (+6) |
-| `src/game/levels/validator.js` | 123 | `validateLevel`, `validateCampaign` |
+| `src/game/levels/validator.js` | 196 | `validateLevel`, `validateCampaign` |
 | `src/game/levels.js` | 18 | `CHAPTERS`, `CHAPTERS_BY_ID`, `LEVELS`, `EX_LEVEL`, `EX_LEVELS`, `ALL_LEVELS`, `getLevelById`, `validateLevel` (+6) |
 | `src/game/orbits.js` | 81 | `ORBIT_YEARS_PER_SEC`, `solveKepler`, `getBodyPosition3D`, `getOrbitPoints3D` |
-| `src/game/physics.js` | 618 | `SHIP_CONFIG`, `getBodyGravityMass`, `createShipState`, `computeGravityAt`, `stepShipPhysics`, `computeTrajectoryPreview` |
+| `src/game/physics.js` | 619 | `SHIP_CONFIG`, `getBodyGravityMass`, `createShipState`, `computeGravityAt`, `stepShipPhysics`, `computeTrajectoryPreview` |
 | `src/game/session/entities.js` | 282 | `buildPhaseObjectives`, `buildStardust`, `buildHazards`, `buildProbe`, `HAZARD_UPDATERS`, `updateDynamicEntities` |
-| `src/game/session/objectives.js` | 339 | `findWarningHazard`, `stepStardustCollection`, `OBJECTIVE_STEP_HANDLERS`, `stepObjectives`, `performScanPulse` |
+| `src/game/session/objectives.js` | 341 | `findWarningHazard`, `stepStardustCollection`, `OBJECTIVE_STEP_HANDLERS`, `stepObjectives`, `performScanPulse` |
 | `src/game/session/offsets.js` | 127 | `computeWorldBodies`, `updateWorldBodiesInPlace`, `getRadialTangentBasis`, `resolveOffset` |
-| `src/game/session/snapshot.js` | 248 | `buildHudSnapshot` |
+| `src/game/session/snapshot.js` | 256 | `buildHudSnapshot` |
 | `src/main.js` | 726 | _(entry/side-effect)_ |
 | `src/render/constants.js` | 88 | `RENDER_PALETTE`, `LANDMARK_LON`, `RING_BOUNDS`, `disposeObject3D`, `createIrregularRockGeometry` |
 | `src/render/props/hazardMeshes.js` | 322 | `HAZARD_MESH_BUILDERS`, `buildHazardMesh`, `HAZARD_MESH_SYNCERS`, `syncHazardMesh` |
 | `src/render/props/markerOcclusion.js` | 139 | `findClearMarker`, `getMarkerRadius`, `placeMissionMarker` |
 | `src/render/props/objectiveMeshes.js` | 377 | `OBJECTIVE_MESH_BUILDERS`, `buildObjectiveMesh`, `OBJECTIVE_MESH_SYNCERS`, `syncObjectiveMesh` |
 | `src/render/props/probeMesh.js` | 113 | `buildProbeMesh`, `syncProbeMesh` |
-| `src/render/sceneManager.js` | 901 | `createFrameBudget`, `getWallpaperFrame`, `projectViewPoint`, `createSceneManager` |
-| `src/render/sessionProps.js` | 325 | `createSessionPropsManager`, `findClearMarker`, `createIrregularRockGeometry` |
+| `src/render/sceneManager.js` | 908 | `createFrameBudget`, `getWallpaperFrame`, `projectViewPoint`, `createSceneManager` |
+| `src/render/sessionProps.js` | 330 | `createSessionPropsManager`, `findClearMarker`, `createIrregularRockGeometry` |
 | `src/render/shaders/common.js` | 66 | `SIMPLEX_3D_GLSL`, `COLORSPACE_FOOTER_GLSL` |
 | `src/render/shaders/effects.js` | 375 | `createTitanHazeMaterial`, `createShadowCorridorMaterial`, `createCometTailMaterial`, `createHologramBeamMaterial`, `createThrusterFlameMaterial`, `createPulseRingMaterial`, `createShieldMaterial` |
 | `src/render/shaders/index.js` | 29 | `SIMPLEX_3D_GLSL`, `COLORSPACE_FOOTER_GLSL`, `createNebulaSkyMaterial`, `bakeNebulaEnvironment`, `createSunMaterial`, `createProminenceMaterial`, `createEarthMaterial`, `createEarthCloudMaterial` (+13) |

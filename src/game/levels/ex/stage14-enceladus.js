@@ -3,6 +3,7 @@ import { stardustArc } from '../builders.js';
 export const STAGE_14_ENCELADUS = {
   id: 14,
   saveId: 'enceladus-plume',
+  flightRuleset: 4,
   code: '14',
   chapter: 2,
   chapterName: '额外深空挑战',
@@ -44,12 +45,12 @@ export const STAGE_14_ENCELADUS = {
       objectives: [
         {
           id: 'l14_sample1', kind: 'collect_crystal', label: '羽流样本 01',
-          sequential: true, scanCollect: false, anchorBodyId: 'enceladus',
+          sequential: true, scanCollect: false, clearHazardId: 'l14_plume', anchorBodyId: 'enceladus',
           offset: { radial: 14, tangent: -4 }, radius: 4.5,
         },
         {
           id: 'l14_sample2', kind: 'collect_crystal', label: '羽流样本 02',
-          sequential: true, scanCollect: false, anchorBodyId: 'enceladus',
+          sequential: true, scanCollect: false, clearHazardId: 'l14_plume', anchorBodyId: 'enceladus',
           offset: { radial: 15, tangent: 5 }, radius: 4.5,
         },
       ],

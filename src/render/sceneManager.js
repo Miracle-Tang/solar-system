@@ -590,6 +590,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   }
 
   let syncedThisFrame = false;
+  let textureLevel = null;
 
   function syncSolarSystem(simTimeSec, dt = 0.016) {
     syncedThisFrame = true;
@@ -615,11 +616,14 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       return;
     }
 
-    if (session.level) {
-      ensureFocusClusterTextures(session.level.focusBodyId);
-      if (Array.isArray(session.level.unlockBodyIds)) {
-        solarSystem.ensureBodyTextures(session.level.unlockBodyIds, { immediateFirstOnly: true });
-      }
+    if (session.level && session.level !== textureLevel) {
+      textureLevel = session.level;
+      ensureFocusClusterTextures(textureLevel.focusBodyId);
+      // The spawn body can differ from the preview body on multi-planet routes.
+      solarSystem.ensureBodyTextures(
+        [textureLevel.spawn?.anchorBodyId, ...(textureLevel.unlockBodyIds || [])],
+        { immediateFirstOnly: true }
+      );
     }
 
     const inBriefing = session.state === 'briefing';
@@ -635,14 +639,17 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     const liveBodiesSnapshot = photoTimeOffset !== 0 ? null : (session.bodyPositions || session.bodies || null);
 
     // Sync solar system bodies using session's live positions (or free orbit offset in Photo Mode)
+    const performanceMode = currentQuality === 'standard';
+    const deferBackgroundTextures = performanceMode && !session.isFreeRoam &&
+      (inBriefing || session.state === 'playing');
     solarSystem.update(
       (rState.simTimeSec || 0) + photoTimeOffset,
       safeDt,
       liveBodiesSnapshot,
       lastGravityInfo,
       isReducedMotion,
-      currentQuality === 'standard',
-      session.freeRoamOrbitOnly ? null : ship
+      performanceMode,
+      { ship: session.freeRoamOrbitOnly ? null : ship, deferBackgroundTextures }
     );
 
     // Sync spacecraft mesh, world-space compass chevron, ribbon trails & trajectory preview

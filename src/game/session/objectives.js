@@ -58,6 +58,7 @@ export function stepStardustCollection(ctx, safeDt) {
 
 function handlePickupObjective(obj, dist, ctx) {
   if (dist > (obj.radius || 6)) return;
+  if (obj.clearHazardId && ctx.hazards.some((hazard) => hazard.id === obj.clearHazardId && hazard.active)) return;
   const { ship, emit } = ctx;
   obj.completed = true;
   obj.progress = 1;
@@ -177,17 +178,18 @@ export const OBJECTIVE_STEP_HANDLERS = {
     const speed = Math.hypot(ship.vx, ship.vz);
     const precision = speed >= 24 && (ship.vx * Math.cos(heading) + ship.vz * Math.sin(heading)) / speed >= 0.78;
     ctx.precisionBoost ||= precision;
+    const launchSpeed = precision ? (obj.precisionBoostSpeed ?? obj.boostSpeed) : obj.boostSpeed;
 
     ship.dashTimer = 0;
     ship.boostTimer = obj.boostDuration;
-    ship.boostMaxSpeed = obj.boostSpeed;
+    ship.boostMaxSpeed = launchSpeed;
     ship.angle = heading;
     ship.heading = heading;
     ship.forwardX = Math.cos(heading);
     ship.forwardZ = Math.sin(heading);
-    ship.vx = ship.forwardX * obj.boostSpeed;
-    ship.vz = ship.forwardZ * obj.boostSpeed;
-    ship.speed = obj.boostSpeed;
+    ship.vx = ship.forwardX * launchSpeed;
+    ship.vz = ship.forwardZ * launchSpeed;
+    ship.speed = launchSpeed;
     ship.energy = clamp(ship.energy + SCORE_CONFIG.boostEnergyRestore, 0, ship.maxEnergy);
     ctx.score += SCORE_CONFIG.boostObjective;
     emit('boost', { id: obj.id, x: obj.x, z: obj.z, precision });
@@ -264,6 +266,7 @@ export function performScanPulse(ctx) {
     } else if (
       obj.scanCollect !== false &&
       (obj.kind === 'collect_crystal' || obj.kind === 'pickup_cell') &&
+      !obj.clearHazardId &&
       dist <= effectiveScanDefault * 0.8
     ) {
       obj.completed = true;
@@ -291,8 +294,7 @@ export function performScanPulse(ctx) {
     }
   }
 
-  // Jupiter Phase 2 Galilean Moon chain boost on successful moon scan
-  if (level.id === 6 && ctx.phaseIndex === 1 && hits > 0) {
+  if (level.phases[ctx.phaseIndex]?.scanChainBoost && hits > 0) {
     const sp = Math.hypot(ship.vx, ship.vz);
     const bx = sp > 2 ? ship.vx / sp : Math.cos(ship.angle);
     const bz = sp > 2 ? ship.vz / sp : Math.sin(ship.angle);

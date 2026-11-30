@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { angleDiff } from '../src/core/math.js';
 
-export function createCampaignPilot(stepSec) {
+export function createCampaignPilot(stepSec, firstPhaseRoute) {
   const scanIntervalFrames = Math.ceil(0.18 / stepSec);
   let lastScanFrame = -scanIntervalFrames;
 
@@ -9,14 +9,15 @@ export function createCampaignPilot(stepSec) {
     const { ship, objectives, stardust } = run;
     const distance = (item) => Math.hypot(item.x - ship.x, item.z - ship.z);
     const targets = objectives
-      .filter((item) => !item.completed && !item.locked)
+      .filter((item) => !item.completed && !item.locked && !item.optional)
       .map((item) => {
         if (item.kind !== 'collect_stardust') return item;
         const nearestDust = stardust.filter((dust) => !dust.collected).sort((a, b) => distance(a) - distance(b))[0];
         return { ...nearestDust, kind: 'dust', radius: 3.9 };
       });
     targets.sort((a, b) => distance(a) - distance(b));
-    const target = targets[0];
+    const preferredRoute = run.phaseIndex === 0 && firstPhaseRoute;
+    const target = (preferredRoute && targets.find((item) => item.id === preferredRoute)) || targets[0];
     assert.ok(target, `Stage ${run.level.id} has a reachable next objective`);
 
     const heading = angleDiff(ship.angle, Math.atan2(target.z - ship.z, target.x - ship.x));

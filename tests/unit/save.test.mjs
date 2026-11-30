@@ -10,6 +10,8 @@ import {
   recordLevelResult,
   unlockCodexIds,
   resetSave,
+  parseImportedSave,
+  serializeSaveForExport,
 } from '../../src/core/save.js';
 import { getLevelById } from '../../src/game/levels.js';
 import { createMemoryStorage } from './testHelpers.mjs';
@@ -156,4 +158,47 @@ test('save: revised Saturn and Titan routes archive old times while retaining ea
   }
   assert.equal(save.ghosts.titan, undefined);
   assert.deepEqual(getLevelRecord(save, getLevelById(6)), prior);
+});
+
+test('save import rejects unrelated JSON and preserves old numbered and current backups', () => {
+  for (const raw of [{}, [], { weather: 'sunny' }, { version: 900, levels: {} },
+    { version: 2, levels: [] }, { version: 2, levels: { invoice: {} } }]) {
+    assert.equal(parseImportedSave(JSON.stringify(raw)), null);
+  }
+  const storage = createMemoryStorage();
+  const save = loadSave(storage);
+  for (const id of [1, 14, 15]) recordLevelResult(save, id, { stars: 3, timeSec: 12 });
+  assert.deepEqual(parseImportedSave(serializeSaveForExport(save)), save);
+
+  const legacy = { version: 1, levels: { 2: { completed: true, stars: 3 } },
+    unlockedCodex: ['mercury', 'bepicolombo'] };
+  assert.equal(parseImportedSave(JSON.stringify(legacy)).levels.mercury.stars, 3);
+});
+
+test('retuned stages keep old records and replace scores under their own ruleset', () => {
+  const save = loadSave(createMemoryStorage());
+  save.levels.mercury = { completed: true, ruleset: 3, stars: 3, bestTimeSec: 2, bestScore: 3000 };
+  save.ghosts.mercury = { timeSec: 2, points: [[0, 0], [1, 1]] };
+  recordLevelResult(save, 2, { stars: 2, timeSec: 14, score: 1000 });
+  assert.equal(save.levels.mercury.ruleset, 4);
+  assert.equal(save.levels.mercury.bestTimeSec, 14);
+  assert.equal(save.levels.mercury.stars, 3);
+  assert.equal(save.levels.mercury.earlierRulesets[3].bestTimeSec, 2);
+  assert.equal(save.ghosts.mercury, undefined);
+  recordLevelResult(save, 1);
+  assert.equal(save.levels['earth-moon'].ruleset, 3);
+});
+
+test('published side-mission IDs take priority over local preview aliases', () => {
+  const save = parseImportedSave(JSON.stringify({
+    version: 2,
+    levels: {
+      'enceladus-plume-ex': { completed: true, stars: 2, bestTimeSec: 41 },
+      'europa-flyby-ex': { completed: true, stars: 3 },
+      'europa-ice-survey': { completed: true, stars: 1, bestTimeSec: 33 },
+    },
+  }));
+  assert.equal(save.levels['enceladus-plume'].stars, 2);
+  assert.equal(save.levels['europa-ice-survey'].bestTimeSec, 33);
+  assert.equal(save.levels['europa-flyby-ex'], undefined);
 });

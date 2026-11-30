@@ -87,7 +87,7 @@ function updateCycleHazard(h, hazardAge, defaultCycle, defaultWarn, defaultActiv
   const cycle = h.cycle || defaultCycle;
   const warnDur = h.warningDuration || defaultWarn;
   const actDur = h.activeDuration || defaultActive;
-  const t = hazardAge % cycle;
+  const t = (hazardAge + (h.cycleOffsetSec ?? 0)) % cycle;
   const dormantDur = Math.max(minDormant, cycle - warnDur - actDur);
   if (t < dormantDur) {
     h.warning = false;

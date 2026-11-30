@@ -88,6 +88,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     sonarRevealTimer: 0,
     thermalWarned: false,
     maxHeatReached: 0,
+    shadowTimeSec: 0,
     slipstreamChimeTimer: 0,
     slipstreamStep: 0,
     ghostSampleIntervalSec: GHOST_SAMPLE_INTERVAL_SEC,
@@ -169,6 +170,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       dockCorrections: ctx.dockCorrections,
       precisionBoost: ctx.precisionBoost,
       maxHeatReached: ctx.maxHeatReached,
+      shadowTimeSec: ctx.shadowTimeSec,
       stardustRatio: stardustTotal > 0 ? stardustCollected / stardustTotal : 1,
       finalEnergy: ctx.ship?.energy ?? 0,
     };
@@ -237,10 +239,15 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
 
   function checkPhaseAdvance() {
     if (ctx.state !== 'playing') return;
-    const allDone = ctx.objectives.length > 0 && ctx.objectives.every((o) => o.completed);
-    if (!allDone) return;
-
     const completedPhase = level.phases[ctx.phaseIndex];
+    let required = 0;
+    let done = 0;
+    for (const obj of ctx.objectives) {
+      if (obj.optional) continue;
+      required += 1;
+      if (obj.completed) done += 1;
+    }
+    if (required === 0 || done < (completedPhase.requiredCount ?? required)) return;
     ctx.score += SCORE_CONFIG.phaseBonus;
     emit('phase_complete', {
       phaseIndex: ctx.phaseIndex,
@@ -302,6 +309,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     ctx.sonarRevealTimer = 0;
     ctx.thermalWarned = false;
     ctx.maxHeatReached = 0;
+    ctx.shadowTimeSec = 0;
     ctx.slipstreamChimeTimer = 0;
     ctx.slipstreamStep = 0;
     ctx.ghostSampleIntervalSec = GHOST_SAMPLE_INTERVAL_SEC;
@@ -477,6 +485,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     });
     ctx.ship.y = ctx.planeY;
     ctx.damageTaken += phys.damageTaken;
+    if (ctx.ship.inShadow) ctx.shadowTimeSec += safeDt;
     if (ctx.ship.heat > ctx.maxHeatReached) ctx.maxHeatReached = ctx.ship.heat;
 
     if (ctx.ship.heat >= 75 && !ctx.ship.inShadow) {

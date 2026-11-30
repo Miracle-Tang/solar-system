@@ -2,7 +2,7 @@
 
 基于 **Three.js + Vite** 打造的真 3D 太阳系航行游戏，包含 **3 章 12 个主线星域和 3 条 EX 支线**。行星纹理、光效与音景由程序生成，支持离线游玩。内置 **19 天体自由漫游天文台**、**壁纸摄影**、**机库改装**和**最佳幽灵航迹**，通关和扫描可解锁 31 项「深空档案」。
 
-[在线试玩（GitHub Pages）](https://miracle-tang.github.io/solar-system/) · [离线双击游玩（`play.html`）](play.html) · [English](README.en.md) · [MIT License](LICENSE)
+[在线试玩（GitHub Pages）](https://miracle-tang.github.io/solar-system/) · [离线双击游玩（`play.html`）](https://miracle-tang.github.io/solar-system/play.html) · [English](README.en.md) · [MIT License](LICENSE)
 
 本次更新加入土卫二取样与欧罗巴测绘两条支线，并改编土星环缝和泰坦降轨航线。先前获得的星级继续有效，重飞改编关卡后可保存新版用时与幽灵航迹。
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { damp } from '../core/math.js';
-import { MAX_GHOST_POINTS } from '../game/constants.js';
+import { MAX_GHOST_POINTS, THERMAL_SHADOW_CONFIG } from '../game/constants.js';
 import { RENDER_PALETTE, disposeObject3D, createIrregularRockGeometry } from './constants.js';
 import { findClearMarker, getMarkerRadius, placeMissionMarker } from './props/markerOcclusion.js';
 import { buildObjectiveMesh, syncObjectiveMesh } from './props/objectiveMeshes.js';
@@ -58,9 +58,9 @@ export function createSessionPropsManager(scene) {
   let cachedGhostPoints = null;
 
   // Mercury Shadow Cooling Corridor Overlay
-  const shadowGeo = new THREE.PlaneGeometry(14.2, 40);
+  const shadowGeo = new THREE.PlaneGeometry(2, 1);
   shadowGeo.rotateX(-Math.PI / 2);
-  shadowGeo.translate(0, 0.05, 20);
+  shadowGeo.translate(0, 0, 0.5);
   const shadowMat = createShadowCorridorMaterial();
   const thermalShadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
   thermalShadowMesh.visible = false;
@@ -229,6 +229,11 @@ export function createSessionPropsManager(scene) {
       thermalShadowMesh.position.set(focusBody.x, planeY + 0.04, focusBody.z);
       const sunToBodyAngle = Math.atan2(focusBody.z, focusBody.x);
       thermalShadowMesh.rotation.y = -sunToBodyAngle + Math.PI / 2;
+      thermalShadowMesh.scale.set(
+        focusBody.size + (thermal.shadowExtraWidth ?? THERMAL_SHADOW_CONFIG.extraWidth),
+        1,
+        thermal.shadowLength ?? THERMAL_SHADOW_CONFIG.length
+      );
       shadowMat.uniforms.uTime.value = elapsed;
       shadowMat.uniforms.uActive.value = damp(shadowMat.uniforms.uActive.value, ship?.inShadow ? 1 : 0, 8, dt);
     } else {

@@ -2,7 +2,7 @@
 
 A 3D Solar System flight game built with **Three.js + Vite**, featuring **12 main missions and 3 EX missions**, a **19-body Observatory**, **Photo Mode**, a **Ship Hangar**, **Best-Run Ghost Trails**, and a **31-entry Deep-Space Codex**. Procedural textures, custom shaders, and synthesized audio work offline.
 
-[Live demo (GitHub Pages)](https://miracle-tang.github.io/solar-system/) · [Offline Single-File (`play.html`)](play.html) · [中文说明](README.md) · [MIT License](LICENSE)
+[Live demo (GitHub Pages)](https://miracle-tang.github.io/solar-system/) · [Offline Single-File (`play.html`)](https://miracle-tang.github.io/solar-system/play.html) · [中文说明](README.md) · [MIT License](LICENSE)
 
 The latest update adds Enceladus sampling and Europa mapping, and revises the Saturn ring and Titan descent routes. Earned stars carry over. Flying the revised missions sets new time records and ghost trails.
 

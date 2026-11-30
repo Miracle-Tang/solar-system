@@ -1,4 +1,4 @@
-import { LEVELS, EX_LEVELS, getLevelById } from '../game/levels.js';
+import { ALL_LEVELS, getLevelById } from '../game/levels.js';
 import { VALID_SKINS, VALID_MODULES } from './hangarData.js';
 import { MAX_GHOST_POINTS } from '../game/constants.js';
 
@@ -51,7 +51,15 @@ export const DEFAULT_HANGAR = {
   module: 'balanced',
 };
 
-const EXTRA_SAVE_IDS = EX_LEVELS.map((lv) => lv.saveId);
+const COMPATIBLE_EX_IDS = new Map([
+  ['enceladus-plume-ex', 'enceladus-plume'],
+  ['europa-flyby-ex', 'europa-ice-survey'],
+]);
+const STABLE_SAVE_IDS = new Set(ALL_LEVELS.map((level) => level.saveId));
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 
 function resolveStorage(storage) {
   if (storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function') {
@@ -93,9 +101,10 @@ function normalizeSave(raw, { legacy = false } = {}) {
   if (raw.levels && typeof raw.levels === 'object') {
     const keys = legacy
       ? Object.keys(raw.levels).filter((key) => /^[1-9]\d*$/.test(key))
-      : [...LEVELS.map((level) => level.saveId), ...EXTRA_SAVE_IDS];
+      : STABLE_SAVE_IDS;
     for (const key of keys) {
-      const val = raw.levels[key];
+      const previousKey = legacy ? null : [...COMPATIBLE_EX_IDS].find(([, stable]) => stable === key)?.[0];
+      const val = raw.levels[key] ?? (previousKey ? raw.levels[previousKey] : undefined);
       if (!val || typeof val !== 'object') continue;
       base.levels[key] = {
         completed: Boolean(val.completed),
@@ -148,9 +157,10 @@ function normalizeSave(raw, { legacy = false } = {}) {
   }
 
   if (raw.ghosts && typeof raw.ghosts === 'object' && !legacy) {
-    const allowedSaveIds = new Set([...LEVELS.map((l) => l.saveId), ...EXTRA_SAVE_IDS]);
-    for (const [key, entry] of Object.entries(raw.ghosts)) {
-      if (!allowedSaveIds.has(key) || !entry || typeof entry !== 'object') continue;
+    for (const [storedKey, entry] of Object.entries(raw.ghosts)) {
+      const key = COMPATIBLE_EX_IDS.get(storedKey) ?? storedKey;
+      if (storedKey !== key && raw.ghosts[key]) continue;
+      if (!STABLE_SAVE_IDS.has(key) || !entry || typeof entry !== 'object') continue;
       if (!Array.isArray(entry.points) || entry.points.length < 2) continue;
       const cleanPoints = [];
       for (let i = 0; i < entry.points.length && cleanPoints.length < MAX_GHOST_POINTS; i++) {
@@ -362,8 +372,20 @@ export function parseImportedSave(jsonText) {
   if (typeof jsonText !== 'string' || !jsonText.trim()) return null;
   try {
     const raw = JSON.parse(jsonText);
-    if (!raw || typeof raw !== 'object') return null;
-    if (raw.version === 1 && !raw.levels) return migrateLegacySave(raw);
+    if (!isRecord(raw) || !isRecord(raw.levels)) return null;
+    if (raw.version !== undefined && raw.version !== 1 && raw.version !== 2) return null;
+    if (raw.unlockedCodex !== undefined && (!Array.isArray(raw.unlockedCodex) ||
+      raw.unlockedCodex.some((id) => typeof id !== 'string'))) return null;
+    if (['settings', 'hangar', 'ghosts'].some((key) => raw[key] !== undefined && !isRecord(raw[key]))) return null;
+
+    const records = Object.entries(raw.levels);
+    if (records.some(([, record]) => !isRecord(record) || typeof record.completed !== 'boolean')) return null;
+    const numbered = records.every(([key]) => /^[1-9]\d*$/.test(key) && Number(key) <= TWELVE_STAGE_CAMPAIGN.length);
+    const stable = records.every(([key]) => STABLE_SAVE_IDS.has(key) || COMPATIBLE_EX_IDS.has(key));
+    if (raw.version === 1 || (raw.version === undefined && records.length > 0 && numbered)) {
+      return numbered ? migrateLegacySave(raw) : null;
+    }
+    if (!stable || (raw.version === undefined && records.length === 0)) return null;
     return normalizeSave(raw);
   } catch {
     return null;

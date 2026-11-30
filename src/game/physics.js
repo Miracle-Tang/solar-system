@@ -1,5 +1,6 @@
 import { clamp, damp, angleDiff } from '../core/math.js';
 import { BODIES_BY_ID } from '../core/codexData.js';
+import { THERMAL_SHADOW_CONFIG } from './constants.js';
 
 export const SHIP_CONFIG = {
   accel: 54,
@@ -527,8 +528,8 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
     const relZ = ship.z - tb.z;
     const along = relX * ax + relZ * az;
     const perp = Math.abs(relX * -az + relZ * ax);
-    const shadowHalfWidth = (tb.size || 2.6) + (options.thermal.shadowExtraWidth ?? 3.6);
-    const inShadow = along > 0 && perp <= shadowHalfWidth && Math.hypot(relX, relZ) <= (options.thermal.shadowLength ?? 36);
+    const shadowHalfWidth = (tb.size || 2.6) + (options.thermal.shadowExtraWidth ?? THERMAL_SHADOW_CONFIG.extraWidth);
+    const inShadow = along > 0 && perp <= shadowHalfWidth && Math.hypot(relX, relZ) <= (options.thermal.shadowLength ?? THERMAL_SHADOW_CONFIG.length);
     ship.inShadow = inShadow;
     if (inShadow) {
       ship.heat = Math.max(0, ship.heat - (options.thermal.shadowCoolRate ?? 34) * safeDt);

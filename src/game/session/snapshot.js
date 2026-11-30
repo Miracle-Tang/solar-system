@@ -39,10 +39,17 @@ export function buildHudSnapshot(ctx) {
     phaseProgressText = `${objectives[0].label} ${pct}%`;
     phaseProgress01 = objectives[0].progress;
   } else {
-    const doneCount = objectives.filter((o) => o.completed).length;
-    const total = Math.max(1, objectives.length);
-    phaseProgressText = `${currentPhase.title} ${doneCount}/${total}`;
-    phaseProgress01 = doneCount / total;
+    let required = 0;
+    let done = 0;
+    for (const obj of objectives) {
+      if (obj.optional) continue;
+      required += 1;
+      if (obj.completed) done += 1;
+    }
+    const total = currentPhase.requiredCount ?? Math.max(1, required);
+    const completed = Math.min(done, total);
+    phaseProgressText = `${currentPhase.title} ${completed}/${total}`;
+    phaseProgress01 = completed / total;
   }
 
   const activeTargets = [];
@@ -83,6 +90,7 @@ export function buildHudSnapshot(ctx) {
         kind: obj.kind,
         type: obj.kind,
         label: obj.label,
+        optional: Boolean(obj.optional),
         x: obj.x,
         y: obj.y ?? planeY,
         z: obj.z,
@@ -159,7 +167,7 @@ export function buildHudSnapshot(ctx) {
   let primary = null;
   let bestPrimaryDist = Infinity;
   for (const t of activeTargets) {
-    if (t.completed || t.locked) continue;
+    if (t.completed || t.locked || t.optional) continue;
     const d = Number.isFinite(t.dist) ? t.dist : Math.hypot(t.x - ship.x, t.z - ship.z);
     if (d < bestPrimaryDist) {
       bestPrimaryDist = d;
@@ -174,7 +182,7 @@ export function buildHudSnapshot(ctx) {
       };
     }
   }
-  const previousPrimary = activeTargets.find((target) => target.id === ctx.primaryTargetId && !target.locked);
+  const previousPrimary = activeTargets.find((target) => target.id === ctx.primaryTargetId && !target.locked && !target.optional);
   if (previousPrimary && previousPrimary.dist <= bestPrimaryDist * 1.18 + 2) primary = previousPrimary;
   ctx.primaryTargetId = primary?.id ?? null;
 
