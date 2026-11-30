@@ -1,6 +1,8 @@
 export const STAGE_11_PLUTO = {
   id: 11,
   saveId: 'pluto',
+  flightRuleset: 4,
+  mastery: 'dock',
   code: '11',
   chapter: 3,
   chapterName: '深空冰原终章',
@@ -19,7 +21,7 @@ export const STAGE_11_PLUTO = {
   hiddenProbeId: 'newhorizons',
   briefing:
     '沿冰岩带外缘校准信号浮标，然后扫描冥王星的汤博区心形冰原，最后在边疆捕获环停泊。',
-  tip: '冥王星引力极弱、漂移感更明显，靠近浮标与停泊门时请善用 S 键精准制动！',
+  tip: '冥王星航段的惯性更明显。先收推力，沿虚线调整进场方向；进环后一次完成低速停泊即可拿到精通。',
   spawn: {
     anchorBodyId: 'pluto',
     offset: { radial: -15, tangent: -18 },

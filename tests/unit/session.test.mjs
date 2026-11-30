@@ -7,6 +7,7 @@ import { recordLevelResult, resetSave } from '../../src/core/save.js';
 import { SHIP_CONFIG } from '../../src/game/physics.js';
 import { LEVELS, EX_LEVEL, getLevelById } from '../../src/game/levels.js';
 import { createGameSession, RADAR_MAX_RANGE } from '../../src/game/gameSession.js';
+import { getBoostApproach } from '../../src/game/session/objectives.js';
 
 test('gameSession: full Level 1 playthrough with lock_ready, dock_tick, comboTimer01, and 3-star victory', () => {
   const level1 = getLevelById(1);
@@ -29,11 +30,20 @@ test('gameSession: full Level 1 playthrough with lock_ready, dock_tick, comboTim
   const dt = 1 / 60;
   let sawComboTimer = false;
   let sawPrimaryTarget = false;
+  let sawRemainingStardust = false;
+  let sawDockApproach = false;
+  let sawDockCapture = false;
 
   for (let frame = 0; frame < 55 * 60 && session.state === 'playing'; frame++) {
     const snap = session.getHudSnapshot();
     if (snap.comboTimer01 > 0) sawComboTimer = true;
     if (snap.activePrimaryTarget) sawPrimaryTarget = true;
+    if (snap.phaseIndex === 1) {
+      assert.equal(snap.remainingStardust, 6 - snap.stardustCollected);
+      sawRemainingStardust = true;
+    }
+    if (snap.dockingTarget && !snap.dockingTarget.inRange) sawDockApproach = true;
+    if (snap.dockingTarget?.inRange && snap.dockingTarget.speedQualified) sawDockCapture = true;
 
     const input = pilotFirstMission(session);
     session.step(dt, input);
@@ -45,6 +55,9 @@ test('gameSession: full Level 1 playthrough with lock_ready, dock_tick, comboTim
   assert.deepEqual(session.result.unlockIds, ['earth', 'moon', 'apollo11']);
   assert.ok(sawComboTimer, 'comboTimer01 populated on stardust combo');
   assert.ok(sawPrimaryTarget, 'activePrimaryTarget populated');
+  assert.ok(sawRemainingStardust, 'Tutorial exposes remaining stardust during collection');
+  assert.ok(sawDockApproach, 'Approach guidance appears outside the capture ring');
+  assert.ok(sawDockCapture, 'Capture guidance appears at low relative speed inside the ring');
 
   const lockEvents = events.filter((e) => e.type === 'lock_ready');
   assert.ok(lockEvents.length >= 2 && lockEvents.length <= 12, `lock_ready fired cleanly (${lockEvents.length})`);
@@ -208,12 +221,16 @@ test('a precise Jupiter entry gets a faster launch than a slow entry', () => {
   run.start();
   const ring = run.objectives[0];
   const heading = ring.exitHeading;
+  assert.equal(getBoostApproach({ vx: 12, vz: 0 }, 0), 'too-slow');
+  assert.equal(getBoostApproach({ vx: 0, vz: 30 }, 0), 'off-angle');
+  assert.equal(getBoostApproach({ vx: 30, vz: 0 }, 0), 'precise');
   Object.assign(run.ship, {
     x: ring.x, z: ring.z, angle: heading,
     vx: Math.cos(heading) * 30, vz: Math.sin(heading) * 30,
   });
   run.step(0.016);
   assert.equal(boosts[0].precision, true);
+  assert.equal(boosts[0].approach, 'precise');
   assert.ok(Math.hypot(run.ship.vx, run.ship.vz) >= ring.precisionBoostSpeed - 0.01);
 });
 

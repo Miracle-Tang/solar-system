@@ -22,6 +22,7 @@ const FLIGHT_FAILURES = {
 };
 
 export function createMissionScreens(callbacks = {}) {
+  const briefingPracticeBtn = document.getElementById('briefingPracticeBtn');
   const briefingStageNum = document.getElementById('briefingStageNum');
   const briefingRegion = document.getElementById('briefingRegion');
   const briefingDifficulty = document.getElementById('briefingDifficulty');
@@ -44,6 +45,8 @@ export function createMissionScreens(callbacks = {}) {
   const resultStageSub = document.getElementById('resultStageSub');
   const resultStarsWrap = document.getElementById('resultStars');
   const resultStarHint = document.getElementById('resultStarHint');
+  const resultRoute = document.getElementById('resultRoute');
+  const resultSplits = document.getElementById('resultSplits');
   const resultTime = document.getElementById('resultTime');
   const resultRecTime = document.getElementById('resultRecTime');
   const resultScore = document.getElementById('resultScore');
@@ -59,6 +62,7 @@ export function createMissionScreens(callbacks = {}) {
   const clickSfx = () => callbacks.onClickSfx?.();
 
   function renderBriefing(level, currentSave) {
+    briefingPracticeBtn.hidden = !level.phases.some((phase) => phase.practiceSpawn);
     if (!level) return;
     const rec = getLevelRecord(currentSave, level);
     const idx = Math.max(0, LEVELS.findIndex((l) => l.id === level.id));
@@ -170,13 +174,14 @@ export function createMissionScreens(callbacks = {}) {
 
     if (resultCard) resultCard.classList.toggle('is-failed', !victory);
     if (resultEyebrow) resultEyebrow.textContent = victory ? 'MISSION COMPLETE' : 'HULL SHIELD DEPLETED';
-    if (resultTitle) resultTitle.textContent = victory ? '星域测绘完成' : '护盾耗尽 · 紧急返航';
+    if (resultTitle) resultTitle.textContent = result.practice && victory ? '分段练习完成' : victory ? '星域测绘完成' : '护盾耗尽 · 紧急返航';
     if (resultStageSub) {
       const phase = !victory && result.failurePhase ? ` · ${result.failurePhase}` : '';
       resultStageSub.textContent = `${numStr} · ${level?.title || level?.name || ''}${phase}`;
     }
 
     if (resultStarsWrap) {
+      resultStarsWrap.hidden = Boolean(result.practice);
       const starEls = resultStarsWrap.querySelectorAll('.result-star');
       starEls.forEach((el, i) => {
         el.classList.remove('is-earned');
@@ -188,8 +193,27 @@ export function createMissionScreens(callbacks = {}) {
       });
     }
 
+    resultRoute.hidden = !result.selectedRoute;
+    const bestRouteTime = getLevelRecord(currentSave, level)?.routeTimes?.[result.selectedRouteId];
+    const bestRouteLabel = victory && Number.isFinite(bestRouteTime) ? ` · 本航线最佳 ${formatTime(bestRouteTime, true)}` : '';
+    resultRoute.textContent = result.selectedRoute ? `本次航线 · ${result.selectedRoute}${bestRouteLabel}` : '';
+
+    const splits = result.phaseSplits ?? [];
+    resultSplits.hidden = splits.length === 0;
+    resultSplits.replaceChildren(...splits.map(({ title, durationSec }) => {
+      const entry = document.createElement('li');
+      const time = document.createElement('span');
+      entry.textContent = title;
+      time.className = 'num';
+      time.textContent = formatTime(durationSec, true);
+      entry.append(time);
+      return entry;
+    }));
+
     if (resultStarHint) {
-      if (!victory) {
+      if (result.practice && victory) {
+        resultStarHint.textContent = '分段练习 · 成绩仅供本次复盘';
+      } else if (!victory) {
         resultStarHint.textContent = failure
           ? `${failure[0]}击穿了护盾。${failure[1]}`
           : '重飞时留意危险边界，接近障碍前先制动。';
@@ -198,7 +222,10 @@ export function createMissionScreens(callbacks = {}) {
       } else {
         const goals = [];
         if (!result.efficiency) goals.push(`在 ${formatTime(level?.recommendedTimeSec)} 内完赛`);
-        if (result.mastery && !result.mastery.earned) goals.push(result.mastery.label);
+        if (result.mastery && !result.mastery.earned) {
+          const { label, detail } = result.mastery;
+          goals.push(detail ? `${label}（${detail}）` : label);
+        }
         resultStarHint.textContent = goals.length ? `下一颗星 · ${goals.join('／')}` : '继续挑战航行表现';
       }
     }
@@ -270,7 +297,9 @@ export function createMissionScreens(callbacks = {}) {
       }
     }
 
-    if (resultMilestone) {
+    if (result.practice && resultMilestone) {
+      resultMilestone.hidden = true;
+    } else if (resultMilestone) {
       const unlockedSet = new Set(currentSave?.unlockedCodex || []);
       const totalStars = LEVELS.reduce(
         (acc, lv) =>
@@ -298,7 +327,7 @@ export function createMissionScreens(callbacks = {}) {
     }
 
     if (resultNextBtn) {
-      const hasNext = victory && rawIdx >= 0 && rawIdx < LEVELS.length - 1;
+      const hasNext = !result.practice && victory && rawIdx >= 0 && rawIdx < LEVELS.length - 1;
       resultNextBtn.hidden = !hasNext;
       if (hasNext) {
         const nextLv = LEVELS[rawIdx + 1];

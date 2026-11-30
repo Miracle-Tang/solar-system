@@ -1,6 +1,6 @@
 import { clamp } from '../../core/math.js';
 import { computeStardustPoints } from '../../core/format.js';
-import { STARDUST_CONFIG, DOCK_CONFIG, SCAN_CONFIG, SCORE_CONFIG } from '../constants.js';
+import { STARDUST_CONFIG, BOOST_CONFIG, DOCK_CONFIG, SCAN_CONFIG, SCORE_CONFIG } from '../constants.js';
 
 export function findWarningHazard(hazards, ship) {
   return hazards.find((hazard) => {
@@ -88,6 +88,13 @@ function handlePickupObjective(obj, dist, ctx) {
 /**
  * Registry of continuous per-step objective evaluators keyed by `objective.kind`.
  */
+export function getBoostApproach(ship, exitHeading) {
+  const speed = Math.hypot(ship.vx, ship.vz);
+  if (speed < BOOST_CONFIG.minPrecisionSpeed) return 'too-slow';
+  const alignment = (ship.vx * Math.cos(exitHeading) + ship.vz * Math.sin(exitHeading)) / speed;
+  return alignment >= BOOST_CONFIG.minPrecisionAlignment ? 'precise' : 'off-angle';
+}
+
 export const OBJECTIVE_STEP_HANDLERS = {
   collect_stardust(obj, _dist, ctx) {
     const target = obj.targetCount || ctx.stardust.length;
@@ -159,6 +166,10 @@ export const OBJECTIVE_STEP_HANDLERS = {
     if (dist > (obj.radius || 8)) return;
     obj.completed = true;
     obj.progress = 1;
+    if (obj.timedGateChain) {
+      ctx.gateChainStartedSec ??= ctx.elapsedSec;
+      ctx.gateChainSec = ctx.elapsedSec - ctx.gateChainStartedSec;
+    }
     ctx.score += SCORE_CONFIG.gateObjective;
     ctx.emit('objective_complete', {
       id: obj.id,
@@ -175,8 +186,9 @@ export const OBJECTIVE_STEP_HANDLERS = {
     obj.completed = true;
     obj.progress = 1;
     const heading = obj.exitHeading;
-    const speed = Math.hypot(ship.vx, ship.vz);
-    const precision = speed >= 24 && (ship.vx * Math.cos(heading) + ship.vz * Math.sin(heading)) / speed >= 0.78;
+    const approach = getBoostApproach(ship, heading);
+    const precision = approach === 'precise';
+    ctx.lastBoostApproach = approach;
     ctx.precisionBoost ||= precision;
     const launchSpeed = precision ? (obj.precisionBoostSpeed ?? obj.boostSpeed) : obj.boostSpeed;
 
@@ -192,7 +204,7 @@ export const OBJECTIVE_STEP_HANDLERS = {
     ship.speed = launchSpeed;
     ship.energy = clamp(ship.energy + SCORE_CONFIG.boostEnergyRestore, 0, ship.maxEnergy);
     ctx.score += SCORE_CONFIG.boostObjective;
-    emit('boost', { id: obj.id, x: obj.x, z: obj.z, precision });
+    emit('boost', { id: obj.id, x: obj.x, z: obj.z, precision, approach });
     emit('objective_complete', {
       id: obj.id,
       kind: obj.kind,

@@ -6,6 +6,8 @@ export function createSettingsDialog(settingsDialog, callbacks = {}) {
   const setVolumeVal = document.getElementById('setVolumeVal');
   const qualityButtons = settingsDialog ? Array.from(settingsDialog.querySelectorAll('[data-quality]')) : [];
   const setReducedMotion = document.getElementById('setReducedMotion');
+  const setCameraShake = document.getElementById('setCameraShake');
+  const setSpeedLines = document.getElementById('setSpeedLines');
   const setUnlockAll = document.getElementById('setUnlockAll');
   const setShowGhost = document.getElementById('setShowGhost');
   const setPlaytest = document.getElementById('setPlaytest');
@@ -62,6 +64,16 @@ export function createSettingsDialog(settingsDialog, callbacks = {}) {
   setReducedMotion?.addEventListener('change', () => {
     clickSfx();
     callbacks.onUpdateSetting?.('reducedMotion', Boolean(setReducedMotion.checked));
+  });
+
+  setCameraShake?.addEventListener('change', () => {
+    clickSfx();
+    callbacks.onUpdateSetting?.('cameraShake', setCameraShake.checked);
+  });
+
+  setSpeedLines?.addEventListener('change', () => {
+    clickSfx();
+    callbacks.onUpdateSetting?.('speedLines', setSpeedLines.checked);
   });
 
   setUnlockAll?.addEventListener('change', () => {
@@ -138,6 +150,8 @@ export function createSettingsDialog(settingsDialog, callbacks = {}) {
     });
 
     if (setReducedMotion) setReducedMotion.checked = Boolean(settings.reducedMotion);
+    if (setCameraShake) setCameraShake.checked = settings.cameraShake !== false;
+    if (setSpeedLines) setSpeedLines.checked = settings.speedLines !== false;
     if (setUnlockAll) setUnlockAll.checked = Boolean(settings.unlockAll);
     if (setShowGhost) setShowGhost.checked = settings.showGhost !== false;
     if (setPlaytest) setPlaytest.checked = playtestEnabled;

@@ -14,6 +14,7 @@ export const EX_LEVEL = {
   startSimTimeSec: 5400,
   noDamage: false,
   mastery: 'grand-slingshot',
+  showPhaseSplits: true,
   energyDrainPerSec: 0,
   unlockBodyIds: [],
   hiddenProbeId: null,
@@ -80,6 +81,7 @@ export const EX_LEVEL = {
     },
     {
       id: 'l13_p2',
+      practiceSpawn: { anchorBodyId: 'neptune', offset: { radial: 18, tangent: -15 }, lookAtObjectiveId: 'l13_nep_scan' },
       title: '海王星掠影 · 日球层顶突围',
       subtitle: '靠近海王星完成深空边疆扫测，随后全速穿越日球层顶星际大门',
       objectives: [

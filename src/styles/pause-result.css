@@ -97,6 +97,32 @@
   }
 }
 
+.result-route {
+  color: var(--cyan);
+  font-size: 12px;
+  margin: 0;
+}
+
+.result-splits {
+  margin: 0 auto;
+  padding: 0;
+  max-width: 345px;
+  list-style: none;
+  color: var(--text-primary);
+  font-size: 11.5px;
+}
+
+.result-splits li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.result-splits .num {
+  color: var(--cyan);
+}
+
 .result-star-hint {
   margin: 0 0 16px;
   font-size: 12px;

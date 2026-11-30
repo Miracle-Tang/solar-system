@@ -14,12 +14,13 @@ export const STAGE_01_EARTH_MOON = {
   recommendedTimeSec: 65,
   startSimTimeSec: 0,
   noDamage: true,
+  flightTutorial: true,
   energyDrainPerSec: 0,
   unlockBodyIds: ['earth', 'moon'],
   hiddenProbeId: 'apollo11',
   briefing:
     '先扫描两座近地信标，再沿地月航线收集星尘，最后减速进入月球捕获环。',
-  tip: '轻按 W 或上箭头推进。将船头对准青色信标，进入范围后按空格扫描。',
+  tip: '短按推进，松开后飞船仍会滑行。跟随亮起的信标，进扫描范围后再扫描。',
   spawn: {
     anchorBodyId: 'earth',
     offset: { radial: 12.5, tangent: -11 },
@@ -49,7 +50,7 @@ export const STAGE_01_EARTH_MOON = {
     {
       id: 'l1_p1',
       title: '扫描近地轨道信标',
-      subtitle: '飞近青色轨道信标并按 Space 释放深空扫描脉冲',
+      subtitle: '先推进接近第一座信标，再练习减速转向下一座。',
       objectives: [
         {
           id: 'l1_b1',
@@ -72,7 +73,7 @@ export const STAGE_01_EARTH_MOON = {
     {
       id: 'l1_p2',
       title: '采集地月走廊星尘',
-      subtitle: '沿地月航道收集 6 颗星尘，在弯道前轻按 S 减速。',
+      subtitle: '跟随星尘航线，累计收集 6 颗。飞过弯道前先收推力。',
       objectives: [
         {
           id: 'l1_dust',
@@ -87,7 +88,7 @@ export const STAGE_01_EARTH_MOON = {
     {
       id: 'l1_p3',
       title: '月球捕获环停泊',
-      subtitle: '飞入月球绿色停泊环并按 S 制动，稳定悬停 1.5 秒',
+      subtitle: '飞入绿色捕获环，按住制动匹配环的速度，保持 1.5 秒。',
       objectives: [
         {
           id: 'l1_dock',

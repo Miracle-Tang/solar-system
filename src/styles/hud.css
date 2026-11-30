@@ -274,6 +274,48 @@
   line-height: 1;
 }
 
+/* Flight guidance and route choices sit with the active objective. */
+.hud-route-options {
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.hud-route-options:not([hidden]) + .hud-flight-guide {
+  border-top: 1px solid rgba(103, 232, 249, 0.25);
+  padding-top: 6px;
+}
+.hud-flight-guide {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding-top: 2px;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+#hudTargetDistance {
+  flex: none;
+  color: var(--cyan);
+  font-size: 11px;
+}
+
+.hud-layer:is([data-lesson="scan"], [data-lesson="dust"], [data-lesson="dock"]) :is(
+  .hud-telemetry, .hud-key-capsule, .hud-gauges > .gauge-row, #hudRelicPill
+),
+.hud-layer[data-lesson="scan"] .mini-stat:has(#hudStardustVal) {
+  display: none;
+}
+
+.hud-layer[data-lesson="scan"] .hud-gauges,
+.hud-layer[data-lesson="dust"] .hud-gauges,
+.hud-layer[data-lesson="dock"] .hud-gauges {
+  min-width: 0;
+}
+
 /* Bottom-Left Instrument Cluster + Mini-Radar */
 .hud-bottom-left {
   bottom: 16px;
@@ -750,6 +792,10 @@
   font-size: 11px;
   white-space: nowrap;
   will-change: transform;
+}
+
+.target-pointer.on-world-target .target-pointer-arrow {
+  display: none;
 }
 
 .target-pointer-label {

@@ -102,7 +102,7 @@ export function generateEarthTextures() {
           const fineHub = fbm3D(sx * 24.0, sy * 24.0, sz * 24.0, 2, 701);
           const sparkle = noise3D(sx * 54.0, sy * 54.0, sz * 54.0, 811);
           const cluster = smoothstep(0.52, 0.74, urbanRegion + coastBias * 0.16);
-          const hub = smoothstep(0.56, 0.78, fineHub);
+          const hub = smoothstep(0.61, 0.81, fineHub);
           const filaments = smoothstep(0.68, 0.86, sparkle) * 0.55;
           cityVal = clamp(cluster * (hub * 1.35 + filaments), 0, 1);
         }
@@ -130,7 +130,7 @@ export function generateEarthTextures() {
       rImg.data[idx + 2] = roughVal;
       rImg.data[idx + 3] = 255;
 
-      const glow = Math.pow(cityVal, 1.35);
+      const glow = Math.pow(cityVal, 1.45) * 0.83;
       nImg.data[idx] = Math.round(clamp(glow * 255, 0, 255));
       nImg.data[idx + 1] = Math.round(clamp(glow * 204, 0, 255));
       nImg.data[idx + 2] = Math.round(clamp(glow * 112, 0, 255));

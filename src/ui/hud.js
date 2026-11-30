@@ -45,6 +45,10 @@ export function createHud(callbacks = {}) {
   const phaseTitleEl = document.getElementById('hudPhaseTitle');
   const phaseProgressEl = document.getElementById('hudPhaseProgress');
   const phaseBarEl = document.getElementById('hudPhaseBar');
+  const flightGuideEl = document.getElementById('hudFlightGuide');
+  const routeOptionsEl = document.getElementById('hudRouteOptions');
+  const flightInstructionEl = document.getElementById('hudFlightInstruction');
+  const targetDistanceEl = document.getElementById('hudTargetDistance');
 
   const timerEl = document.getElementById('hudTimer');
   const recTimeEl = document.getElementById('hudRecTime');
@@ -292,14 +296,81 @@ export function createHud(callbacks = {}) {
     if (viewLabelEl) viewLabelEl.textContent = cameraMode === 'tactical' ? '战术' : '追踪';
   }
 
+  function updateFlightGuide(snapshot, phaseIndex) {
+    const tutorial = snapshot.level?.flightTutorial;
+    const stage = tutorial ? (phaseIndex === 0 ? 'scan' : phaseIndex === 1 ? 'dust' : 'dock') : '';
+    if (hudRoot.dataset.lesson !== stage) hudRoot.dataset.lesson = stage;
+
+    const target = snapshot.activePrimaryTarget;
+    const speed = snapshot.ship?.speed ?? 0;
+    const brake = isCoarsePointer ? '按住下箭头' : '按住 S';
+    const thrust = isCoarsePointer ? '轻按上箭头' : '轻按 W';
+    let instruction = '';
+    if (stage === 'scan' && target) {
+      if (snapshot.scanHintVisible) {
+        instruction = `${snapshot.scanTargetLabel} · 已进入扫描范围`;
+      } else if (snapshot.phaseProgress01 > 0) {
+        instruction = `${brake} 减速，再对准下一座信标`;
+      } else {
+        instruction = speed < 4 ? `${thrust} 推进，接近信标` : '松开推进后仍会滑行，虚线显示滑行方向';
+      }
+    } else if (stage === 'dust') {
+      instruction = '沿星尘前进，转弯前轻按制动';
+    } else if (stage === 'dock') {
+      instruction = snapshot.dockingTarget?.inRange && snapshot.ship?.braking
+        ? '圆环标记表示保持制动后的预计位置'
+        : '飞向绿色捕获环，接近时提前制动';
+    } else if (snapshot.ringMastery) {
+      const { requiredStardust, damageTaken } = snapshot.ringMastery;
+      const dust = Math.min(snapshot.stardustCollected, requiredStardust);
+      const status = damageTaken > 0 ? '已受击' : '保持无伤';
+      instruction = `精通 · 星尘 ${dust}/${requiredStardust} · ${status}`;
+    }
+
+    if (!stage && snapshot.boostApproach) {
+      instruction = {
+        'too-slow': '精准弹射 · 继续提速再入环',
+        'off-angle': '精准弹射 · 让滑行虚线对准出口',
+        precise: '速度和切入方向已对准',
+      }[snapshot.boostApproach];
+    } else if (snapshot.thermalMastery) {
+      const { shadowTimeSec, maxHeatReached } = snapshot.thermalMastery;
+      instruction = `精通 · 影廊 ${shadowTimeSec.toFixed(1)} 秒 · 最高热量 ${Math.ceil(maxHeatReached)}%`;
+    }
+
+    if (snapshot.gateChain) {
+      const { limitSec, elapsedSec, active } = snapshot.gateChain;
+      if (elapsedSec === null) instruction = `精通 · 第一门起计，${limitSec} 秒内穿过余下两门`;
+      else if (active && elapsedSec <= limitSec) instruction = `倾角连门 · 剩余 ${(Math.ceil((limitSec - elapsedSec) * 10) / 10).toFixed(1)} 秒`;
+      else if (elapsedSec > limitSec) instruction = '倾角连门已超时 · 可继续完成任务';
+      else instruction = `倾角连门达成 · ${elapsedSec.toFixed(1)} 秒`;
+    } else if (snapshot.minFinalEnergy) {
+      const energy = Math.floor(snapshot.ship.energy);
+      instruction = `精通 · 当前能量 ${energy}% · 完赛至少 ${snapshot.minFinalEnergy}%`;
+    }
+
+    const routes = snapshot.routeOptions.map(({ label, cue }) => `${label} · ${cue}`).join('\n');
+    if (routeOptionsEl.textContent !== routes) {
+      routeOptionsEl.textContent = routes;
+      routeOptionsEl.hidden = !routes;
+    }
+
+    const distance = stage && target ? `距离 ${Math.round(target.dist)}` : '';
+    const showGuide = Boolean(instruction);
+    if (flightGuideEl.hidden === showGuide) flightGuideEl.hidden = !showGuide;
+    if (flightInstructionEl.textContent !== instruction) flightInstructionEl.textContent = instruction;
+    if (targetDistanceEl.textContent !== distance) targetDistanceEl.textContent = distance;
+  }
+
   function update(snapshot, projectToScreen, audioEnabled, cameraMode) {
     if (!visible || !snapshot) return;
 
     const level = snapshot.level;
-    if (level && level.id !== lastStageId) {
-      lastStageId = level.id;
+    const stageKey = snapshot.isPractice ? -level?.id : level?.id;
+    if (level && stageKey !== lastStageId) {
+      lastStageId = stageKey;
       if (stageBadgeEl) stageBadgeEl.textContent = level.code || String(level.id).padStart(2, '0');
-      if (stageNameEl) stageNameEl.textContent = level.title || level.name || '';
+      if (stageNameEl) stageNameEl.textContent = snapshot.isPractice ? '最终段练习' : level.title || level.name || '';
       if (recTimeEl) {
         recTimeEl.textContent = `/ ${formatShortTime(snapshot.recommendedTimeSec ?? level.recommendedTimeSec)}`;
       }
@@ -308,6 +379,7 @@ export function createHud(callbacks = {}) {
     const totalPhases = snapshot.totalPhases ?? level?.phases?.length ?? 1;
     const phaseIndex = Math.max(0, Number(snapshot.phaseIndex) || 0);
     renderPhasePills(totalPhases, phaseIndex);
+    updateFlightGuide(snapshot, phaseIndex);
 
     const phaseTitleStr = snapshot.phaseTitle || '执行星域任务';
     const rawProgress = snapshot.phaseProgressText || '';
@@ -323,7 +395,9 @@ export function createHud(callbacks = {}) {
         const m = rawProgress.match(/(\d+\s*\/\s*\d+|\d+%)$/);
         if (m) compactProg = m[1];
       }
-      const nextProgText = compactProg || rawProgress;
+      const nextProgText = snapshot.level?.flightTutorial && snapshot.remainingStardust !== null
+        ? `还需 ${snapshot.remainingStardust} 颗`
+        : compactProg || rawProgress;
       if (nextProgText !== lastPhaseProgText) {
         lastPhaseProgText = nextProgText;
         phaseProgressEl.textContent = nextProgText;
@@ -365,20 +439,27 @@ export function createHud(callbacks = {}) {
         }
       } else if (dockInfo) {
         const pct = Math.max(0, Math.min(100, Math.round((dockInfo.progress || 0) * 100)));
-        const scanKey = `dock:${dockInfo.label || ''}:${dockInfo.speedQualified}:${isCoarse ? 't' : 'k'}`;
-        if (scanKey !== lastScanKey || pct !== lastDockPct) {
-          lastScanKey = scanKey;
+        const dockingState = !dockInfo.inRange ? 'approach' : dockInfo.speedQualified ? 'capture' : 'fast';
+        const scanKey = `dock:${dockInfo.label || ''}:${dockingState}:${isCoarse ? 't' : 'k'}`;
+        if (pct !== lastDockPct) {
           lastDockPct = pct;
+          if (dockFillEl) dockFillEl.style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
+        }
+        if (scanKey !== lastScanKey) {
+          lastScanKey = scanKey;
           scanPromptEl.hidden = false;
           scanPromptEl.classList.remove('is-relic');
           scanPromptEl.classList.add('is-dock');
-          if (dockBarEl) dockBarEl.hidden = false;
-          if (dockFillEl) dockFillEl.style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
+          if (dockBarEl) dockBarEl.hidden = dockingState === 'approach';
           if (scanPromptTextEl) {
-            const brakeCue = isCoarse ? '按住下箭头减速' : '按住 S 减速';
-            scanPromptTextEl.textContent = dockInfo.speedQualified
-              ? `◎ 保持低速 ${dockInfo.holdDuration} 秒 · ${pct}%`
-              : `◎ 速度过高 · ${brakeCue}`;
+            const brakeCue = isCoarse ? '按住下箭头' : '按住 S';
+            if (dockingState === 'approach') {
+              scanPromptTextEl.textContent = `捕获范围外 · 飞入环内，${brakeCue} 减速`;
+            } else if (dockingState === 'capture') {
+              scanPromptTextEl.textContent = `正在匹配相对速度 · 保持低速 ${dockInfo.holdDuration} 秒`;
+            } else {
+              scanPromptTextEl.textContent = `相对速度过高 · ${brakeCue} 减速`;
+            }
           }
         }
       } else if (lastScanKey !== 'none') {
@@ -475,7 +556,7 @@ export function createHud(callbacks = {}) {
     const speed = Number.isFinite(ship.speed)
       ? ship.speed
       : Math.hypot(Number(ship.vx) || 0, Number(ship.vz) || 0);
-    const nextSpeedText = `${speed.toFixed(0)} 航速`;
+    const nextSpeedText = speed.toFixed(0);
     const isBoosting = isDashing || (Number(ship.boostTimer) || 0) > 0 || Boolean(snapshot.slingshotActive);
     const nextSpeedTone = isBoosting ? 'boost' : ship.braking ? 'brake' : 'norm';
     if (speedValEl) {

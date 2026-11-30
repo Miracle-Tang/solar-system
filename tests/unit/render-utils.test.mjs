@@ -57,7 +57,7 @@ test('playtest: isolates foreground frame timing and keeps restart and victory a
   recorder.event('damage', { source: 'heatwave' }, { elapsedSec: 1.7, phaseIndex: 1 });
   recorder.finish('restart', 2);
   recorder.start(1, 6000, {});
-  recorder.event('victory', { stars: 3 }, { elapsedSec: 8 });
+  recorder.event('victory', { stars: 3, selectedRoute: '背日影廊', mastery: { earned: true } }, { elapsedSec: 8 });
 
   const report = recorder.report(0);
   assert.equal(report.pageFirstRenderMs, 14);
@@ -71,6 +71,8 @@ test('playtest: isolates foreground frame timing and keeps restart and victory a
   assert.deepEqual(report.attempts[0].damage, [{ phase: 2, elapsedSec: 1.7, source: 'heatwave' }]);
   assert.equal(report.attempts[1].outcome, 'victory');
   assert.equal(report.attempts[1].stars, 3);
+  assert.equal(report.attempts[1].selectedRoute, '背日影廊');
+  assert.equal(report.attempts[1].masteryEarned, true);
 });
 
 test('mission markers stay clear of surfaces, foreground debris and adjacent markers', () => {

@@ -1,3 +1,6 @@
+const RING_ENTRY_ANGLE = -0.55;
+const RING_EXIT_ANGLE = 2.8;
+
 export const STAGE_07_SATURN = {
   id: 7,
   saveId: 'saturn',
@@ -23,7 +26,7 @@ export const STAGE_07_SATURN = {
   tip: '环缝滑流会沿切线加速。跟着连成弧线的冰晶飞，每次转向前轻点 S，最后一枚附近向环外离场。',
   spawn: {
     anchorBodyId: 'saturn',
-    offset: { orbitRadius: 19.4, orbitAngle: -0.55 },
+    offset: { orbitRadius: 19.4, orbitAngle: RING_ENTRY_ANGLE },
     lookAtObjectiveId: 'l7s_i1',
   },
   hiddenProbe: {
@@ -49,7 +52,7 @@ export const STAGE_07_SATURN = {
     {
       id: 'l7s_p1',
       title: '卡西尼环缝冰晶采集',
-      subtitle: '顺着环缝滑流，依次飞过亮起的采集圈。',
+      subtitle: '跟随环缝里的箭头，依次穿过 5 个冰晶采集圈。',
       objectives: [
         {
           id: 'l7s_i1',
@@ -98,7 +101,7 @@ export const STAGE_07_SATURN = {
           scanCollect: false,
           label: '环缝冰晶 05',
           anchorBodyId: 'saturn',
-          offset: { orbitRadius: 19.4, orbitAngle: 2.8 },
+          offset: { orbitRadius: 19.4, orbitAngle: RING_EXIT_ANGLE },
           radius: 6,
         },
       ],
@@ -106,7 +109,7 @@ export const STAGE_07_SATURN = {
     {
       id: 'l7s_p2',
       title: '扫描土卫二外环信标',
-      subtitle: '沿环缝末端向外飞，经出口门离开冰岩带，再扫描土卫二方向的信标。',
+      subtitle: '离开弧线，朝外侧出口门飞。过门后扫描土卫二方向的信标。',
       objectives: [
         {
           id: 'l7s_depart',
@@ -114,7 +117,7 @@ export const STAGE_07_SATURN = {
           sequential: true,
           label: '环缝外缘出口',
           anchorBodyId: 'saturn',
-          offset: { orbitRadius: 30, orbitAngle: 2.8 },
+          offset: { orbitRadius: 30, orbitAngle: RING_EXIT_ANGLE },
           radius: 9,
         },
         {
@@ -175,6 +178,7 @@ export const STAGE_07_SATURN = {
       orbitRadius: 19.4,
       halfWidth: 3.2,
       direction: 1,
+      guideArc: [RING_ENTRY_ANGLE, RING_EXIT_ANGLE],
       flowAccel: 9,
     },
   ],

@@ -51,6 +51,7 @@ function initApp() {
   const scene = createSceneManager(canvas, {
     quality: save.settings.quality,
     reducedMotion: reducedMotionEnabled(),
+    motionEffects: save.settings,
   });
 
   if (!scene.supported) {
@@ -63,6 +64,7 @@ function initApp() {
 
   let appState = 'title'; // 'title' | 'map' | 'briefing' | 'playing' | 'paused' | 'result' | 'observatory'
   let currentLevel = LEVELS[0];
+  let practicePhase = null;
   let session = null;
   let cameraViewMode = 'chase';
   let pausedByDialog = false;
@@ -81,7 +83,7 @@ function initApp() {
   const setOverlayVisible = (el, show) => applyOverlayVisible(el, show, reducedMotionEnabled);
 
   function getGhostPointsForLevel(level) {
-    if (save.settings.showGhost === false || !level?.saveId) return null;
+    if (practicePhase !== null || save.settings.showGhost === false || !level?.saveId) return null;
     if (level.flightRuleset && getLevelRecord(save, level)?.ruleset !== getFlightRuleset(level)) return null;
     return save.ghosts?.[level.saveId]?.points || null;
   }
@@ -102,6 +104,7 @@ function initApp() {
     const enabled = reducedMotionEnabled();
     document.body.classList.toggle('reduced-motion', enabled);
     scene.setReducedMotion(enabled);
+    scene.setMotionEffects(save.settings);
     requestFrame();
   }
 
@@ -154,7 +157,7 @@ function initApp() {
         document.body.classList.toggle('performance-mode', val === 'standard');
         scene.setQuality(val);
         requestFrame();
-      } else if (key === 'reducedMotion') {
+      } else if (key === 'reducedMotion' || key === 'cameraShake' || key === 'speedLines') {
         syncReducedMotion();
       } else if (key === 'unlockAll') {
         menus.updateSave(save);
@@ -271,6 +274,7 @@ function initApp() {
     },
     onHoverSfx: () => sound.playHover(),
     onLaunchMission: () => launchCurrentMission(),
+    onPracticeMission: () => launchCurrentMission(true),
     onResume: () => resumeMission(),
     onRestart: () => restartMission(),
     onNextLevel: () => goToNextLevel(),
@@ -447,6 +451,7 @@ function initApp() {
     playtest.finish('left-mission', session?.elapsedSec ?? 0);
     const level = getLevelById(levelId) || LEVELS[0];
     currentLevel = level;
+    practicePhase = null;
     pausedByDialog = false;
     resultEffectsRemaining = 0;
     lastFlightSnapshot = null;
@@ -470,8 +475,19 @@ function initApp() {
     startLoop();
   }
 
-  function launchCurrentMission() {
+  function launchCurrentMission(practice = false) {
     if (!session || appState !== 'briefing') return;
+    if (practice) {
+      const phase = currentLevel.phases.findIndex((item) => item.practiceSpawn);
+      if (phase === -1) return;
+      practicePhase = phase;
+      scene.disposeSession();
+      session = createGameSession(currentLevel, {
+        onEvent: feedback.handleSessionEvent,
+        modifiers: getModuleModifiers(save.hangar?.module),
+        practicePhase,
+      });
+    }
     unlockAudioOnGesture();
     inputCtrl.clearFlightInput();
     feedback.resetThrottle();
@@ -527,6 +543,7 @@ function initApp() {
     session = createGameSession(currentLevel, {
       onEvent: feedback.handleSessionEvent,
       modifiers: getModuleModifiers(save.hangar?.module),
+      practicePhase,
     });
     appState = 'playing';
     syncAtmosphereForState();

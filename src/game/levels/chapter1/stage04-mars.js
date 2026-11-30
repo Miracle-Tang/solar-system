@@ -46,13 +46,14 @@ export const STAGE_04_MARS = {
   phases: [
     {
       id: 'l4m_p1',
-      title: '部署火星通信中继网',
+      title: '巡回部署火星中继网',
       subtitle: '飞往 α / β / γ 轨道节点按 Space 部署 3 座通信中继星',
       objectives: [
         {
           id: 'l4m_r1',
           kind: 'scan',
           label: '中继节点 α',
+          showWorldLabel: true,
           anchorBodyId: 'mars',
           offset: { orbitRadius: 19, orbitAngle: 0.2 },
           scanRadius: 14,
@@ -61,6 +62,7 @@ export const STAGE_04_MARS = {
           id: 'l4m_r2',
           kind: 'scan',
           label: '中继节点 β',
+          showWorldLabel: true,
           anchorBodyId: 'mars',
           offset: { orbitRadius: 20, orbitAngle: 2.3 },
           scanRadius: 14,
@@ -69,6 +71,7 @@ export const STAGE_04_MARS = {
           id: 'l4m_r3',
           kind: 'scan',
           label: '中继节点 γ',
+          showWorldLabel: true,
           anchorBodyId: 'mars',
           offset: { orbitRadius: 19, orbitAngle: 4.4 },
           scanRadius: 14,

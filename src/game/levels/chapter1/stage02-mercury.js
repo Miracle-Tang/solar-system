@@ -59,11 +59,13 @@ export const STAGE_02_MERCURY = {
       requiredCount: 1,
       objectives: [
         {
-          id: 'l2m_sun_gate', kind: 'gate', label: '向日捷径 · 持续受热', anchorBodyId: 'mercury',
+          id: 'l2m_sun_gate', kind: 'gate', label: '向日捷径 · 持续受热',
+          route: { label: '向日捷径', cue: '路程短，持续升温' }, anchorBodyId: 'mercury',
           offset: { radial: -13, tangent: 1 }, radius: 6,
         },
         {
-          id: 'l2m_shadow_gate', kind: 'gate', label: '背日影廊 · 冷却', anchorBodyId: 'mercury',
+          id: 'l2m_shadow_gate', kind: 'gate', label: '背日影廊 · 冷却',
+          route: { label: '背日影廊', cue: '绕行降温，可挑战精通' }, anchorBodyId: 'mercury',
           offset: { radial: 21, tangent: -1 }, radius: 6,
         },
       ],

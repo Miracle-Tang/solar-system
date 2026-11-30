@@ -182,7 +182,7 @@ export function createSessionPropsManager(scene) {
     const probe = session.probe;
     if (probe?.visible && !probe.found) {
       if (!probeMesh) {
-        probeMesh = buildProbeMesh();
+        probeMesh = buildProbeMesh(probe.id);
         root.add(probeMesh.group);
       }
       markerOrigin.set(probe.x, probe.y ?? planeY, probe.z);
@@ -210,7 +210,7 @@ export function createSessionPropsManager(scene) {
       }
       entry.group.visible = true;
       entry.group.position.set(h.x, h.y ?? planeY, h.z);
-      syncHazardMesh(entry, h, elapsed, dt, ship);
+      syncHazardMesh(entry, h, elapsed, dt, ship, session.phaseIndex);
     }
 
     for (const [id, entry] of hazardMeshes) {

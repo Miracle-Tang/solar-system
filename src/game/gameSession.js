@@ -5,6 +5,8 @@ import {
   RADAR_MAX_RANGE,
   STARDUST_CONFIG,
   SCAN_CONFIG,
+  DOCK_CONFIG,
+  BOOST_CONFIG,
   SCORE_CONFIG,
   getMasteryRule,
 } from './constants.js';
@@ -27,10 +29,13 @@ import { SHIP_CONFIG, createShipState, stepShipPhysics, computeTrajectoryPreview
 
 export { RADAR_MAX_RANGE };
 
-export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = false } = {}) {
+export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = false, practicePhase = null } = {}) {
   if (!level) {
     throw new Error('createGameSession requires a valid level configuration');
   }
+
+  const practiceSpawn = level.phases[practicePhase]?.practiceSpawn;
+  const initialPhase = practiceSpawn ? practicePhase : 0;
 
   const scanRadiusScale = modifiers?.scanRadiusScale || 1;
   const magnetRadiusScale = modifiers?.magnetRadiusScale || 1;
@@ -71,6 +76,13 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     failureSource: null,
     dockCorrections: 0,
     precisionBoost: false,
+    lastBoostApproach: null,
+    isPractice: Boolean(practiceSpawn),
+    gateChainStartedSec: null,
+    gateChainSec: null,
+    selectedRoute: null,
+    selectedRouteId: null,
+    phaseSplits: [],
     primaryTargetId: null,
     warningHazardId: null,
     scanCooldown: 0,
@@ -169,6 +181,10 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       damageTaken: ctx.damageTaken,
       dockCorrections: ctx.dockCorrections,
       precisionBoost: ctx.precisionBoost,
+      lastBoostApproach: ctx.lastBoostApproach,
+      gateChainSec: ctx.gateChainSec,
+      stardustCollected,
+      stardustTotal,
       maxHeatReached: ctx.maxHeatReached,
       shadowTimeSec: ctx.shadowTimeSec,
       stardustRatio: stardustTotal > 0 ? stardustCollected / stardustTotal : 1,
@@ -179,6 +195,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       label: masteryRule.label,
       earned: masteryRule.evaluate(masteryStats),
     };
+    if (!mastery.earned) mastery.detail = masteryRule.explain(masteryStats);
     const stars = 1 + Number(efficiency) + Number(mastery.earned);
     const timeBonus = Math.max(0, Math.round((level.recommendedTimeSec - ctx.elapsedSec) * SCORE_CONFIG.speedBonusPerSec));
     const shieldBonus = ctx.ship.shield * SCORE_CONFIG.shieldRemainingBonus;
@@ -197,6 +214,9 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       stars,
       efficiency,
       mastery,
+      selectedRoute: ctx.selectedRoute,
+      selectedRouteId: ctx.selectedRouteId,
+      phaseSplits: ctx.phaseSplits,
       elapsedSec: ctx.elapsedSec,
       recommendedTimeSec: level.recommendedTimeSec,
       score: ctx.score,
@@ -220,6 +240,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       victory: false,
       failureSource: ctx.failureSource,
       failurePhase: level.phases[ctx.phaseIndex].title,
+      selectedRoute: ctx.selectedRoute,
       levelId: level.id,
       levelName: level.name,
       stars: 0,
@@ -248,6 +269,19 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       if (obj.completed) done += 1;
     }
     if (required === 0 || done < (completedPhase.requiredCount ?? required)) return;
+    const chosen = ctx.objectives.find((obj) => obj.completed && obj.route);
+    if (chosen) {
+      ctx.selectedRoute = chosen.route.label;
+      ctx.selectedRouteId = chosen.id;
+    }
+    if (level.showPhaseSplits) {
+      const previousEnd = ctx.phaseSplits.at(-1)?.endSec ?? 0;
+      ctx.phaseSplits.push({
+        title: completedPhase.title,
+        durationSec: ctx.elapsedSec - previousEnd,
+        endSec: ctx.elapsedSec,
+      });
+    }
     ctx.score += SCORE_CONFIG.phaseBonus;
     emit('phase_complete', {
       phaseIndex: ctx.phaseIndex,
@@ -258,7 +292,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       z: ctx.ship.z,
     });
 
-    if (ctx.phaseIndex + 1 < level.phases.length) {
+    if (!practiceSpawn && ctx.phaseIndex + 1 < level.phases.length) {
       ctx.phaseIndex += 1;
       ctx.inRangeLockIds.clear();
       ctx.dockTickTimer = 0;
@@ -287,7 +321,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     ctx.state = 'briefing';
     ctx.simTimeSec = level.startSimTimeSec || 0;
     ctx.elapsedSec = 0;
-    ctx.phaseIndex = 0;
+    ctx.phaseIndex = initialPhase;
     ctx.score = 0;
     ctx.combo = 0;
     ctx.comboTimer = 0;
@@ -295,6 +329,12 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     ctx.failureSource = null;
     ctx.dockCorrections = 0;
     ctx.precisionBoost = false;
+    ctx.lastBoostApproach = null;
+    ctx.gateChainStartedSec = null;
+    ctx.gateChainSec = null;
+    ctx.selectedRoute = null;
+    ctx.selectedRouteId = null;
+    ctx.phaseSplits = [];
     ctx.primaryTargetId = null;
     ctx.warningHazardId = null;
     ctx.scanCooldown = 0;
@@ -325,14 +365,15 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     ctx.planeY = ctx.bodyPositions.get(level.focusBodyId)?.y || 0;
 
     ctx.stardust = buildStardust(level, ctx.bodyPositions);
-    ctx.objectives = buildPhaseObjectives(level, 0, ctx.bodyPositions, 0, scanRadiusScale);
+    ctx.objectives = buildPhaseObjectives(level, initialPhase, ctx.bodyPositions, 0, scanRadiusScale);
     ctx.hazards = buildHazards(level);
-    ctx.probe = buildProbe(level, ctx.bodyPositions, scanRadiusScale);
+    ctx.probe = practiceSpawn ? null : buildProbe(level, ctx.bodyPositions, scanRadiusScale);
 
-    const spawnPos = resolveOffset(level.spawn.anchorBodyId, level.spawn.offset, ctx.bodyPositions, 0);
-    let spawnAngle = level.spawn.angle ?? 0;
-    if (level.spawn.lookAtObjectiveId) {
-      const targetObj = ctx.objectives.find((o) => o.id === level.spawn.lookAtObjectiveId);
+    const spawn = practiceSpawn ?? level.spawn;
+    const spawnPos = resolveOffset(spawn.anchorBodyId, spawn.offset, ctx.bodyPositions, 0);
+    let spawnAngle = spawn.angle ?? 0;
+    if (spawn.lookAtObjectiveId) {
+      const targetObj = ctx.objectives.find((o) => o.id === spawn.lookAtObjectiveId);
       if (targetObj) {
         spawnAngle = Math.atan2(targetObj.z - spawnPos.z, targetObj.x - spawnPos.x);
       }
@@ -352,9 +393,9 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     if (ctx.state !== 'briefing') return;
     ctx.state = 'playing';
     syncPrevState();
-    const firstPhase = level.phases[0];
+    const firstPhase = level.phases[initialPhase];
     emit('phase_start', {
-      phaseIndex: 0,
+      phaseIndex: initialPhase,
       totalPhases: level.phases.length,
       title: firstPhase?.title || '',
       subtitle: firstPhase?.subtitle || '',
@@ -374,18 +415,26 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     if (autoStart) start();
   }
 
+  function findDockForBraking() {
+    return ctx.objectives.find((obj) =>
+      obj.kind === 'dock' && !obj.completed && !obj.locked && obj.dist <= obj.radius + DOCK_CONFIG.approachMargin
+    );
+  }
+
   function updateTrajectory() {
     if (!ctx.ship) {
       ctx.trajectory = [];
       return ctx.trajectory;
     }
     const showGravityTrail = ctx.ship.gravityStrength > 0.08 || ctx.ship.braking || ctx.ship.speed > 26;
-    const nearDock = ctx.objectives.some(
-      (obj) => obj.kind === 'dock' && !obj.completed && !obj.locked && Math.hypot(obj.x - ctx.ship.x, obj.z - ctx.ship.z) <= obj.radius * 2.6
+    const nearbyDock = findDockForBraking();
+    const nearBoost = ctx.objectives.some((obj) =>
+      obj.kind === 'boost' && !obj.completed && !obj.locked && obj.dist <= obj.radius * BOOST_CONFIG.approachRadiusMultiplier
     );
-    if (showGravityTrail || nearDock) {
+    if (showGravityTrail || nearbyDock || nearBoost || (level.flightTutorial && ctx.ship.speed > 4)) {
       ctx.trajectory = computeTrajectoryPreview(ctx.ship, ctx.bodies, 26, 0.065, {
         linearDragScale: level.linearDragScale,
+        brakeRelativeTo: nearbyDock,
       });
     } else {
       ctx.trajectory = [];
@@ -468,9 +517,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     }
 
     const activeHazards = ctx.hazards.filter((h) => h.visible);
-    const nearbyDock = ctx.objectives.find((obj) =>
-      obj.kind === 'dock' && !obj.completed && !obj.locked && obj.dist <= obj.radius + 6
-    );
+    const nearbyDock = findDockForBraking();
     const thermalOpt = level.thermal
       ? { ...level.thermal, anchorBody: ctx.bodyPositions.get(level.thermal.anchorBodyId) }
       : null;
@@ -612,6 +659,7 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     get sonarRevealTimer() { return ctx.sonarRevealTimer; },
     get result() { return ctx.result; },
     get isFreeRoam() { return freeRoam; },
+    get isPractice() { return Boolean(practiceSpawn); },
     get freeRoamOrbitOnly() { return false; },
     start,
     pause,

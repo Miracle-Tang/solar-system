@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { angleDiff } from '../src/core/math.js';
 
-export function createCampaignPilot(stepSec, firstPhaseRoute) {
+export function createCampaignPilot(stepSec, preferredRoute) {
   const scanIntervalFrames = Math.ceil(0.18 / stepSec);
   let lastScanFrame = -scanIntervalFrames;
 
@@ -16,7 +16,6 @@ export function createCampaignPilot(stepSec, firstPhaseRoute) {
         return { ...nearestDust, kind: 'dust', radius: 3.9 };
       });
     targets.sort((a, b) => distance(a) - distance(b));
-    const preferredRoute = run.phaseIndex === 0 && firstPhaseRoute;
     const target = (preferredRoute && targets.find((item) => item.id === preferredRoute)) || targets[0];
     assert.ok(target, `Stage ${run.level.id} has a reachable next objective`);
 

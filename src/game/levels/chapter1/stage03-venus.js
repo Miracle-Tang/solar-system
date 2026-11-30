@@ -1,6 +1,7 @@
 export const STAGE_03_VENUS = {
   id: 3,
   saveId: 'venus',
+  flightRuleset: 4,
   code: '03',
   chapter: 1,
   chapterName: '内太阳系启航',
@@ -17,8 +18,8 @@ export const STAGE_03_VENUS = {
   unlockBodyIds: ['venus'],
   hiddenProbeId: 'magellan',
   briefing:
-    '借助金星上层硫酸云的金色顺风加速流完成 3 处大气采样，随后在扩张热浪中用 Shift 冲刺穿行，扫描高空浮站并撤离。',
-  tip: '橙红色热浪环扩张时，按 Shift 曲速冲刺可无敌直接穿透热浪！',
+    '利用金色顺风流完成三处云层采样。穿过高空浮站后，可沿顺风方向直冲热浪边缘，也可外绕后择机离开。',
+  tip: '顺着风带箭头进云层，能更容易保持切线速度。撤离前先看热浪边缘，冲刺适合留给直穿路线。',
   spawn: {
     anchorBodyId: 'venus',
     offset: { radial: 16, tangent: -20 },
@@ -77,8 +78,8 @@ export const STAGE_03_VENUS = {
     },
     {
       id: 'l3v_p2',
-      title: '穿越热浪并撤离',
-      subtitle: '看清顺风方向，先穿过高空浮站，再穿过热浪外缘的撤离门。',
+      title: '穿越高空浮站',
+      subtitle: '穿过浮站后再决定直穿或绕行。先留住一段曲速能量。',
       objectives: [
         {
           id: 'l3v_station',
@@ -89,14 +90,31 @@ export const STAGE_03_VENUS = {
           offset: { orbitRadius: 31, orbitAngle: 2.88 },
           radius: 10,
         },
+      ],
+    },
+    {
+      id: 'l3v_departure',
+      title: '选择热浪撤离路线',
+      subtitle: '直穿更近，外绕有更大的回旋余地。进入任意撤离门。',
+      requiredCount: 1,
+      objectives: [
         {
           id: 'l3v_gate',
           kind: 'gate',
-          sequential: true,
-          label: '撤离跃迁门',
+          label: '顺风直穿门',
+          route: { label: '顺风直穿', cue: '距离短，注意热浪时机' },
           anchorBodyId: 'venus',
           offset: { orbitRadius: 45, orbitAngle: 3.52 },
           radius: 8,
+        },
+        {
+          id: 'l3v_outer_gate',
+          kind: 'gate',
+          label: '外云缓冲门',
+          route: { label: '外云绕行', cue: '航线更宽，留出制动空间' },
+          anchorBodyId: 'venus',
+          offset: { orbitRadius: 54, orbitAngle: 2.42 },
+          radius: 9,
         },
       ],
     },

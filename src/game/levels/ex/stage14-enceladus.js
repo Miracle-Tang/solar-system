@@ -32,7 +32,7 @@ export const STAGE_14_ENCELADUS = {
     {
       id: 'l14_approach',
       title: '抵达冰羽流外缘',
-      subtitle: '经外侧入口接近采样区，观察冰泉喷发预警。',
+      subtitle: '沿外侧入口靠近虎纹裂缝，观察冰羽流的喷发预警。',
       objectives: [{
         id: 'l14_g1', kind: 'gate', label: '采样航线入口', anchorBodyId: 'enceladus',
         offset: { radial: 18, tangent: -10 }, radius: 7,

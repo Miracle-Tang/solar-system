@@ -1,6 +1,8 @@
 export const STAGE_09_URANUS = {
   id: 9,
   saveId: 'uranus',
+  flightRuleset: 4,
+  mastery: 'gate-chain',
   code: '09',
   chapter: 3,
   chapterName: '深空冰原终章',
@@ -18,7 +20,7 @@ export const STAGE_09_URANUS = {
   hiddenProbeId: 'voyager2',
   briefing:
     '步入冰巨星深空！环绕自转轴倾斜 98° 的天王星按序穿行 3 座倾角跃迁门，随后在旋转寒冰碎屑中稳定 2 枚能量电池并扫描极地中继站。',
-  tip: '倾角跃迁门需按 1 → 2 → 3 顺序穿过，已锁定的后续跃迁门会在前一门点亮后立即激活！',
+  tip: '第一道门开始计时。过门前先找下一道门，提前收推力可以沿弧线连续过门。',
   spawn: {
     anchorBodyId: 'uranus',
     offset: { orbitRadius: 21, orbitAngle: -0.95 },
@@ -51,8 +53,10 @@ export const STAGE_09_URANUS = {
       objectives: [
         {
           id: 'l9u_g1',
+          timedGateChain: true,
           kind: 'gate',
           label: '倾角跃迁门 I',
+          showWorldLabel: true,
           sequential: true,
           anchorBodyId: 'uranus',
           offset: { orbitRadius: 20, orbitAngle: -0.1 },
@@ -60,8 +64,10 @@ export const STAGE_09_URANUS = {
         },
         {
           id: 'l9u_g2',
+          timedGateChain: true,
           kind: 'gate',
           label: '倾角跃迁门 II',
+          showWorldLabel: true,
           sequential: true,
           anchorBodyId: 'uranus',
           offset: { orbitRadius: 21.5, orbitAngle: 1.45 },
@@ -69,8 +75,10 @@ export const STAGE_09_URANUS = {
         },
         {
           id: 'l9u_g3',
+          timedGateChain: true,
           kind: 'gate',
           label: '倾角跃迁门 III',
+          showWorldLabel: true,
           sequential: true,
           anchorBodyId: 'uranus',
           offset: { orbitRadius: 22.5, orbitAngle: 3.0 },

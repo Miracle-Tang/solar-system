@@ -122,11 +122,48 @@ test('campaign: an input-driven baseline completes every main and EX mission', (
     }
 
     assert.equal(run.state, 'victory', `Stage ${level.id} ended in phase ${run.phaseIndex + 1}`);
+    if (level.showPhaseSplits) {
+      assert.equal(run.result.phaseSplits.length, level.phases.length);
+      const total = run.result.phaseSplits.reduce((sum, split) => sum + split.durationSec, 0);
+      assert.ok(Math.abs(total - run.elapsedSec) < 1e-8);
+    }
     assert.deepEqual(
       completedPhases,
       level.phases.map((_, index) => index),
       `Stage ${level.id} completes phases in order`
     );
+  }
+});
+
+test('Uranus gate-chain timing starts at gate one and does not block victory when late', () => {
+  const dt = 0.016;
+  for (const delay of [0, 13]) {
+    const run = createGameSession({ ...getLevelById(9), noDamage: true });
+    run.start();
+    for (let i = 0; i < 30; i++) run.step(dt, { brake: true });
+    assert.equal(run.getHudSnapshot().gateChain.elapsedSec, null);
+
+    const flyThrough = (gateIndex) => {
+      const gate = run.objectives[gateIndex];
+      Object.assign(run.ship, { x: gate.x, z: gate.z, vx: 0, vz: 0 });
+      run.step(dt);
+      assert.ok(gate.completed);
+    };
+    flyThrough(0);
+    assert.equal(run.getHudSnapshot().gateChain.elapsedSec, 0);
+    for (let i = 0; i < delay / dt; i++) {
+      Object.assign(run.ship, { x: 1000, z: 1000, vx: 0, vz: 0 });
+      run.step(dt);
+    }
+    flyThrough(1);
+    flyThrough(2);
+    assert.equal(run.getHudSnapshot().gateChain.active, false);
+
+    const pilot = createCampaignPilot(dt);
+    for (let i = 0; i < 2500 && run.state === 'playing'; i++) run.step(dt, pilot(run, i));
+    assert.equal(run.state, 'victory');
+    assert.equal(run.result.mastery.earned, delay === 0);
+    if (delay > 0) assert.match(run.result.mastery.detail, /首门到末门用时 13/);
   }
 });
 
@@ -147,11 +184,46 @@ test('Mercury and Europa each accept both flight routes', () => {
     }
     assert.equal(run.state, 'victory', route);
     assert.equal(completed[0], route);
+    assert.equal(run.result.selectedRoute, getLevelById(id).phases[0].objectives.find((obj) => obj.id === route).route.label);
     runs.set(route, run);
   }
   assert.equal(runs.get('l2m_sun_gate').result.mastery.earned, false);
+  assert.match(runs.get('l2m_sun_gate').result.mastery.detail, /影廊.*最高热量/);
+  assert.equal(runs.get('l15_boost').result.mastery.earned, true);
+  assert.equal(runs.get('l15_outer').result.mastery.earned, false);
   assert.equal(runs.get('l2m_shadow_gate').result.mastery.earned, true);
   assert.ok(runs.get('l2m_sun_gate').elapsedSec < runs.get('l2m_shadow_gate').elapsedSec);
+});
+
+test('Venus and Ceres can clear either exit after completing their preceding objectives', () => {
+  const dt = 0.016;
+  for (const [id, exit] of [[3, 'l3v_gate'], [3, 'l3v_outer_gate'], [5, 'l5b_exit'], [5, 'l5b_outer_exit']]) {
+    const level = getLevelById(id);
+    const run = createGameSession(level);
+    const pilot = createCampaignPilot(dt, exit);
+    run.start();
+    for (let i = 0; i < 5000 && run.state === 'playing'; i++) run.step(dt, pilot(run, i));
+    assert.equal(run.state, 'victory', exit);
+    assert.equal(run.result.selectedRoute, level.phases.at(-1).objectives.find((obj) => obj.id === exit).route.label);
+  }
+});
+
+test('Finale practice starts and completes the selected segment, including after a reset', () => {
+  const dt = 0.016;
+  for (const [levelId, practicePhase] of [[12, 2], [13, 1]]) {
+    const run = createGameSession(getLevelById(levelId), { practicePhase });
+    assert.equal(run.isPractice, true);
+    assert.equal(run.phaseIndex, practicePhase);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      run.restart({ autoStart: true });
+      assert.equal(run.phaseIndex, practicePhase);
+      const pilot = createCampaignPilot(dt);
+      for (let i = 0; i < 2500 && run.state === 'playing'; i++) run.step(dt, pilot(run, i));
+      assert.equal(run.state, 'victory');
+      assert.equal(run.result.phaseSplits.length, 1);
+      assert.equal(run.probe, null);
+    }
+  }
 });
 
 test('level validation rejects unreachable goals and invalid route coordinates', () => {

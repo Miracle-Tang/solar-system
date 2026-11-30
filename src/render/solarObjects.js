@@ -167,6 +167,7 @@ export function createSolarSystem(scene) {
 
   const bodyEntries = new Map();
   const orbitLines = [];
+  let lastOrbitOpacityScale = 1;
   const pendingTextureIds = [];
   const priorityTextureIds = [];
   let sunMat = null;
@@ -525,12 +526,15 @@ export function createSolarSystem(scene) {
   let hydrationCooldown = 0.06;
   const reusableSnapMap = new Map();
 
+  let flightDebrisFocus = false;
+
   function setPerformanceMode(standardQuality) {
-    const scale = standardQuality ? 0.35 : 1.0;
+    const qualityScale = standardQuality ? 0.35 : 1.0;
+    const scale = qualityScale * (flightDebrisFocus ? 0.72 : 1);
     mainBelt.mesh.count = Math.max(160, Math.round(mainBelt.totalCount * scale));
     kuiperBelt.mesh.count = Math.max(100, Math.round(kuiperBelt.totalCount * scale));
     if (saturnPebbles) {
-      saturnPebbles.mesh.count = Math.max(160, Math.round(saturnPebbles.totalCount * scale));
+      saturnPebbles.mesh.count = Math.max(160, Math.round(saturnPebbles.totalCount * qualityScale));
     }
   }
 
@@ -550,11 +554,22 @@ export function createSolarSystem(scene) {
     gravityInfo = null,
     reducedMotion = false,
     performanceMode = false,
-    { ship = null, deferBackgroundTextures = false } = {}
+    { ship = null, deferBackgroundTextures = false, orbitOpacityScale = 1, flightFocus = false } = {}
   ) {
     const jumped = lastSimTime === null || Math.abs(simTimeSec - lastSimTime) > 1.5;
     lastSimTime = simTimeSec;
     if (!reducedMotion) animTime += dt;
+    if (flightFocus !== flightDebrisFocus) {
+      flightDebrisFocus = flightFocus;
+      setPerformanceMode(performanceMode);
+    }
+    if (orbitOpacityScale !== lastOrbitOpacityScale) {
+      lastOrbitOpacityScale = orbitOpacityScale;
+      for (const { line, baseOpacity } of orbitLines) {
+        line.visible = orbitOpacityScale > 0;
+        line.material.opacity = baseOpacity * orbitOpacityScale;
+      }
+    }
 
     if (priorityTextureIds.length > 0) {
       hydrateBody(priorityTextureIds.shift());

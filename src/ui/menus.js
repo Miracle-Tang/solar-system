@@ -39,6 +39,7 @@ export function createMenus(callbacks = {}) {
 
   // Briefing / Pause / Result action buttons
   const briefingBackBtn = document.getElementById('briefingBackBtn');
+  const briefingPracticeBtn = document.getElementById('briefingPracticeBtn');
   const briefingLaunchBtn = document.getElementById('briefingLaunchBtn');
   const pauseResumeBtn = document.getElementById('pauseResumeBtn');
   const pauseRestartBtn = document.getElementById('pauseRestartBtn');
@@ -86,6 +87,7 @@ export function createMenus(callbacks = {}) {
 
   bindClick(briefingBackBtn, () => callbacks.onOpenMap?.());
   bindClick(briefingLaunchBtn, () => callbacks.onLaunchMission?.());
+  bindClick(briefingPracticeBtn, () => callbacks.onPracticeMission?.());
 
   bindClick(pauseResumeBtn, () => callbacks.onResume?.());
   bindClick(pauseRestartBtn, () => callbacks.onRestart?.());

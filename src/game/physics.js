@@ -572,13 +572,13 @@ export function computeTrajectoryPreview(ship, worldBodies = [], steps = 28, ste
   let vx = ship.vx;
   let vz = ship.vz;
 
-  // If nearly stationary, project a short heading vector so the player still sees facing direction
-  if (Math.hypot(vx, vz) < 1.5) {
+  const isBraking = Boolean(options.braking ?? ship.braking);
+  // The heading fallback only belongs to the coasting guide.
+  if (!isBraking && Math.hypot(vx, vz) < 1.5) {
     vx = Math.cos(ship.angle) * 12;
     vz = Math.sin(ship.angle) * 12;
   }
 
-  const isBraking = Boolean(options.braking ?? ship.braking);
   const refVx = options.brakeRelativeTo?.vx ?? 0;
   const refVz = options.brakeRelativeTo?.vz ?? 0;
   const baseDrag = SHIP_CONFIG.linearDrag * (Number.isFinite(options.linearDragScale) ? options.linearDragScale : 1);

@@ -282,7 +282,17 @@ async function checkSideMissions(browser, pageErrors) {
 
     await saveShot(page, '22_ex_starmap.png');
 
-    for (const id of [14, 15]) {
+    for (const id of [14, 15, 13]) {
+      if (id === 13) {
+        await page.evaluate(({ key, levels }) => {
+          const save = JSON.parse(localStorage.getItem(key));
+          for (const saveId of levels) save.levels[saveId] ??= { completed: true, stars: 1 };
+          localStorage.setItem(key, JSON.stringify(save));
+        }, { key: SAVE_KEY, levels: LEVELS.map((level) => level.saveId) });
+        await page.reload({ waitUntil: 'load' });
+        await page.clock.runFor(32);
+        await openSideMissions();
+      }
       assert.ok(await card(id).isEnabled(), `Stage ${id} unlocks from its main mission`);
       await card(id).focus();
       await page.keyboard.press('Enter');
@@ -317,6 +327,7 @@ async function checkSideMissions(browser, pageErrors) {
       }
       for (const key of held) await page.keyboard.up(key);
       assert.ok(await page.isVisible('#resultScreen'), `Browser flight reaches stage ${id} result`);
+      if (id === 13) assert.equal(await page.locator('#resultSplits li').count(), 2);
       const record = await page.evaluate(({ key, id }) => JSON.parse(localStorage.getItem(key)).levels[id],
         { key: SAVE_KEY, id: level.saveId });
       assert.equal(record?.completed, true, `Stage ${id} victory is saved`);
@@ -329,9 +340,9 @@ async function checkSideMissions(browser, pageErrors) {
     await page.reload({ waitUntil: 'load' });
     await page.clock.runFor(32);
     await openSideMissions();
-    assert.match(await page.locator('[data-chapter="ex"]').innerText(), /2\/3/);
-    for (const id of [14, 15]) assert.ok(await card(id).locator('.star-on').count() >= 1);
-    console.log('✓ Side missions 14 and 15: separate prerequisites, keyboard victories, stars and reload persistence');
+    assert.match(await page.locator('[data-chapter="ex"]').innerText(), /3\/3/);
+    for (const id of [13, 14, 15]) assert.ok(await card(id).locator('.star-on').count() >= 1);
+    console.log('✓ All 3 side missions: prerequisites, keyboard victories, splits and reload persistence');
   } finally {
     await context.close();
   }
@@ -549,6 +560,11 @@ async function run() {
     else if (!fs.existsSync(chromium.executablePath())) launchOpts.channel = 'chrome';
 
     browser = await chromium.launch(launchOpts);
+    if (process.argv.includes('--side-missions')) {
+      await checkSideMissions(browser, pageErrors);
+      assert.deepEqual(pageErrors, [], 'Side missions have no page errors');
+      return;
+    }
 
     // =========================================================================
     // 1. DESKTOP E2E (1280 x 800) — 12 Stages, 3 Chapters, 30 Codex Entries

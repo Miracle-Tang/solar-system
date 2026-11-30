@@ -134,7 +134,9 @@ export const HAZARD_MESH_BUILDERS = {
   slipstream(h, group) {
     const orbitR = h.orbitRadius || 19.4;
     const halfW = h.halfWidth || 3.4;
-    const bandGeo = new THREE.RingGeometry(orbitR - halfW * 0.55, orbitR + halfW * 0.55, 84);
+    const [start, end] = h.guideArc ?? [0, TAU];
+    const arcSpan = end - start;
+    const bandGeo = new THREE.RingGeometry(orbitR - halfW * 0.55, orbitR + halfW * 0.55, 84, 1, -end, arcSpan);
     bandGeo.rotateX(-Math.PI / 2);
     const bandMat = new THREE.MeshBasicMaterial({
       color: 0x67e8f9,
@@ -146,6 +148,21 @@ export const HAZARD_MESH_BUILDERS = {
     });
     group.add(new THREE.Mesh(bandGeo, bandMat));
 
+    const guideMat = new THREE.MeshBasicMaterial({
+      color: 0xaff3ff,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    for (const edge of [orbitR - halfW * 0.55, orbitR + halfW * 0.55]) {
+      const rail = new THREE.RingGeometry(edge - 0.10, edge + 0.10, 84, 1, -end, arcSpan);
+      rail.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(rail, guideMat);
+      mesh.position.y = 0.18;
+      group.add(mesh);
+    }
+
     const chevGeo = createFlatChevronGeo(1.25, -0.75, 1.1, -0.25);
     const chevMat = new THREE.MeshBasicMaterial({
       color: 0xffd288,
@@ -156,13 +173,13 @@ export const HAZARD_MESH_BUILDERS = {
       depthWrite: false,
     });
     const chevrons = [];
-    const count = 10;
+    const count = Math.ceil(10 * arcSpan / TAU);
     for (let i = 0; i < count; i++) {
       const m = new THREE.Mesh(chevGeo, chevMat);
       group.add(m);
-      chevrons.push({ mesh: m, baseAngle: (i / count) * TAU });
+      chevrons.push({ mesh: m, offset: (i + 0.5) / count * arcSpan });
     }
-    return { bandMat, chevMat, chevrons, orbitR };
+    return { bandMat, chevMat, guideMat, chevrons, orbitR, start, arcSpan };
   },
   wind(h, group) {
     const r = h.radius || 22;
@@ -278,19 +295,21 @@ export const HAZARD_MESH_SYNCERS = {
       flareRoot.visible = false;
     }
   },
-  slipstream(entry, h, elapsed, _dt, ship) {
-    const { chevrons, orbitR, bandMat, chevMat } = entry.refs;
+  slipstream(entry, h, elapsed, _dt, ship, sessionPhase) {
+    const { chevrons, orbitR, bandMat, chevMat, guideMat, start, arcSpan } = entry.refs;
+    const exiting = h.guideArc && sessionPhase > 0;
     const dir = h.direction >= 0 ? 1 : -1;
     for (const c of chevrons) {
-      const ang = c.baseAngle + elapsed * 0.48 * dir;
+      const ang = start + ((c.offset + elapsed * 0.48 * dir) % arcSpan + arcSpan) % arcSpan;
       c.mesh.position.set(Math.cos(ang) * orbitR, 0.24, Math.sin(ang) * orbitR);
       c.mesh.rotation.y = -ang + (dir > 0 ? -Math.PI / 2 : Math.PI / 2);
       const dx = h.x + c.mesh.position.x - (ship?.x ?? Infinity);
       const dz = h.z + c.mesh.position.z - (ship?.z ?? Infinity);
-      c.mesh.visible = dx * dx + dz * dz > 16;
+      c.mesh.visible = !exiting && dx * dx + dz * dz > 16;
     }
-    if (bandMat) bandMat.opacity = ship?.inSlipstream ? 0.28 : 0.13;
-    if (chevMat) chevMat.opacity = ship?.inSlipstream ? 0.85 : 0.45;
+    bandMat.opacity = exiting ? 0.08 : ship?.inSlipstream ? 0.27 : 0.15;
+    guideMat.opacity = exiting ? 0.15 : 0.60;
+    chevMat.opacity = ship?.inSlipstream ? 0.88 : 0.64;
   },
   wind(entry, h, elapsed) {
     const { streamGroup, ribbons, radius, chevMat } = entry.refs;
@@ -310,10 +329,10 @@ export const HAZARD_MESH_SYNCERS = {
   },
 };
 
-export function syncHazardMesh(entry, h, elapsed, dt, ship) {
+export function syncHazardMesh(entry, h, elapsed, dt, ship, sessionPhase) {
   const syncer = HAZARD_MESH_SYNCERS[h.type];
   if (syncer) {
-    syncer(entry, h, elapsed, dt, ship);
+    syncer(entry, h, elapsed, dt, ship, sessionPhase);
   } else if (entry.refs.rock) {
     entry.refs.rock.rotation.x += dt * 0.85;
     entry.refs.rock.rotation.y += dt * 1.15;

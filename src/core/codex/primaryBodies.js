@@ -374,7 +374,10 @@ export const PRIMARY_BODIES = [
     orbitKm: 5906380000,
     fun: '2006 年被「降级」为矮行星，但心形冰原让它始终最受欢迎。',
     hist: '新视野号飞行 9 年半、跨越 48 亿公里，2015 年为心形冰原拍下第一张清晰定妆照。',
-    sources: [PLANET_SOURCE],
+    sources: [
+      PLANET_SOURCE,
+      ['NASA · 新视野号拍摄的心形冰原', 'https://science.nasa.gov/photojournal/frozen-plains-in-the-heart-of-plutos-heart/'],
+    ],
     checkedOn: null,
     unlockLevel: 11,
   },

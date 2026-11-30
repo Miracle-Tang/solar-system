@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TAU } from '../../core/math.js';
 import { RENDER_PALETTE } from '../constants.js';
 
-export function buildProbeMesh() {
+export function buildProbeMesh(probeId) {
   const group = new THREE.Group();
   const goldFoil = new THREE.MeshStandardMaterial({
     color: RENDER_PALETTE.gold,
@@ -28,25 +28,68 @@ export function buildProbeMesh() {
   });
 
   const craft = new THREE.Group();
-  const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 1.2, 8), goldFoil);
-  craft.add(bus);
+  if (probeId === 'apollo11') {
+    const descent = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.3, 0.72, 8), goldFoil);
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1, 1.4), dishMat);
+    cabin.position.y = 0.76;
+    craft.add(descent, cabin);
+    const legGeo = new THREE.CylinderGeometry(0.06, 0.08, 1.55, 7);
+    const padGeo = new THREE.CylinderGeometry(0.36, 0.4, 0.10, 8);
+    for (let i = 0; i < 4; i++) {
+      const support = new THREE.Group();
+      support.rotation.y = Math.PI / 4 + i * Math.PI / 2;
+      const leg = new THREE.Mesh(legGeo, goldFoil);
+      leg.position.set(1.42, -0.46, 0);
+      leg.rotation.z = 0.78;
+      const foot = new THREE.Mesh(padGeo, dishMat);
+      foot.position.set(1.99, -1.02, 0);
+      support.add(leg, foot);
+      craft.add(support);
+    }
+  } else if (probeId === 'voyager1' || probeId === 'voyager2') {
+    const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.96, 0.8, 10), goldFoil);
+    const dish = new THREE.Mesh(new THREE.SphereGeometry(1.9, 24, 12, 0, TAU, 0, Math.PI * 0.4), dishMat);
+    dish.position.y = 0.1;
+    dish.rotation.x = Math.PI;
+    const feed = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 1.2, 8), goldFoil);
+    feed.position.y = 1.05;
+    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.075, 3.5, 6), dishMat);
+    boom.rotation.z = Math.PI / 2;
+    boom.position.set(1.8, -0.15, 0.3);
+    craft.add(bus, dish, feed, boom);
+  } else if (probeId === 'parker') {
+    const bus = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.35, 1.25), goldFoil);
+    const shield = new THREE.Mesh(new THREE.CylinderGeometry(1.58, 1.58, 0.17, 6), dishMat);
+    shield.position.y = 1.12;
+    craft.add(bus, shield);
+    const panelGeo = new THREE.BoxGeometry(1.05, 0.08, 0.9);
+    for (const side of [-1, 1]) {
+      const panel = new THREE.Mesh(panelGeo, solarMat);
+      panel.position.set(side * 1.17, -0.35, 0);
+      panel.rotation.z = side * -0.18;
+      craft.add(panel);
+    }
+  } else {
+    const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 1.2, 8), goldFoil);
+    craft.add(bus);
 
-  const dish = new THREE.Mesh(new THREE.SphereGeometry(1.05, 16, 10, 0, TAU, 0, Math.PI * 0.42), dishMat);
-  dish.position.y = 0.85;
-  dish.rotation.x = Math.PI;
-  craft.add(dish);
+    const dish = new THREE.Mesh(new THREE.SphereGeometry(1.05, 16, 10, 0, TAU, 0, Math.PI * 0.42), dishMat);
+    dish.position.y = 0.85;
+    dish.rotation.x = Math.PI;
+    craft.add(dish);
 
-  const wingGeo = new THREE.BoxGeometry(3.2, 0.08, 0.85);
-  const leftWing = new THREE.Mesh(wingGeo, solarMat);
-  leftWing.position.set(-2.2, 0, 0);
-  const rightWing = new THREE.Mesh(wingGeo, solarMat);
-  rightWing.position.set(2.2, 0, 0);
-  craft.add(leftWing, rightWing);
+    const wingGeo = new THREE.BoxGeometry(3.2, 0.08, 0.85);
+    const leftWing = new THREE.Mesh(wingGeo, solarMat);
+    leftWing.position.set(-2.2, 0, 0);
+    const rightWing = new THREE.Mesh(wingGeo, solarMat);
+    rightWing.position.set(2.2, 0, 0);
+    craft.add(leftWing, rightWing);
 
-  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.8, 6), goldFoil);
-  boom.rotation.z = Math.PI / 3;
-  boom.position.set(0.8, -0.8, 0);
-  craft.add(boom);
+    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.8, 6), goldFoil);
+    boom.rotation.z = Math.PI / 3;
+    boom.position.set(0.8, -0.8, 0);
+    craft.add(boom);
+  }
 
   craft.scale.setScalar(0.72);
   craft.position.y = 1.25;

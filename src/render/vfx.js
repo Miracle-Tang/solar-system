@@ -221,7 +221,7 @@ export function createVfxSystem(scene) {
     );
   }
 
-  function update(dt = 0.016, { ship = null, shipMesh = null, cometPos = null, cameraPos = null, reducedMotion = false } = {}) {
+  function update(dt = 0.016, { ship = null, shipMesh = null, cometPos = null, cameraPos = null, reducedMotion = false, speedLinesEnabled = true } = {}) {
     const safeDt = clamp(dt, 0, 0.05);
     elapsed += safeDt;
 
@@ -271,7 +271,7 @@ export function createVfxSystem(scene) {
         );
       }
 
-      const warpFactor = !reducedMotion && isDash
+      const warpFactor = speedLinesEnabled && !reducedMotion && isDash
         ? clamp((ship.dashTimer || 0) > 0 ? 0.34 : 0.2, 0, 0.36)
         : 0;
       speedLineMat.opacity = clamp(
@@ -279,7 +279,7 @@ export function createVfxSystem(scene) {
         0,
         0.4
       );
-      speedLines.visible = speedLineMat.opacity > 0.02;
+      speedLines.visible = speedLinesEnabled && !reducedMotion && speedLineMat.opacity > 0.02;
       if (speedLines.visible) {
         const fx = ship.forwardX ?? Math.cos(ship.angle || 0);
         const fz = ship.forwardZ ?? Math.sin(ship.angle || 0);

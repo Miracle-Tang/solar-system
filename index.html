@@ -239,6 +239,7 @@
 
       <div class="briefing-actions">
         <button id="briefingBackBtn" type="button" class="btn btn-ghost">返回星图</button>
+        <button id="briefingPracticeBtn" type="button" class="btn btn-ghost" hidden>练习最终段</button>
         <button id="briefingLaunchBtn" type="button" class="btn btn-primary">
           <span>点火起航</span>
           <kbd class="kbd-inline">Space</kbd>
@@ -265,6 +266,11 @@
       </div>
       <div class="hud-progress-track" aria-hidden="true">
         <div class="hud-progress-fill" id="hudPhaseBar" style="transform: scaleX(0)"></div>
+      </div>
+      <div class="hud-route-options" id="hudRouteOptions" hidden></div>
+      <div class="hud-flight-guide" id="hudFlightGuide" hidden>
+        <span id="hudFlightInstruction"></span>
+        <span class="num" id="hudTargetDistance"></span>
       </div>
     </div>
 
@@ -353,11 +359,11 @@
 
         <div class="gauge-stats-row">
           <div class="mini-stat">
-            <span class="gauge-label">VEL</span>
-            <strong class="num" id="hudSpeedVal">0.0</strong>
+            <span class="gauge-label">航速</span>
+            <strong class="num" id="hudSpeedVal">0</strong>
           </div>
           <div class="mini-stat">
-            <span class="gauge-label">DUST</span>
+            <span class="gauge-label">星尘</span>
             <strong class="num" id="hudStardustVal">0/0</strong>
           </div>
           <div class="mini-stat" id="hudRelicPill" title="本关隐藏历史探测器信号">
@@ -369,9 +375,9 @@
     </div>
 
     <!-- Live Scan-Ready / Docking Prompt Pill -->
-    <div id="hudScanPrompt" class="hud-scan-prompt glass-panel" hidden aria-live="polite">
+    <div id="hudScanPrompt" class="hud-scan-prompt glass-panel" hidden>
       <span class="scan-pulse-ring" aria-hidden="true"></span>
-      <span id="hudScanPromptText">目标已进入扫描范围 · 按 <kbd>Space</kbd> 扫描</span>
+      <span id="hudScanPromptText" role="status">目标已进入扫描范围 · 按 <kbd>Space</kbd> 扫描</span>
       <span class="scan-dock-bar" id="hudDockBar" hidden aria-hidden="true">
         <span class="scan-dock-fill" id="hudDockFill" style="transform: scaleX(0)"></span>
       </span>
@@ -449,6 +455,8 @@
         <span class="result-star" data-star="3">★</span>
       </div>
       <p class="result-star-hint" id="resultStarHint"></p>
+      <p class="result-route" id="resultRoute" hidden></p>
+      <ul class="result-splits" id="resultSplits" aria-label="分段航时" hidden></ul>
 
       <div class="result-stats-grid">
         <div class="result-stat-cell">
@@ -574,6 +582,22 @@
             <span>关闭震屏、剧烈 FOV 拉伸与界面过渡位移</span>
           </div>
           <input type="checkbox" id="setReducedMotion" class="space-switch">
+        </label>
+
+        <label class="setting-row">
+          <div class="setting-info">
+            <strong>镜头震动</strong>
+            <span>碰撞和强力弹射时摇动镜头</span>
+          </div>
+          <input type="checkbox" id="setCameraShake" class="space-switch" checked>
+        </label>
+
+        <label class="setting-row">
+          <div class="setting-info">
+            <strong>曲速速度线</strong>
+            <span>冲刺和弹射时显示飞向屏幕边缘的线条</span>
+          </div>
+          <input type="checkbox" id="setSpeedLines" class="space-switch" checked>
         </label>
 
         <label class="setting-row">

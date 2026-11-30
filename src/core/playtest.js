@@ -22,7 +22,12 @@ export function createPlaytestRecorder() {
     });
     return {
       ...data, outcome, elapsedSec, frames,
-      ...(result ? { stars: result.stars, failureSource: result.failureSource ?? null } : {}),
+      ...(result ? {
+        stars: result.stars,
+        failureSource: result.failureSource ?? null,
+        selectedRoute: result.selectedRoute ?? null,
+        masteryEarned: result.mastery?.earned ?? null,
+      } : {}),
     };
   }
 

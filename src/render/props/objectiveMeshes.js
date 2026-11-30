@@ -333,6 +333,10 @@ function syncScanBeaconMesh(entry, obj, elapsed, dt, primaryTargetId) {
   ring2.rotation.y = -elapsed * 1.2;
   ring2.rotation.z = elapsed * 0.7;
   const primary = obj.id === primaryTargetId;
+  core.material.emissiveIntensity = primary ? 1.35 : 0.45;
+  core.scale.setScalar(primary ? 1 : 0.72);
+  ring1.material.opacity = primary ? 0.82 : 0.30;
+  ring2.visible = primary;
   rangeRing.scale.setScalar(obj.scanRadius / 4.65);
   rangeRing.visible = !obj.locked && primary;
   rangeMat.opacity = obj.inRange ? 0.56 : 0.16;

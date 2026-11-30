@@ -1,6 +1,7 @@
 export const STAGE_05_CERES_BELT = {
   id: 5,
   saveId: 'asteroid-belt',
+  flightRuleset: 4,
   code: '05',
   chapter: 2,
   chapterName: '气态巨星航道',
@@ -17,7 +18,7 @@ export const STAGE_05_CERES_BELT = {
   unlockBodyIds: ['ceres'],
   hiddenProbeId: 'dawn',
   briefing:
-    '深入主小行星带腹地巡礼矮行星谷神星（Ceres）：定位两座失联求救信标，沿奥卡托亮斑区外围回收核心数据盒，并在陨石雨中冲出突围跃迁门。',
+    '先定位两座失联信标，回收奥卡托亮斑区外围的数据盒，再从碎石带内侧或外缘突围。',
   tip: '遇到密集碎石阵时，善用 Shift 曲速冲刺可直接弹开路径上的漂流岩块；留意谷神星侧翼的黎明号离子信号！',
   spawn: {
     anchorBodyId: 'ceres',
@@ -69,8 +70,8 @@ export const STAGE_05_CERES_BELT = {
     },
     {
       id: 'l5b_p2',
-      title: '回收数据盒并突围',
-      subtitle: '拾取 2 个飘浮数据核心，随即全速冲过封锁区出口跃迁门',
+      title: '回收两只数据盒',
+      subtitle: '数据盒沿谷神星外缘漂浮，可按当前位置选择先收哪一个。',
       objectives: [
         {
           id: 'l5b_core1',
@@ -88,13 +89,31 @@ export const STAGE_05_CERES_BELT = {
           offset: { radial: 18, tangent: 5 },
           radius: 6,
         },
+      ],
+    },
+    {
+      id: 'l5b_departure',
+      title: '选一条路线离开碎石带',
+      subtitle: '近门适合冲刺穿过碎石，外缘门需要绕行。穿过任意一道门。',
+      requiredCount: 1,
+      objectives: [
         {
           id: 'l5b_exit',
           kind: 'gate',
-          label: '主带突围跃迁门',
+          label: '碎石带近门',
+          route: { label: '近门突围', cue: '路程短，需穿过漂移碎石' },
           anchorBodyId: 'ceres',
           offset: { radial: 22, tangent: 24 },
           radius: 8.5,
+        },
+        {
+          id: 'l5b_outer_exit',
+          kind: 'gate',
+          label: '碎石带外缘门',
+          route: { label: '外缘绕行', cue: '路程长，进场空间更宽' },
+          anchorBodyId: 'ceres',
+          offset: { radial: 40, tangent: -8 },
+          radius: 9,
         },
       ],
     },

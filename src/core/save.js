@@ -42,6 +42,8 @@ export const DEFAULT_SETTINGS = {
   quality: 'standard',
   qualitySelected: false,
   reducedMotion: false,
+  cameraShake: true,
+  speedLines: true,
   unlockAll: false,
   showGhost: true,
 };
@@ -87,10 +89,14 @@ function createEmptySave() {
 }
 
 function normalizeFlightRecord(value) {
+  const routeTimes = Object.fromEntries(Object.entries(value.routeTimes || {}).filter(([id, time]) =>
+    /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id) && Number.isFinite(time) && time >= 0
+  ));
   return {
     stars: Math.max(0, Math.min(3, Math.floor(Number(value.stars) || 0))),
     bestTimeSec: Number.isFinite(value.bestTimeSec) && value.bestTimeSec >= 0 ? value.bestTimeSec : null,
     bestScore: Number.isFinite(value.bestScore) ? Math.max(0, Math.floor(value.bestScore)) : 0,
+    ...(Object.keys(routeTimes).length ? { routeTimes } : {}),
   };
 }
 
@@ -144,6 +150,8 @@ function normalizeSave(raw, { legacy = false } = {}) {
       qualitySelected: s.qualitySelected === true,
       reducedMotion:
         typeof s.reducedMotion === 'boolean' ? s.reducedMotion : DEFAULT_SETTINGS.reducedMotion,
+      cameraShake: typeof s.cameraShake === 'boolean' ? s.cameraShake : DEFAULT_SETTINGS.cameraShake,
+      speedLines: typeof s.speedLines === 'boolean' ? s.speedLines : DEFAULT_SETTINGS.speedLines,
       unlockAll: typeof s.unlockAll === 'boolean' ? s.unlockAll : DEFAULT_SETTINGS.unlockAll,
       showGhost: typeof s.showGhost === 'boolean' ? s.showGhost : DEFAULT_SETTINGS.showGhost,
     };
@@ -289,7 +297,7 @@ export function unlockCodexIds(save, ids = []) {
 export function recordLevelResult(
   save,
   levelId,
-  { stars = 1, timeSec = 0, score = 0, unlockIds = [], levelOverride = null, ghostPoints = null } = {}
+  { stars = 1, timeSec = 0, score = 0, unlockIds = [], levelOverride = null, ghostPoints = null, routeId = null } = {}
 ) {
   if (!save.levels || typeof save.levels !== 'object') save.levels = {};
   const level = levelOverride || getLevelById(levelId);
@@ -324,6 +332,11 @@ export function recordLevelResult(
           : Math.min(comparableTime, cleanTime),
     bestScore: Math.max(comparableScore, cleanScore),
   };
+  const routeTimes = isFirstUnderRules ? {} : { ...prev.routeTimes };
+  if (cleanTime !== null && level.phases.some((phase) => phase.objectives.some((obj) => obj.route && obj.id === routeId))) {
+    routeTimes[routeId] = Math.min(routeTimes[routeId] ?? Infinity, cleanTime);
+  }
+  if (Object.keys(routeTimes).length) updatedRecord.routeTimes = routeTimes;
   if (isFirstUnderRules) {
     updatedRecord.earlierRulesets = {
       ...prev.earlierRulesets,

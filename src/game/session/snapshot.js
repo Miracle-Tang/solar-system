@@ -1,5 +1,6 @@
+import { getBoostApproach } from './objectives.js';
 import { clamp } from '../../core/math.js';
-import { RADAR_MAX_RANGE, STARDUST_CONFIG } from '../constants.js';
+import { BOOST_CONFIG, DOCK_CONFIG, RADAR_MAX_RANGE, STARDUST_CONFIG, getMasteryRule } from '../constants.js';
 
 export function buildHudSnapshot(ctx) {
   const {
@@ -29,9 +30,11 @@ export function buildHudSnapshot(ctx) {
 
   let phaseProgressText = '';
   let phaseProgress01 = 0;
+  let remainingStardust = null;
   if (objectives.length === 1 && objectives[0].kind === 'collect_stardust') {
     const target = objectives[0].targetCount || stardustTotal;
     const clamped = Math.min(stardustCollected, target);
+    remainingStardust = target - clamped;
     phaseProgressText = `${objectives[0].label} ${clamped}/${target}`;
     phaseProgress01 = clamp(clamped / Math.max(1, target), 0, 1);
   } else if (objectives.length === 1 && objectives[0].kind === 'dock') {
@@ -91,6 +94,8 @@ export function buildHudSnapshot(ctx) {
         type: obj.kind,
         label: obj.label,
         optional: Boolean(obj.optional),
+        route: obj.route,
+        showWorldLabel: obj.showWorldLabel,
         x: obj.x,
         y: obj.y ?? planeY,
         z: obj.z,
@@ -183,7 +188,8 @@ export function buildHudSnapshot(ctx) {
     }
   }
   const previousPrimary = activeTargets.find((target) => target.id === ctx.primaryTargetId && !target.locked && !target.optional);
-  if (previousPrimary && previousPrimary.dist <= bestPrimaryDist * 1.18 + 2) primary = previousPrimary;
+  const keepTutorialBeacon = level.flightTutorial && phaseIndex === 0;
+  if (previousPrimary && (keepTutorialBeacon || previousPrimary.dist <= bestPrimaryDist * 1.18 + 2)) primary = previousPrimary;
   ctx.primaryTargetId = primary?.id ?? null;
 
   const inRangeScanTarget = activeTargets.find((t) => t.kind === 'scan' && t.inRange && !t.locked) || null;
@@ -191,27 +197,63 @@ export function buildHudSnapshot(ctx) {
   const scanTargetKind = inRangeScanTarget ? 'objective' : probeInRange ? 'probe' : null;
   const scanHintVisible = Boolean(scanTargetKind);
   const scanTargetLabel = inRangeScanTarget?.label ?? (probeInRange ? probe.name || '历史信号' : null);
-  const activeDock = activeTargets.find((t) => t.kind === 'dock' && t.inRange && !t.locked) || null;
+  const activeDock = activeTargets.find((t) =>
+    t.kind === 'dock' && !t.locked && t.dist <= t.radius + DOCK_CONFIG.approachMargin
+  );
   const dockingTarget = activeDock
     ? {
         label: activeDock.label,
         progress: activeDock.progress,
         speedQualified: activeDock.speedQualified,
-        holdDuration: activeDock.holdDuration,
+        holdDuration: activeDock.holdDuration ?? DOCK_CONFIG.defaultHoldSec,
+        inRange: activeDock.inRange,
       }
     : null;
+
+  const masteryRule = getMasteryRule(level);
+  const approachingBoost = objectives.find((obj) =>
+    obj.kind === 'boost' && !obj.completed && !obj.locked && obj.dist <= obj.radius * BOOST_CONFIG.approachRadiusMultiplier
+  );
+  const boostApproach = approachingBoost ? getBoostApproach(ship, approachingBoost.exitHeading) : null;
+  const routeOptions = objectives.filter((obj) => obj.route && !obj.completed).map((obj) => obj.route);
+  const thermalMastery = masteryRule.id === 'cool-run' ? {
+    maxHeatReached: ctx.maxHeatReached,
+    shadowTimeSec: ctx.shadowTimeSec,
+  } : null;
+  const gateChainLimitSec = masteryRule.gateChainLimitSec;
+  const gateChainActive = objectives.some((obj) => obj.timedGateChain && !obj.completed);
+  const gateChain = gateChainLimitSec ? {
+    limitSec: gateChainLimitSec,
+    elapsedSec: ctx.gateChainStartedSec !== null && gateChainActive
+      ? elapsedSec - ctx.gateChainStartedSec
+      : ctx.gateChainSec,
+    active: gateChainActive,
+  } : null;
+  const minStardustRatio = masteryRule.minStardustRatio;
+  const ringMastery = minStardustRatio ? {
+    requiredStardust: Math.ceil(stardustTotal * minStardustRatio),
+    damageTaken: ctx.damageTaken,
+  } : null;
 
   const comboTimer01 = combo > 0 ? clamp(comboTimer / STARDUST_CONFIG.comboTimeoutSec, 0, 1) : 0;
 
   return {
     level,
     state,
+    isPractice: ctx.isPractice,
     phaseIndex,
     totalPhases: level.phases.length,
     phaseTitle: currentPhase.title,
     phaseSubtitle: currentPhase.subtitle,
     phaseProgressText,
     phaseProgress01,
+    remainingStardust,
+    ringMastery,
+    gateChain,
+    minFinalEnergy: masteryRule.minFinalEnergy,
+    thermalMastery,
+    boostApproach,
+    routeOptions,
     elapsedSec,
     recommendedTimeSec: level.recommendedTimeSec,
     score,

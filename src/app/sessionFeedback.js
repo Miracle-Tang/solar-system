@@ -89,10 +89,11 @@ export function createSessionFeedback({
         }
       }
     },
-    pickup(payload) {
+    pickup(payload, { currentLevel, session }) {
       sound.playPickup(payload.combo || 1);
       scene.emitVfx('pickup', payload);
       if (payload.kind === 'stardust') {
+        if (currentLevel?.flightTutorial && session.phaseIndex === 0) return;
         const now = performance.now();
         if (now - lastDustCalloutMs < 360) return;
         lastDustCalloutMs = now;
@@ -133,10 +134,13 @@ export function createSessionFeedback({
       }
     },
     boost(payload) {
-      sound.playSlingshot();
+      if (payload.precision) sound.playSlingshot();
+      else sound.playDash();
       scene.emitVfx('boost', payload);
-      spawnWorldCallout(payload.x, payload.z, '⚡ 超级加速!', 'gold');
-      hud.showToast(payload.precision ? '精准切入 · 助推路线达成' : '已进入助推航线');
+      spawnWorldCallout(payload.x, payload.z, payload.precision ? '精准弹射' : '标准弹射', 'gold');
+      hud.showToast(payload.precision ? '精准切入 · 精通条件达成'
+        : payload.approach === 'too-slow' ? '标准弹射 · 入环前再提速'
+        : '标准弹射 · 下次沿出口方向切入');
     },
     slingshot(payload) {
       sound.playSlingshot();
@@ -203,6 +207,15 @@ export function createSessionFeedback({
       scene.emitVfx('victory', { x: session.ship.x, z: session.ship.z });
       clearFlightInput();
 
+      if (session.isPractice) {
+        onVictoryResult(0);
+        syncAtmosphereForState();
+        hud.clearToast();
+        hud.setVisible(false);
+        menus.showResult({ ...payload, level: currentLevel, practice: true }, []);
+        return;
+      }
+
       const campaignWasComplete = LEVELS.every((level) => getLevelRecord(save, level)?.completed);
       const res = recordLevelResult(save, currentLevel.id, {
         stars: payload.stars,
@@ -211,6 +224,7 @@ export function createSessionFeedback({
         unlockIds: payload.unlockIds || [],
         levelOverride: currentLevel,
         ghostPoints: payload.ghostPoints || null,
+        routeId: payload.selectedRouteId,
       });
       for (const id of res.newlyUnlocked) newlyUnlockedInRun.add(id);
       writeSave(save);
@@ -229,7 +243,7 @@ export function createSessionFeedback({
         LEVELS.every((level) => getLevelRecord(save, level)?.completed);
       menus.showResult({ ...payload, level: currentLevel, campaignCompletedNow }, unlockedItems);
     },
-    failed(payload, { currentLevel, newlyUnlockedInRun }) {
+    failed(payload, { session, currentLevel, newlyUnlockedInRun }) {
       sound.setThrust(0);
       sound.playFail();
       clearFlightInput();
@@ -242,7 +256,7 @@ export function createSessionFeedback({
       syncAtmosphereForState();
       hud.clearToast();
       hud.setVisible(false);
-      menus.showResult({ ...payload, level: currentLevel }, unlockedItems);
+      menus.showResult({ ...payload, level: currentLevel, practice: session.isPractice }, unlockedItems);
     },
   };
 
@@ -250,7 +264,7 @@ export function createSessionFeedback({
     const ctx = getContext();
     const { session, currentLevel } = ctx;
     if (!session) return;
-    if (playtest.enabled && type === 'phase_start' && payload.phaseIndex === 0 && !session.isFreeRoam) {
+    if (!session.isPractice && playtest.enabled && type === 'phase_start' && payload.phaseIndex === 0 && !session.isFreeRoam) {
       playtest.start(currentLevel.id, performance.now(), {
         width: canvas.clientWidth,
         height: canvas.clientHeight,
@@ -258,7 +272,7 @@ export function createSessionFeedback({
         reducedMotion: reducedMotionEnabled(),
       });
     }
-    if (!session.isFreeRoam) {
+    if (!session.isFreeRoam && !session.isPractice) {
       playtest.event(type, payload, session);
     }
     HANDLERS[type]?.(payload, ctx);

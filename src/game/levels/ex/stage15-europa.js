@@ -35,11 +35,13 @@ export const STAGE_15_EUROPA = {
       subtitle: '金色助推环与外轨门二选一。高速精准切入助推环可达成精通。',
       requiredCount: 1,
       objectives: [{
-        id: 'l15_boost', kind: 'boost', label: '欧罗巴交会助推环', anchorBodyId: 'europa',
+        id: 'l15_boost', kind: 'boost', label: '欧罗巴交会助推环',
+        route: { label: '近轨助推', cue: '高速切入，挑战精通' }, anchorBodyId: 'europa',
         offset: { radial: 12, tangent: -14 }, radius: 6, boostSpeed: 43,
         precisionBoostSpeed: 52, boostDuration: 0.75, boostTowardObjectiveId: 'l15_survey',
       }, {
         id: 'l15_outer', kind: 'gate', label: '外轨进场门', anchorBodyId: 'europa',
+        route: { label: '外轨进场', cue: '平缓进场，顺路采样' },
         offset: { radial: 38, tangent: -28 }, radius: 7,
       }],
     },

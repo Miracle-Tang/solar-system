@@ -500,6 +500,21 @@ export function createShipMesh() {
   trajectoryLine.frustumCulled = false;
   trajectoryLine.visible = false;
 
+  const brakeMarker = new THREE.Mesh(
+    new THREE.RingGeometry(0.55, 0.82, 24).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xffdf9a, side: THREE.DoubleSide, depthWrite: false })
+  );
+  brakeMarker.visible = false;
+  trajectoryLine.add(brakeMarker);
+
+  const headingGeometry = new THREE.BufferGeometry();
+  headingGeometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    4.8, 0.3, -0.4, 5.5, 0.3, 0, 4.8, 0.3, 0.4,
+  ], 3));
+  const headingTick = new THREE.Line(headingGeometry, new THREE.LineBasicMaterial({ color: 0xb5f7ff }));
+  headingTick.visible = false;
+  root.add(headingTick);
+
   let elapsed = 0;
   let manualShieldFlash = 0;
   let smoothThrust = 0.25;
@@ -664,7 +679,8 @@ export function createShipMesh() {
     compassRoot.visible = compassOpacity > 0.02;
   }
 
-  function setTrajectory(points, visible = false, opacity = 0.68) {
+  function setTrajectory(points, visible = false, opacity = 0.68, braking = false) {
+    headingTick.visible = visible;
     if (!visible || !points || points.length < 2) {
       trajectoryLine.visible = false;
       return;
@@ -692,6 +708,11 @@ export function createShipMesh() {
     distAttr.needsUpdate = true;
     trajGeo.setDrawRange(0, count);
     trajMat.opacity = clamp(opacity, 0.08, 0.85);
+    brakeMarker.visible = braking;
+    if (braking) {
+      const end = points[count - 1];
+      brakeMarker.position.set(end.x, end.y + 0.2, end.z);
+    }
     trajectoryLine.visible = true;
   }
 
@@ -716,6 +737,7 @@ export function createShipMesh() {
     brakeCoreMat.opacity = 0;
     compassOpacity = 0;
     compassRoot.visible = false;
+    headingTick.visible = false;
     trajectoryLine.visible = false;
   }
 
@@ -735,6 +757,8 @@ export function createShipMesh() {
     rightRibbon.dispose();
     trajGeo.dispose();
     trajMat.dispose();
+    brakeMarker.geometry.dispose();
+    brakeMarker.material.dispose();
   }
 
   function setSkin(skinId = 'solaris') {

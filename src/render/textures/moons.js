@@ -114,21 +114,25 @@ export function generateEuropaTextures() {
       mixRGBTo(rgb, eurDark, eurLight, ice);
 
       let crack = 0;
+      let ridge = 0;
       for (let i = 0; i < planes.length; i++) {
         const p = planes[i];
         const dist = Math.abs(sx * p.x + sy * p.y + sz * p.z + warp);
         if (dist < p.width) {
-          crack = Math.max(crack, 1 - dist / p.width);
+          const centerDist = dist / p.width;
+          crack = Math.max(crack, 1 - centerDist);
+          ridge = Math.max(ridge, smoothstep(0.28, 0.55, centerDist) * (1 - smoothstep(0.55, 0.96, centerDist)));
         }
       }
 
-      mixRGBScalar(rgb, 146, 84, 56, crack * 0.85);
+      mixRGBScalar(rgb, 125, 78, 62, crack * 0.9);
+      mixRGBScalar(rgb, 246, 250, 251, ridge * 0.36);
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);
       img.data[idx + 2] = Math.round(rgb[2]);
       img.data[idx + 3] = 255;
 
-      const bv = Math.round(clamp(142 - crack * 62 + (ice - 0.5) * 20, 0, 255));
+      const bv = Math.round(clamp(142 - crack * 62 + ridge * 24 + (ice - 0.5) * 20, 0, 255));
       bImg.data[idx] = bv;
       bImg.data[idx + 1] = bv;
       bImg.data[idx + 2] = bv;

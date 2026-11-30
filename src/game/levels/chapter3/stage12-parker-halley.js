@@ -11,6 +11,7 @@ export const STAGE_12_PARKER_HALLEY = {
   focusBodyId: 'comet',
   accentColor: '#38bdf8',
   recommendedTimeSec: 90,
+  showPhaseSplits: true,
   startSimTimeSec: 368, // Halley's Comet sweeping right past perihelion near the Sun!
   noDamage: false,
   energyDrainPerSec: 0,
@@ -86,6 +87,7 @@ export const STAGE_12_PARKER_HALLEY = {
     },
     {
       id: 'l12c_p3',
+      practiceSpawn: { anchorBodyId: 'comet', offset: { radial: 15, tangent: -10 }, lookAtObjectiveId: 'l12c_boost' },
       title: '近日点弹弓脱离 · 返航跃迁',
       subtitle: '先过金色逃逸环，再顺着出射航线进入返航跃迁门。',
       objectives: [

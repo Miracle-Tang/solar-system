@@ -101,6 +101,26 @@
     gap: 6px;
   }
 
+  .hud-layer:has(.hud-flight-guide:not([hidden])) .hud-top-right {
+    top: 128px;
+  }
+
+  .hud-layer:has(.hud-route-options:not([hidden])) .hud-top-right {
+    top: 178px;
+  }
+
+  body:has(#hud:not([hidden]) .hud-flight-guide:not([hidden])) .phase-banner {
+    top: 184px;
+  }
+
+  body:has(#hud:not([hidden]) .hud-route-options:not([hidden])) .phase-banner {
+    top: 240px;
+  }
+
+  .hud-layer[data-lesson]:not([data-lesson=""]) .hud-top-right {
+    justify-content: end;
+  }
+
   .hud-telemetry {
     padding: 5px 9px;
     gap: 8px;

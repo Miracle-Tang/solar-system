@@ -187,7 +187,7 @@ export function createWorldOverlays({
     const vh = window.innerHeight;
     const isCompact = vw <= 740;
     const padX = isCompact ? 96 : 114;
-    const padTop = isCompact ? 136 : 86;
+    const padTop = isCompact ? (snapshot?.routeOptions?.length ? 232 : 136) : 86;
     const padBottom = isCompact ? 228 : 104;
     const cx = vw / 2;
     const cy = vh / 2;
@@ -209,7 +209,8 @@ export function createWorldOverlays({
       if (!c) continue;
       items.push({
         coords: c,
-        label: t.label || t.name || '目标',
+        label: t.route?.label || t.label || t.name || '目标',
+        showWorldLabel: Boolean(t.route || t.showWorldLabel),
         kind: t.kind || t.type || 'objective',
         primary: t.id === snapshot.activePrimaryTarget?.id,
       });
@@ -247,7 +248,7 @@ export function createWorldOverlays({
         proj.y >= 64 &&
         proj.y <= vh - 64;
 
-      if (inBounds) continue;
+      if (inBounds && !item.showWorldLabel) continue;
 
       const dx = proj.x - cx;
       const dy = proj.y - cy;
@@ -267,13 +268,14 @@ export function createWorldOverlays({
             : Infinity;
       const scale = Math.min(tx, ty);
 
-      let px = cx + ux * scale;
-      let py = cy + uy * scale;
+      const anchorOnTarget = inBounds && item.showWorldLabel;
+      let px = anchorOnTarget ? proj.x : cx + ux * scale;
+      let py = anchorOnTarget ? proj.y - 24 : cy + uy * scale;
 
       const node = ensurePointerNode(used);
       const worldDist = Math.hypot(item.coords.x - shipX, item.coords.z - shipZ);
       const distText = `${Math.round(worldDist)} 航距`;
-      const nextClass = `target-pointer kind-${item.kind}${item.primary ? ' is-primary' : ''}`;
+      const nextClass = `target-pointer kind-${item.kind}${item.primary ? ' is-primary' : ''}${anchorOnTarget ? ' on-world-target' : ''}`;
 
       if (node.el.hidden) node.el.hidden = false;
       if (node.lastClass !== nextClass) {

@@ -68,6 +68,7 @@ function createUnsupportedFallback() {
     resetFrameBudget() {},
     setQuality() {},
     setReducedMotion() {},
+    setMotionEffects() {},
     setCameraMode() {},
     setShipSkin() {},
     orbitPhoto() {},
@@ -118,7 +119,7 @@ export function projectViewPoint(point, camera, width, height) {
  * dynamic camera modes ('title' | 'briefing' | 'chase' | 'tactical'),
  * 3D solar system sync, gameplay session props, spacecraft & VFX, and strict M4 thermal hygiene.
  */
-export function createSceneManager(canvas, { quality = 'standard', reducedMotion = false } = {}) {
+export function createSceneManager(canvas, { quality = 'standard', reducedMotion = false, motionEffects = {} } = {}) {
   if (!canvas) {
     return createUnsupportedFallback();
   }
@@ -137,6 +138,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
 
   let currentQuality = quality === 'standard' ? 'standard' : 'high';
   let isReducedMotion = Boolean(reducedMotion);
+  let cameraShakeEnabled = motionEffects.cameraShake !== false;
+  let speedLinesEnabled = motionEffects.speedLines !== false;
   let width = Math.max(1, canvas.clientWidth || window.innerWidth || 1280);
   let height = Math.max(1, canvas.clientHeight || window.innerHeight || 800);
   const frameBudget = createFrameBudget();
@@ -413,6 +416,11 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     }
   }
 
+  function setMotionEffects({ cameraShake, speedLines }) {
+    cameraShakeEnabled = cameraShake !== false;
+    speedLinesEnabled = speedLines !== false;
+  }
+
   function ensureFocusClusterTextures(bodyId) {
     if (!bodyId) return;
     if (bodyId === 'titan' || bodyId === 'enceladus') {
@@ -600,7 +608,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       null,
       lastGravityInfo,
       isReducedMotion,
-      currentQuality === 'standard'
+      currentQuality === 'standard',
+      { orbitOpacityScale: cameraMode === 'photo' ? 0 : 1 }
     );
   }
 
@@ -627,6 +636,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     }
 
     const inBriefing = session.state === 'briefing';
+    const inPhoto = cameraMode === 'photo';
     const rState = session.getRenderState ? session.getRenderState(alpha) : {
       ship: session.ship,
       simTimeSec: session.simTimeSec,
@@ -649,7 +659,12 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       lastGravityInfo,
       isReducedMotion,
       performanceMode,
-      { ship: session.freeRoamOrbitOnly ? null : ship, deferBackgroundTextures }
+      {
+        ship: session.freeRoamOrbitOnly ? null : ship,
+        deferBackgroundTextures,
+        flightFocus: !inPhoto && session.state === 'playing' && !session.isFreeRoam,
+        orbitOpacityScale: inPhoto ? 0 : session.state === 'playing' && !session.isFreeRoam ? 0.3 : 1,
+      }
     );
 
     // Sync spacecraft mesh, world-space compass chevron, ribbon trails & trajectory preview
@@ -665,13 +680,9 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       );
 
       const traj = session.trajectory;
-      const showTraj =
-        !session.freeRoamOrbitOnly &&
-        Array.isArray(traj) &&
-        traj.length >= 2 &&
-        ((ship.gravityStrength || 0) > 0.1 || ship.braking || (ship.boostTimer || 0) > 0);
+      const showTraj = !inPhoto && !session.freeRoamOrbitOnly && session.state === 'playing' && traj?.length >= 2;
       const trajOpacity = ship.braking ? 0.72 : clamp(0.28 + (ship.gravityStrength || 0) * 0.58, 0.28, 0.8);
-      shipMesh.setTrajectory(traj, showTraj, trajOpacity);
+      shipMesh.setTrajectory(traj, showTraj, trajOpacity, ship.braking);
     } else {
       shipMesh.group.visible = false;
       shipMesh.setCompassTarget(null, null, safeDt, isReducedMotion);
@@ -679,7 +690,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     }
 
     // Sync mission objectives, stardust, hidden probe & hazards
-    sessionProps.sync(inBriefing ? null : session, safeDt, vfx, isReducedMotion, primaryTarget?.id, ghostPoints, camera);
+    sessionProps.sync(inBriefing || inPhoto ? null : session, safeDt, vfx, isReducedMotion, primaryTarget?.id, ghostPoints, camera);
   }
 
   function emitVfx(type, payload = {}) {
@@ -772,7 +783,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       camera.updateProjectionMatrix();
     }
 
-    vfx.getShakeOffset(shakeVec, isReducedMotion);
+    vfx.getShakeOffset(shakeVec, isReducedMotion || !cameraShakeEnabled);
     camera.position.copy(camPos).add(shakeVec);
     camera.lookAt(camTarget);
     camera.updateMatrixWorld();
@@ -810,6 +821,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       cometPos,
       cameraPos: camera.position,
       reducedMotion: isReducedMotion,
+      speedLinesEnabled,
     });
 
     updateCamera(clamp(cameraDt, 0, 0.05));
@@ -888,6 +900,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     resetFrameBudget: frameBudget.resetSamples,
     setQuality,
     setReducedMotion,
+    setMotionEffects,
     setCameraMode,
     setShipSkin: (skinId) => shipMesh.setSkin(skinId),
     resetShipEffects: () => shipMesh.resetEffects(),
