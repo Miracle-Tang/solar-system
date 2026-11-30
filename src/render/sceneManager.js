@@ -609,7 +609,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       lastGravityInfo,
       isReducedMotion,
       currentQuality === 'standard',
-      { orbitOpacityScale: cameraMode === 'photo' ? 0 : 1 }
+      { orbitOpacityScale: cameraMode === 'photo' ? 0 : 1, showGravityGuides: cameraMode !== 'photo' }
     );
   }
 
@@ -663,6 +663,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
         ship: session.freeRoamOrbitOnly ? null : ship,
         deferBackgroundTextures,
         flightFocus: !inPhoto && session.state === 'playing' && !session.isFreeRoam,
+        showGravityGuides: !inPhoto,
         orbitOpacityScale: inPhoto ? 0 : session.state === 'playing' && !session.isFreeRoam ? 0.3 : 1,
       }
     );
@@ -679,6 +680,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
         isReducedMotion
       );
 
+      if (inPhoto) shipMesh.compassRoot.visible = false;
       const traj = session.trajectory;
       const showTraj = !inPhoto && !session.freeRoamOrbitOnly && session.state === 'playing' && traj?.length >= 2;
       const trajOpacity = ship.braking ? 0.72 : clamp(0.28 + (ship.gravityStrength || 0) * 0.58, 0.28, 0.8);

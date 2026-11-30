@@ -554,7 +554,7 @@ export function createSolarSystem(scene) {
     gravityInfo = null,
     reducedMotion = false,
     performanceMode = false,
-    { ship = null, deferBackgroundTextures = false, orbitOpacityScale = 1, flightFocus = false } = {}
+    { ship = null, deferBackgroundTextures = false, orbitOpacityScale = 1, flightFocus = false, showGravityGuides = true } = {}
   ) {
     const jumped = lastSimTime === null || Math.abs(simTimeSec - lastSimTime) > 1.5;
     lastSimTime = simTimeSec;
@@ -649,7 +649,7 @@ export function createSolarSystem(scene) {
         const targetOpacity = isNearest ? clamp((gravityInfo.strength || 0) * 0.85, 0, 0.78) : 0;
         entry.gravityRings.currentOpacity = damp(entry.gravityRings.currentOpacity, targetOpacity, 6.5, dt);
         const cur = entry.gravityRings.currentOpacity;
-        entry.gravityRings.group.visible = cur > 0.015;
+        entry.gravityRings.group.visible = showGravityGuides && cur > 0.015;
         if (entry.gravityRings.group.visible) {
           entry.gravityRings.group.rotation.y += dt * 0.22;
           for (const r of entry.gravityRings.rings) {
