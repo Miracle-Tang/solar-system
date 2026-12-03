@@ -254,6 +254,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
 
   // ---------------- Core 3D Subsystems ----------------
   const solarSystem = createSolarSystem(scene);
+  solarSystem.setPerformanceMode(currentQuality === 'standard');
   const sessionProps = createSessionPropsManager(scene);
   const shipMesh = createShipMesh();
   shipMesh.group.visible = false;

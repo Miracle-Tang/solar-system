@@ -43,6 +43,7 @@ export function createCodexAndModals(callbacks = {}) {
       hangar.open(save);
     },
     updateHangar: hangar.render,
+    refreshSettings: settings.sync,
     closeAll,
     updateCodex: codex.update,
     isOpen() {

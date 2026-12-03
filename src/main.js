@@ -177,12 +177,14 @@ function initApp() {
       save = writeSave(imported);
       sound.setEnabled(save.settings.sound);
       sound.setVolume(save.settings.volume);
+      document.body.classList.toggle('performance-mode', save.settings.quality === 'standard');
       scene.setQuality(save.settings.quality);
       scene.setShipSkin(save.hangar?.skin || 'solaris');
       syncReducedMotion();
       menus.updateSave(save);
       modals.updateCodex(save.unlockedCodex);
       modals.updateHangar(save);
+      modals.refreshSettings?.(save.settings, playtest.enabled);
       hud.showToast('航行存档已成功导入');
       return true;
     },

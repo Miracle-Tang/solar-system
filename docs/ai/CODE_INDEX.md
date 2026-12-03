@@ -80,13 +80,13 @@
 | `src/game/session/objectives.js` | 353 | `findWarningHazard`, `stepStardustCollection`, `getBoostApproach`, `OBJECTIVE_STEP_HANDLERS`, `stepObjectives`, `performScanPulse` |
 | `src/game/session/offsets.js` | 127 | `computeWorldBodies`, `updateWorldBodiesInPlace`, `getRadialTangentBasis`, `resolveOffset` |
 | `src/game/session/snapshot.js` | 298 | `buildHudSnapshot` |
-| `src/main.js` | 743 | _(entry/side-effect)_ |
+| `src/main.js` | 745 | _(entry/side-effect)_ |
 | `src/render/constants.js` | 88 | `RENDER_PALETTE`, `LANDMARK_LON`, `RING_BOUNDS`, `disposeObject3D`, `createIrregularRockGeometry` |
 | `src/render/props/hazardMeshes.js` | 341 | `HAZARD_MESH_BUILDERS`, `buildHazardMesh`, `HAZARD_MESH_SYNCERS`, `syncHazardMesh` |
 | `src/render/props/markerOcclusion.js` | 139 | `findClearMarker`, `getMarkerRadius`, `placeMissionMarker` |
 | `src/render/props/objectiveMeshes.js` | 381 | `OBJECTIVE_MESH_BUILDERS`, `buildObjectiveMesh`, `OBJECTIVE_MESH_SYNCERS`, `syncObjectiveMesh` |
 | `src/render/props/probeMesh.js` | 156 | `buildProbeMesh`, `syncProbeMesh` |
-| `src/render/sceneManager.js` | 923 | `createFrameBudget`, `getWallpaperFrame`, `projectViewPoint`, `createSceneManager` |
+| `src/render/sceneManager.js` | 924 | `createFrameBudget`, `getWallpaperFrame`, `projectViewPoint`, `createSceneManager` |
 | `src/render/sessionProps.js` | 330 | `createSessionPropsManager`, `findClearMarker`, `createIrregularRockGeometry` |
 | `src/render/shaders/common.js` | 66 | `SIMPLEX_3D_GLSL`, `COLORSPACE_FOOTER_GLSL` |
 | `src/render/shaders/effects.js` | 375 | `createTitanHazeMaterial`, `createShadowCorridorMaterial`, `createCometTailMaterial`, `createHologramBeamMaterial`, `createThrusterFlameMaterial`, `createPulseRingMaterial`, `createShieldMaterial` |
@@ -109,11 +109,11 @@
 | `src/render/vfx/bursts.js` | 185 | `VFX_EMITTERS` |
 | `src/render/vfx/cometTail.js` | 288 | `createCometTailVfx` |
 | `src/render/vfx.js` | 457 | `createVfxSystem` |
-| `src/ui/codexModal.js` | 53 | `createCodexAndModals` |
+| `src/ui/codexModal.js` | 54 | `createCodexAndModals` |
 | `src/ui/dialogs/codexDialog.js` | 406 | `createCodexDialog` |
 | `src/ui/dialogs/dialogBase.js` | 89 | `safeOpenDialog`, `safeCloseDialog`, `closeTopLayer`, `wireDialogChrome` |
 | `src/ui/dialogs/hangarDialog.js` | 98 | `createHangarDialog` |
-| `src/ui/dialogs/settingsDialog.js` | 165 | `createSettingsDialog` |
+| `src/ui/dialogs/settingsDialog.js` | 167 | `createSettingsDialog` |
 | `src/ui/hud/miniRadar.js` | 213 | `createMiniRadar` |
 | `src/ui/hud/notifications.js` | 180 | `createHudNotifications` |
 | `src/ui/hud/worldOverlays.js` | 341 | `createWorldOverlays` |

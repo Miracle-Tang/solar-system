@@ -130,9 +130,7 @@ export function createSettingsDialog(settingsDialog, callbacks = {}) {
     callbacks.onResetSave?.();
   });
 
-  function open(settings = {}, playtestEnabled = false) {
-    clearResetConfirm();
-
+  function sync(settings = {}, playtestEnabled = false) {
     const soundOn = settings.sound !== false;
     if (setSound) setSound.checked = soundOn;
     const volPct = Math.round((Number.isFinite(settings.volume) ? settings.volume : 0.7) * 100);
@@ -156,9 +154,13 @@ export function createSettingsDialog(settingsDialog, callbacks = {}) {
     if (setShowGhost) setShowGhost.checked = settings.showGhost !== false;
     if (setPlaytest) setPlaytest.checked = playtestEnabled;
     if (playtestExportStatus) playtestExportStatus.textContent = '数据保存在当前页面内。';
+  }
 
+  function open(settings = {}, playtestEnabled = false) {
+    clearResetConfirm();
+    sync(settings, playtestEnabled);
     safeOpenDialog(settingsDialog);
   }
 
-  return { open, clearResetConfirm };
+  return { open, sync, clearResetConfirm };
 }
