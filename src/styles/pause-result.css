@@ -45,6 +45,57 @@
   gap: 9px;
 }
 
+.pause-card {
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(170, 200, 255, 0.28) transparent;
+}
+
+.pause-main-actions {
+  grid-template-columns: 1.2fr 1fr;
+}
+
+@media (orientation: landscape) and (max-height: 490px) {
+  #pauseScreen {
+    padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  }
+
+  .pause-card {
+    max-width: 570px;
+    max-height: calc(100dvh - 16px);
+    padding: 14px 18px;
+  }
+
+  .pause-card .modal-sub {
+    margin-bottom: 10px;
+  }
+
+  .pause-card .modal-stack-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .pause-card :is(.pause-main-actions, .modal-dual-row:last-child) {
+    grid-column: 1 / -1;
+  }
+
+  .pause-card .modal-dual-row {
+    gap: 7px;
+  }
+
+  .pause-card .btn {
+    min-height: 44px;
+    padding: 6px 9px;
+    font-size: 12px;
+    white-space: normal;
+  }
+
+  #pausePhotoBtn kbd {
+    display: none;
+  }
+}
+
 /* Result Card */
 .result-card {
   max-width: 520px;

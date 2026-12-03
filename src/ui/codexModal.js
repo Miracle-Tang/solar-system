@@ -18,6 +18,7 @@ export function createCodexAndModals(callbacks = {}) {
     onClickSfx: () => callbacks.onClickSfx?.(),
     onClose: (dialog) => {
       if (dialog === settingsDialog) settings.clearResetConfirm();
+      if (dialog === hangarDialog) hangar.close();
     },
   });
 

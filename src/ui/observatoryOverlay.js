@@ -22,13 +22,14 @@ export function createObservatoryOverlay({
   const photoBtn = document.getElementById('obsPhotoBtn');
   const stripEl = document.getElementById('observatoryBodyStrip');
   const speedButtons = screenEl ? Array.from(screenEl.querySelectorAll('[data-obs-speed]')) : [];
+  const filterButtons = screenEl ? Array.from(screenEl.querySelectorAll('[data-obs-filter]')) : [];
+  const bodyChips = [];
 
   if (stripEl && !stripEl.childElementCount) {
     for (const body of BODIES) {
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'obs-body-chip';
-      chip.setAttribute('role', 'listitem');
       chip.setAttribute('aria-pressed', 'false');
       chip.dataset.bodyId = body.id;
       chip.textContent = body.name;
@@ -36,8 +37,28 @@ export function createObservatoryOverlay({
         onClickSound?.();
         onSelectBody?.(body.id);
       });
-      stripEl.appendChild(chip);
+      const item = document.createElement('span');
+      item.setAttribute('role', 'listitem');
+      item.appendChild(chip);
+      stripEl.appendChild(item);
+      bodyChips.push({ body, chip, item });
     }
+  }
+
+  for (const button of filterButtons) {
+    button.addEventListener('click', () => {
+      onClickSound?.();
+      const filter = button.dataset.obsFilter;
+      for (const candidate of filterButtons) {
+        const active = candidate === button;
+        candidate.classList.toggle('active', active);
+        candidate.setAttribute('aria-pressed', String(active));
+      }
+      for (const { body, item } of bodyChips) {
+        item.hidden = filter !== 'all' && (body.parentId ? 'moon' : 'primary') !== filter;
+      }
+      stripEl.scrollLeft = 0;
+    });
   }
 
   speedButtons.forEach((btn) => {
@@ -72,11 +93,11 @@ export function createObservatoryOverlay({
       if (freePilot) parts.push('WASD 飞行 · S 制动 · Shift 曲速 · Space 扫描');
       bodyMetaEl.textContent = parts.filter(Boolean).join(' · ');
     }
-    stripEl?.querySelectorAll('.obs-body-chip').forEach((chip) => {
-      const active = chip.dataset.bodyId === bodyId;
+    for (const { body: candidate, chip } of bodyChips) {
+      const active = candidate.id === bodyId;
       chip.classList.toggle('active', active);
       chip.setAttribute('aria-pressed', String(active));
-    });
+    }
     if (pilotToggleBtn) {
       pilotToggleBtn.textContent = freePilot ? '切换：行星伴飞视角' : '切换：自由驾驶';
       pilotToggleBtn.setAttribute('aria-pressed', String(Boolean(freePilot)));

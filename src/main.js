@@ -12,6 +12,7 @@ import { createPlaytestRecorder } from './core/playtest.js';
 import { createSoundEngine } from './audio/soundEngine.js';
 import { CHAPTERS_BY_ID, LEVELS, getLevelById } from './game/levels.js';
 import { createGameSession } from './game/gameSession.js';
+import { createHangarPreview } from './render/hangarPreview.js';
 import { createSceneManager } from './render/sceneManager.js';
 import { createMenus } from './ui/menus.js';
 import { createHud } from './ui/hud.js';
@@ -134,7 +135,15 @@ function initApp() {
     hud.showToast(next ? '音效已开启' : '音效已静音');
   }
 
+  let hangarPreview;
   const modals = createCodexAndModals({
+    onHangarPreview(skinId, resetPose) {
+      hangarPreview ??= createHangarPreview(document.getElementById('hangarPreviewCanvas'));
+      return hangarPreview.show(skinId, resetPose);
+    },
+    onRotateHangarPreview: (yaw, pitch) => hangarPreview?.rotate(yaw, pitch),
+    onResetHangarPreview: () => hangarPreview?.reset(),
+    onHideHangarPreview: () => hangarPreview?.hide(),
     onTogglePlaytest(enabled) {
       playtest.setEnabled(enabled, session?.elapsedSec ?? 0);
     },
@@ -422,21 +431,16 @@ function initApp() {
   }
 
   function enterMap() {
+    const preferredLevel = (appState === 'briefing' || appState === 'paused')
+      ? currentLevel
+      : getNextUnfinishedLevel(save);
     modes.leaveSpecialModes();
     codexFocusedFromTitle = false;
     pausedByDialog = false;
     clearSession();
     appState = 'map';
     menus.updateSave(save);
-    menus.showScreen('map');
-    const defaultLevel = getNextUnfinishedLevel(save);
-    modes.setReturnFocus(defaultLevel.focusBodyId);
-    if (Number.isFinite(defaultLevel.startSimTimeSec)) {
-      titleSimTime = defaultLevel.startSimTimeSec;
-      scene.syncSolarSystem(titleSimTime, 0);
-    }
-    menus.syncShowcase(defaultLevel);
-    scene.setCameraMode('preview', defaultLevel.focusBodyId);
+    menus.enterMap(preferredLevel || getNextUnfinishedLevel(save));
     syncAtmosphereForState();
     startLoop();
   }
@@ -514,6 +518,7 @@ function initApp() {
     sound.setThrust(0);
     session.pause();
     appState = 'paused';
+    hud.setVisible(false);
     menus.showScreen('pause');
   }
 
@@ -730,6 +735,7 @@ function initApp() {
   window.addEventListener('beforeunload', () => {
     stopLoop();
     sound.dispose();
+    hangarPreview?.dispose();
     scene.dispose();
   });
 

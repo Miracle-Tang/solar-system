@@ -44,5 +44,6 @@
 | World Pointers & Callouts | `#targetPointers`, `#floatingCallouts` | `src/ui/hud/worldOverlays.js` |
 | Phase Banner & Toast | `#phaseBanner`, `#toast` | `src/ui/hud/notifications.js` |
 | Codex / Settings / Hangar / Help | `#codexDialog`, `#settingsDialog`, `#hangarDialog`, `#helpDialog` | `src/ui/codexModal.js`, `src/ui/dialogs/{dialogBase,codexDialog,settingsDialog,hangarDialog}.js` |
+| Hangar Ship Preview | `#hangarPreviewCanvas` | `src/ui/dialogs/hangarDialog.js`, `src/render/hangarPreview.js` via `src/main.js` |
 | Wallpaper Photo Mode | `#photoScreen`, `#photoFrame`, `#photoToolbar` | `src/ui/photoOverlay.js`, `src/app/modesController.js` |
 | Observatory Free Roam | `#observatoryScreen`, `#observatoryBodyStrip` | `src/ui/observatoryOverlay.js`, `src/app/modesController.js` |

@@ -18,16 +18,15 @@ export function createStarMapView(callbacks = {}) {
   const mapChapterTabs = document.getElementById('mapChapterTabs');
   const mapPreviewNote = document.getElementById('mapPreviewNote');
   const mapLevelGrid = document.getElementById('mapLevelGrid');
-  const mapShowcaseEyebrow = document.getElementById('mapShowcaseEyebrow');
   const mapShowcaseName = document.getElementById('mapShowcaseName');
   const mapShowcaseDesc = document.getElementById('mapShowcaseDesc');
 
-  let activeChapter = 'all';
+  let activeChapter = String(CHAPTERS[0].id);
+  let enteredFromTitle = false;
   let previewedLevelId = null;
   let previewTimer = null;
-  let lastHoverSfxLevelId = null;
-  let chapterTabButtons = [];
   let latestSave = { levels: {}, unlockedCodex: [], settings: { unlockAll: false } };
+  const chapterTabButtons = Array.from(mapChapterTabs?.querySelectorAll('[data-chapter]') || []);
 
   const clickSfx = () => callbacks.onClickSfx?.();
 
@@ -39,7 +38,6 @@ export function createStarMapView(callbacks = {}) {
     }
     const focusBody = BODIES_BY_ID.get(getFocusBodyId(level));
     if (focusBody) {
-      if (mapShowcaseEyebrow) mapShowcaseEyebrow.textContent = `${focusBody.en || 'ORBIT'} · LIVE 3D`;
       if (mapShowcaseName) mapShowcaseName.textContent = focusBody.name;
       if (mapShowcaseDesc) {
         mapShowcaseDesc.textContent = [focusBody.dist, focusBody.dia ? `直径 ${focusBody.dia}` : '']
@@ -49,72 +47,68 @@ export function createStarMapView(callbacks = {}) {
     }
   }
 
-  function triggerPreview(level, cardEl, playSfx = true) {
+  function showPreview(level, playSfx = false) {
+    clearTimeout(previewTimer);
+    previewTimer = null;
     if (!level) return;
-    if (playSfx && lastHoverSfxLevelId !== level.id) {
-      lastHoverSfxLevelId = level.id;
-      callbacks.onHoverSfx?.();
-    }
-
-    if (mapLevelGrid && cardEl) {
-      mapLevelGrid.querySelectorAll('.stage-card.is-previewing').forEach((el) => {
-        if (el !== cardEl) el.classList.remove('is-previewing');
-      });
-      cardEl.classList.add('is-previewing');
-    }
-
+    const changed = previewedLevelId !== level.id;
+    previewedLevelId = level.id;
+    mapLevelGrid?.querySelectorAll('.stage-card.is-previewing').forEach((el) => el.classList.remove('is-previewing'));
+    mapLevelGrid?.querySelector(`[data-level-id="${level.id}"]`)?.classList.add('is-previewing');
     syncShowcase(level);
+    if (!changed) return;
+    if (playSfx) callbacks.onHoverSfx?.();
+    callbacks.onPreviewLevel?.(level.id);
+  }
 
-    if (previewedLevelId === level.id) return;
-    if (previewTimer) clearTimeout(previewTimer);
-    previewTimer = setTimeout(() => {
-      previewTimer = null;
-      previewedLevelId = level.id;
-      callbacks.onPreviewLevel?.(level.id);
-    }, 65);
+  function queuePreview(level) {
+    clearTimeout(previewTimer);
+    previewTimer = level.id === previewedLevelId ? null : setTimeout(() => showPreview(level, true), 65);
+  }
+
+  function getVisibleLevels() {
+    if (activeChapter === 'ex') return EX_LEVELS;
+    if (activeChapter === 'all') return LEVELS;
+    return LEVELS.filter((level) => String(getLevelChapter(level, LEVELS.indexOf(level))) === activeChapter);
+  }
+
+  function getInitialPreview(preferred) {
+    const visible = getVisibleLevels();
+    if (visible.includes(preferred)) return preferred;
+    const available = mapLevelGrid?.querySelector('.stage-card:not(:disabled)');
+    return visible.find((level) => level.id === Number(available?.dataset.levelId)) || visible[0];
   }
 
   function syncChapterTabs() {
-    if (!mapChapterTabs) return;
-    const expectedChapters = ['all', ...CHAPTERS.map((c) => String(c.id)), 'ex'];
-    const existing = Array.from(mapChapterTabs.querySelectorAll('[data-chapter]'));
-    const matches =
-      existing.length === expectedChapters.length &&
-      existing.every((btn, i) => btn.dataset.chapter === expectedChapters[i]);
-    if (!matches) {
-      mapChapterTabs.innerHTML = '';
-      for (const key of expectedChapters) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `chapter-tab${key === activeChapter ? ' active' : ''}`;
-        btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', String(key === activeChapter));
-        btn.dataset.chapter = key;
-        mapChapterTabs.appendChild(btn);
-      }
-    }
-    chapterTabButtons = Array.from(mapChapterTabs.querySelectorAll('[data-chapter]'));
-    for (const btn of chapterTabButtons) {
-      if (btn.dataset.boundTab === '1') continue;
-      btn.dataset.boundTab = '1';
-      btn.addEventListener('click', () => {
-        clickSfx();
-        activeChapter = btn.dataset.chapter || 'all';
-        chapterTabButtons.forEach((b) => {
-          const isActive = b === btn;
-          b.classList.toggle('active', isActive);
-          b.setAttribute('aria-selected', String(isActive));
-        });
-        renderCards(latestSave);
-        if (activeChapter === 'ex') {
-          const card = mapLevelGrid?.querySelector('.stage-card:not(:disabled)');
-          if (card) triggerPreview(EX_LEVELS.find((level) => level.id === Number(card.dataset.levelId)), card, false);
-          else if (mapPreviewNote) mapPreviewNote.textContent = '完成主线任务后解锁支线';
-        }
-      });
+    for (const button of chapterTabButtons) {
+      const selected = button.dataset.chapter === activeChapter;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
     }
   }
+
+  for (const button of chapterTabButtons) {
+    button.addEventListener('click', () => {
+      clickSfx();
+      activeChapter = button.dataset.chapter;
+      syncChapterTabs();
+      renderCards(latestSave);
+      showPreview(getInitialPreview(getContinueLevel(latestSave).level));
+    });
+  }
   syncChapterTabs();
+
+  mapChapterTabs?.addEventListener('keydown', (e) => {
+    const index = chapterTabButtons.indexOf(e.target);
+    if (index < 0) return;
+    const count = chapterTabButtons.length;
+    const next = { ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    chapterTabButtons[next].focus();
+    chapterTabButtons[next].click();
+  });
 
   mapLevelGrid?.addEventListener('keydown', (e) => {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
@@ -156,12 +150,9 @@ export function createStarMapView(callbacks = {}) {
     const unlockedIds = new Set(save.unlockedCodex);
 
     const isExtra = activeChapter === 'ex';
-    const visibleLevels = isExtra ? EX_LEVELS : LEVELS;
-    visibleLevels.forEach((level, index) => {
+    getVisibleLevels().forEach((level, visibleIndex) => {
+      const index = isExtra ? visibleIndex : LEVELS.indexOf(level);
       const chapter = getLevelChapter(level, index);
-      if (!isExtra && activeChapter !== 'all' && String(chapter) !== activeChapter) {
-        return;
-      }
 
       const rec = getLevelRecord(save, level) || null;
       const prerequisites = getLevelPrerequisites(level);
@@ -213,6 +204,12 @@ export function createStarMapView(callbacks = {}) {
 
       const h3 = document.createElement('h3');
       h3.textContent = level.title || level.name || `星域 ${numStr}`;
+      if (isNext) {
+        const nextLabel = document.createElement('span');
+        nextLabel.className = 'stage-next-label';
+        nextLabel.textContent = '下一关';
+        h3.appendChild(nextLabel);
+      }
 
       const region = document.createElement('p');
       region.className = 'stage-card-region';
@@ -264,8 +261,10 @@ export function createStarMapView(callbacks = {}) {
           clickSfx();
           callbacks.onSelectLevel?.(level.id);
         });
-        card.addEventListener('pointerenter', () => triggerPreview(level, card, true));
-        card.addEventListener('focus', () => triggerPreview(level, card, true));
+        card.addEventListener('pointerenter', (event) => {
+          if (event.pointerType === 'mouse' && event.buttons === 0) queuePreview(level);
+        });
+        card.addEventListener('focus', () => showPreview(level, true));
       } else {
         const lockPill = document.createElement('span');
         lockPill.className = 'stage-lock-pill';
@@ -317,21 +316,35 @@ export function createStarMapView(callbacks = {}) {
       }
     }
 
+    const focusedId = document.activeElement?.closest('.stage-card')?.dataset.levelId;
     renderCards(save);
+    if (previewedLevelId !== null) {
+      mapLevelGrid?.querySelector(`[data-level-id="${previewedLevelId}"]`)?.classList.add('is-previewing');
+    }
+    if (focusedId) mapLevelGrid?.querySelector(`[data-level-id="${focusedId}"]`)?.focus({ preventScroll: true });
+  }
+
+  function enter(preferred) {
+    if (!enteredFromTitle) {
+      activeChapter = EX_LEVELS.includes(preferred) ? 'ex' : String(getLevelChapter(preferred, LEVELS.indexOf(preferred)));
+      enteredFromTitle = true;
+      syncChapterTabs();
+      renderCards(latestSave);
+    }
+    const level = getInitialPreview(preferred);
+    showPreview(level);
+    const card = mapLevelGrid?.querySelector(`[data-level-id="${level?.id}"]:not(:disabled)`);
+    if (card) card.focus({ preventScroll: true });
+    else chapterTabButtons.find((button) => button.dataset.chapter === activeChapter)?.focus({ preventScroll: true });
   }
 
   function onScreenChange(normalized) {
-    if (normalized !== 'map') {
-      if (previewTimer) {
-        clearTimeout(previewTimer);
-        previewTimer = null;
-      }
-      previewedLevelId = null;
-      lastHoverSfxLevelId = null;
-    } else if (mapPreviewNote && !mapPreviewNote.textContent?.startsWith('3D 预览')) {
-      mapPreviewNote.textContent = '悬停或方向键切换 · 实时 3D 星球预览';
-    }
+    if (normalized === 'map') return;
+    if (normalized === 'title') enteredFromTitle = false;
+    clearTimeout(previewTimer);
+    previewTimer = null;
+    previewedLevelId = null;
   }
 
-  return { syncShowcase, updateSave, onScreenChange };
+  return { enter, updateSave, onScreenChange };
 }

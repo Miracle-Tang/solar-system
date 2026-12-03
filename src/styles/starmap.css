@@ -18,7 +18,46 @@
 }
 
 .map-showcase-badge {
-  display: none;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: linear-gradient(100deg, rgba(14, 27, 52, 0.96), rgba(9, 16, 34, 0.94));
+}
+
+.map-showcase-info {
+  min-width: 0;
+}
+
+.map-showcase-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 9px;
+}
+
+.map-showcase-body h3,
+.map-showcase-body p {
+  margin: 0;
+}
+
+.map-showcase-body h3 {
+  color: var(--text-primary);
+  font-size: 15px;
+}
+
+.map-showcase-body p {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.map-stage-wrap .stage-card {
+  scroll-margin-block-start: 76px;
 }
 
 @media (min-width: 920px) {
@@ -47,31 +86,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .map-showcase-badge {
-    position: fixed;
-    right: clamp(18px, 3vw, 34px);
-    bottom: clamp(18px, 3vw, 34px);
-    width: min(300px, calc(100vw - 630px));
-    padding: 14px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    z-index: 2;
-  }
-
-  .map-showcase-badge h3 {
-    margin: 0;
-    font-size: 20px;
-    color: var(--text-primary);
-    letter-spacing: 0.02em;
-  }
-
-  .map-showcase-badge p {
-    margin: 0 0 6px;
-    font-size: 12px;
-    color: var(--text-secondary);
-    line-height: 1.45;
-  }
 }
 
 .map-header {
@@ -130,9 +144,16 @@
 }
 
 .map-preview-note {
+  margin: 0 0 3px;
   font-size: 11px;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
+  color: var(--cyan);
+}
+
+.stage-next-label {
+  display: inline-block;
+  margin-inline-start: 6px;
+  font-size: 10px;
+  color: var(--gold);
   white-space: nowrap;
 }
 
@@ -304,6 +325,7 @@
   font-weight: 700;
   letter-spacing: 0.12em;
   color: var(--stage-accent, var(--gold));
+  white-space: nowrap;
   padding: 3px 8px;
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.06);

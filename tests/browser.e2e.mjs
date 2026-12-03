@@ -419,6 +419,19 @@ async function checkLandscapeFlight(browser) {
     });
     assert.deepEqual(overlap, [], 'Landscape scan prompt must not cover instruments or touch controls');
     await saveShot(page, '20_mobile_landscape.png');
+    await page.keyboard.press('Escape');
+    await checkVisibleRectsInViewport(page, ['#pauseResumeBtn', '#pauseRestartBtn', '#pauseMapBtn', '#pauseTitleBtn'], 'landscape-pause');
+    assert.ok(!(await page.isVisible('#hud')), 'Paused flight hides its touch and flight instruments');
+    const pauseScroll = await page.locator('.pause-card').evaluate((card) => ({
+      x: card.scrollWidth - card.clientWidth, y: card.scrollHeight - card.clientHeight,
+    }));
+    assert.ok(pauseScroll.x <= 1 && pauseScroll.y <= 1, 'The landscape pause card fits without scrolling');
+    await page.locator('#pauseTitleBtn').focus();
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'pauseResumeBtn');
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'pauseTitleBtn');
+    await saveShot(page, 'round2_pause_landscape.png');
     console.log('✓ Mobile 844x390 landscape: scan prompt clears instruments and touch controls');
   } finally {
     await context.close();
@@ -609,8 +622,22 @@ async function run() {
         unlocked: cards.filter((c) => !c.disabled).length,
       };
     });
-    assert.equal(cardStats.total, 12, 'Star Map should render all 12 stages in "all" view');
+    assert.equal(cardStats.total, 4, 'Star Map defaults to the next mission’s chapter');
     assert.equal(cardStats.unlocked, 1, 'Only Stage 1 should be unlocked initially');
+    assert.equal(await page.locator('#mapChapterTabs [data-chapter="1"]').getAttribute('aria-selected'), 'true');
+    await page.locator('#mapChapterTabs [data-chapter="1"]').focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('#mapChapterTabs [data-chapter="2"]').getAttribute('aria-selected'), 'true');
+    assert.match(await page.locator('#mapPreviewNote').innerText(), /05/);
+
+    await page.click('#mapHangarBtn');
+    assert.ok(await page.isVisible('#hangarPreviewCanvas'));
+    const lockedCassini = page.locator('#hangarSkinGrid [data-skin-id="cassini"]');
+    await lockedCassini.click();
+    assert.match(await page.locator('#hangarPreviewName').innerText(), /CASSINI/);
+    assert.equal(await lockedCassini.getAttribute('aria-checked'), 'false');
+    assert.equal(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) || '{}').hangar?.skin ?? 'solaris', SAVE_KEY), 'solaris');
+    await page.click('#hangarDialog [data-close-dialog]');
 
     // Test Chapter 1, 2, 3 filters
     for (const ch of ['1', '2', '3']) {
@@ -621,6 +648,7 @@ async function run() {
     }
     await page.click('#mapChapterTabs [data-chapter="all"]');
     await page.waitForTimeout(200);
+    assert.equal(await page.locator('#mapLevelGrid .stage-card').count(), 12, 'The all-chapters view still includes all 12 main stages');
 
     // Hover Stage 01 to verify live 3D preview callback & status text
     await page.hover('#mapLevelGrid .stage-card[data-level-id="1"]');
@@ -781,6 +809,12 @@ async function run() {
     assert.equal(await page.locator('#hangarSkinGrid .hangar-card').count(), 4, 'Hangar shows 4 skins');
     assert.equal(await page.locator('#hangarModuleGrid .hangar-card').count(), 4, 'Hangar shows 4 modules');
     await page.click('#hangarSkinGrid .hangar-card[data-skin-id="cassini"]');
+    const preview = page.locator('#hangarPreviewCanvas');
+    const beforeRotation = await preview.screenshot();
+    await page.click('#hangarRotateRight');
+    assert.ok(!beforeRotation.equals(await preview.screenshot()), 'The preview can rotate on demand');
+    assert.equal(await page.locator('[data-skin-id="cassini"]').getAttribute('aria-checked'), 'true');
+    await saveShot(page, 'round2_hangar.png');
     await page.click('#hangarDialog [data-close-dialog]');
     await page.waitForTimeout(200);
 
@@ -886,6 +920,12 @@ async function run() {
     await page.waitForTimeout(450);
     assert.ok(await page.isVisible('#observatoryScreen'), 'Observatory should open');
     assert.equal(await page.locator('#observatoryBodyStrip .obs-body-chip').count(), 19, 'Observatory strip shows 19 bodies');
+    await page.click('[data-obs-filter="moon"]');
+    assert.equal(await page.locator('#observatoryBodyStrip .obs-body-chip:visible').count(), 7);
+    await page.click('#observatoryBodyStrip [data-body-id="europa"]');
+    assert.equal(await page.locator('#observatoryBodyStrip [data-body-id="europa"]').getAttribute('aria-pressed'), 'true');
+    await page.click('[data-obs-filter="primary"]');
+    assert.equal(await page.locator('#observatoryBodyStrip .obs-body-chip:visible').count(), 12);
     await page.click('#observatoryBodyStrip .obs-body-chip[data-body-id="ceres"]');
     await page.waitForTimeout(250);
     assert.ok((await page.textContent('#obsBodyTitle'))?.includes('谷神星'), 'Observatory switches to Ceres');
@@ -923,6 +963,17 @@ async function run() {
     await mobilePage.waitForTimeout(450);
     await checkNoHorizontalOverflow(mobilePage, 'mobile-starmap');
     await saveShot(mobilePage, '17_mobile_starmap.png');
+
+    await mobilePage.click('#mapHangarBtn');
+    const mobileHangar = await mobilePage.locator('.hangar-body').evaluate((body) => ({
+      previewBottom: body.querySelector('.hangar-preview').getBoundingClientRect().bottom,
+      optionsTop: body.querySelector('.hangar-options').getBoundingClientRect().top,
+      overflow: body.scrollWidth - body.clientWidth,
+    }));
+    assert.ok(mobileHangar.previewBottom <= mobileHangar.optionsTop, 'Mobile preview and loadout controls must not overlap');
+    assert.ok(mobileHangar.overflow <= 1, 'Mobile hangar must fit the width');
+    await saveShot(mobilePage, 'round2_hangar_mobile.png');
+    await mobilePage.click('#hangarDialog [data-close-dialog]');
 
     // Launch Stage 01 on mobile & check zero overlap across HUD, touch pad, and scan prompt
     await mobilePage.click('#mapLevelGrid .stage-card[data-level-id="1"]');

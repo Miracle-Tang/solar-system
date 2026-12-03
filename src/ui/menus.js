@@ -102,6 +102,16 @@ export function createMenus(callbacks = {}) {
   bindClick(resultRestartBtn, () => callbacks.onRestart?.());
   bindClick(resultNextBtn, () => callbacks.onNextLevel?.());
 
+  screens.pause?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    const buttons = screens.pause.querySelectorAll('button:not(:disabled):not([hidden])');
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (event.shiftKey ? event.target !== first : event.target !== last) return;
+    event.preventDefault();
+    (event.shiftKey ? last : first)?.focus();
+  });
+
   function showScreen(name) {
     const normalized =
       name === 'paused'
@@ -188,7 +198,10 @@ export function createMenus(callbacks = {}) {
   return {
     showScreen,
     updateSave,
-    syncShowcase: starMap.syncShowcase,
+    enterMap(preferred) {
+      showScreen('map');
+      starMap.enter(preferred);
+    },
     showBriefing,
     showResult,
     isOverlayOpen() {

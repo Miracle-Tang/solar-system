@@ -80,8 +80,9 @@
 | `src/game/session/objectives.js` | 365 | `getDockRelativeSpeed`, `findWarningHazard`, `stepStardustCollection`, `getBoostApproach`, `OBJECTIVE_STEP_HANDLERS`, `stepObjectives`, `performScanPulse` |
 | `src/game/session/offsets.js` | 127 | `computeWorldBodies`, `updateWorldBodiesInPlace`, `getRadialTangentBasis`, `resolveOffset` |
 | `src/game/session/snapshot.js` | 305 | `buildHudSnapshot` |
-| `src/main.js` | 745 | _(entry/side-effect)_ |
+| `src/main.js` | 751 | _(entry/side-effect)_ |
 | `src/render/constants.js` | 88 | `RENDER_PALETTE`, `LANDMARK_LON`, `RING_BOUNDS`, `disposeObject3D`, `createIrregularRockGeometry` |
+| `src/render/hangarPreview.js` | 92 | `createHangarPreview` |
 | `src/render/props/hazardMeshes.js` | 341 | `HAZARD_MESH_BUILDERS`, `buildHazardMesh`, `HAZARD_MESH_SYNCERS`, `syncHazardMesh` |
 | `src/render/props/markerOcclusion.js` | 139 | `findClearMarker`, `getMarkerRadius`, `placeMissionMarker` |
 | `src/render/props/objectiveMeshes.js` | 381 | `OBJECTIVE_MESH_BUILDERS`, `buildObjectiveMesh`, `OBJECTIVE_MESH_SYNCERS`, `syncObjectiveMesh` |
@@ -109,10 +110,10 @@
 | `src/render/vfx/bursts.js` | 185 | `VFX_EMITTERS` |
 | `src/render/vfx/cometTail.js` | 288 | `createCometTailVfx` |
 | `src/render/vfx.js` | 457 | `createVfxSystem` |
-| `src/ui/codexModal.js` | 54 | `createCodexAndModals` |
+| `src/ui/codexModal.js` | 55 | `createCodexAndModals` |
 | `src/ui/dialogs/codexDialog.js` | 406 | `createCodexDialog` |
 | `src/ui/dialogs/dialogBase.js` | 89 | `safeOpenDialog`, `safeCloseDialog`, `closeTopLayer`, `wireDialogChrome` |
-| `src/ui/dialogs/hangarDialog.js` | 98 | `createHangarDialog` |
+| `src/ui/dialogs/hangarDialog.js` | 158 | `createHangarDialog` |
 | `src/ui/dialogs/settingsDialog.js` | 167 | `createSettingsDialog` |
 | `src/ui/hud/miniRadar.js` | 213 | `createMiniRadar` |
 | `src/ui/hud/notifications.js` | 180 | `createHudNotifications` |
@@ -120,8 +121,8 @@
 | `src/ui/hud.js` | 696 | `createHud` |
 | `src/ui/menus/helpers.js` | 55 | `getBodyColors`, `renderDifficultyStars`, `getStageNumStr`, `getLevelChapter`, `getLevelRegion`, `getFocusBodyId`, `getLevelPrerequisites`, `getContinueLevel` |
 | `src/ui/menus/missionScreens.js` | 346 | `createMissionScreens` |
-| `src/ui/menus/starMap.js` | 338 | `createStarMapView` |
-| `src/ui/menus.js` | 199 | `createMenus` |
-| `src/ui/observatoryOverlay.js` | 97 | `createObservatoryOverlay` |
+| `src/ui/menus/starMap.js` | 351 | `createStarMapView` |
+| `src/ui/menus.js` | 212 | `createMenus` |
+| `src/ui/observatoryOverlay.js` | 118 | `createObservatoryOverlay` |
 | `src/ui/overlayTransition.js` | 36 | `setOverlayVisible` |
 | `src/ui/photoOverlay.js` | 216 | `createPhotoOverlay` |

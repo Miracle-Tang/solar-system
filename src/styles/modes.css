@@ -200,14 +200,29 @@ select.photo-chip {
   gap: 6px;
 }
 
+.observatory-browser {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  pointer-events: auto;
+}
+
+.obs-body-filters {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
 .observatory-strip {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  min-width: 0;
+  padding: 3px 0;
   overflow-x: auto;
   max-width: 100%;
-  pointer-events: auto;
 }
 
 .obs-body-chip {
@@ -232,17 +247,110 @@ select.photo-chip {
   border-color: rgba(255, 240, 204, 0.78);
 }
 
+@media (max-width: 680px) {
+  .observatory-browser {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .observatory-browser button {
+    min-height: 36px;
+  }
+}
+
 .hangar-dialog {
-  width: min(760px, calc(100vw - 28px));
+  width: min(1000px, calc(100vw - 28px));
   max-height: min(86vh, 720px);
 }
 
 .hangar-body {
   padding: 18px 22px 22px;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  align-items: start;
   gap: 18px;
+}
+
+.hangar-options {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hangar-preview {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  background: #0a1225;
+}
+
+.hangar-preview-stage {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.35;
+  min-height: 146px;
+  background:
+    radial-gradient(ellipse at 45% 42%, #293a54 0%, #14213a 46%, #0a1327 78%);
+}
+
+#hangarPreviewCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+#hangarPreviewCanvas:active {
+  cursor: grabbing;
+}
+
+#hangarPreviewFallback {
+  padding: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.hangar-preview-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.hangar-preview-caption strong {
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.hangar-preview-caption p {
+  margin: 3px 0 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.hangar-preview-controls {
+  display: flex;
+  gap: 4px;
+}
+
+.hangar-preview-controls .btn {
+  min-width: 36px;
+  min-height: 36px;
+  padding-inline: 8px;
 }
 
 .hangar-section {
@@ -251,10 +359,16 @@ select.photo-chip {
   gap: 10px;
 }
 
+.hangar-section h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
 .hangar-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
 }
 
 .hangar-card {
@@ -262,7 +376,7 @@ select.photo-chip {
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  padding: 12px;
+  padding: 10px;
   border-radius: 13px;
   border: 1px solid var(--border-subtle);
   background: rgba(14, 22, 48, 0.56);
@@ -288,6 +402,19 @@ select.photo-chip {
   cursor: not-allowed;
 }
 
+.hangar-card.is-locked[data-skin-id] {
+  opacity: 1;
+  cursor: pointer;
+}
+
+.hangar-card.is-locked[data-skin-id] .hangar-state {
+  color: var(--text-secondary);
+}
+
+.hangar-card.is-previewing:not(.is-equipped) {
+  border-color: var(--cyan);
+}
+
 .hangar-swatch {
   width: 34px;
   height: 10px;
@@ -311,6 +438,46 @@ select.photo-chip {
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--cyan);
+}
+
+@media (max-width: 680px) {
+  .hangar-dialog .dialog-header {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .hangar-dialog .dialog-header h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+
+  .hangar-header-right {
+    gap: 6px;
+  }
+
+  .hangar-stats-badge {
+    padding-inline: 6px;
+    font-size: 10px;
+  }
+
+  .hangar-body {
+    display: block;
+    padding: 12px;
+  }
+
+  .hangar-preview {
+    position: static;
+    margin-block-end: 12px;
+  }
+
+  .hangar-preview-stage {
+    aspect-ratio: 1.78;
+  }
+
+  .hangar-preview-controls .btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 /* ==========================================================================

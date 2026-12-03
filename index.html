@@ -166,14 +166,24 @@
 
       <div class="map-chapter-bar glass-panel">
         <div id="mapChapterTabs" class="map-chapter-tabs" role="tablist" aria-label="星域章节筛选">
-          <button type="button" class="chapter-tab active" role="tab" aria-selected="true" data-chapter="all">主线 12 关</button>
-          <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="1">I · 内太阳系 (01-04)</button>
+          <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="all">主线 12 关</button>
+          <button type="button" class="chapter-tab active" role="tab" aria-selected="true" data-chapter="1">I · 内太阳系 (01-04)</button>
           <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="2">II · 气态巨星 (05-08)</button>
           <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="3">III · 深空终章 (09-12)</button>
           <button type="button" class="chapter-tab" role="tab" aria-selected="false" data-chapter="ex">EX · 支线 (0/3)</button>
         </div>
-        <span class="map-preview-note" id="mapPreviewNote">悬停或方向键切换 · 实时 3D 星球预览</span>
       </div>
+
+      <aside id="mapStageShowcase" class="map-showcase-badge glass-panel" aria-label="当前聚焦天体遥测">
+        <div class="map-showcase-info">
+          <p class="map-preview-note" id="mapPreviewNote" role="status">3D 预览 · 地月启航</p>
+          <div class="map-showcase-body">
+            <h3 id="mapShowcaseName">地球</h3>
+            <p id="mapShowcaseDesc">1.00 AU · 直径 12,742 km</p>
+          </div>
+        </div>
+        <button id="mapPhotoBtn" type="button" class="btn btn-ghost btn-sm">📷 取景 <kbd class="kbd-inline">H</kbd></button>
+      </aside>
 
       <div class="map-stage-wrap">
         <div class="orbital-track-bg" aria-hidden="true"></div>
@@ -181,12 +191,6 @@
       </div>
     </div>
 
-    <aside id="mapStageShowcase" class="map-showcase-badge glass-panel" aria-label="当前聚焦天体遥测">
-      <div class="eyebrow" id="mapShowcaseEyebrow">LIVE 3D TELEMETRY</div>
-      <h3 id="mapShowcaseName">地球</h3>
-      <p id="mapShowcaseDesc">1.00 AU · 直径 12,742 km</p>
-      <button id="mapPhotoBtn" type="button" class="btn btn-ghost btn-sm">📷 壁纸取景 <kbd class="kbd-inline">H</kbd></button>
-    </aside>
   </section>
 
   <!-- =========================================================
@@ -421,12 +425,13 @@
        ========================================================= -->
   <section id="pauseScreen" class="overlay-screen screen-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
     <div class="glass-panel modal-card pause-card corner-ticks">
-      <div class="eyebrow">SIMULATION SUSPENDED</div>
       <h2 id="pauseTitle">航行已暂停</h2>
       <p class="modal-sub" id="pauseSubtitle">深空引擎与轨道时间已挂起</p>
       <div class="modal-stack-actions">
-        <button id="pauseResumeBtn" type="button" class="btn btn-primary">继续航行 <kbd class="kbd-inline">Esc</kbd></button>
-        <button id="pauseRestartBtn" type="button" class="btn btn-glass">重开本关 <kbd class="kbd-inline">R</kbd></button>
+        <div class="modal-dual-row pause-main-actions">
+          <button id="pauseResumeBtn" type="button" class="btn btn-primary">继续航行 <kbd class="kbd-inline">Esc</kbd></button>
+          <button id="pauseRestartBtn" type="button" class="btn btn-glass">重开本关 <kbd class="kbd-inline">R</kbd></button>
+        </div>
         <div class="modal-dual-row">
           <button id="pauseCodexBtn" type="button" class="btn btn-glass">✦ 深空档案</button>
           <button id="pauseSettingsBtn" type="button" class="btn btn-glass">⚙ 设置</button>
@@ -764,7 +769,14 @@
       </div>
     </header>
 
-    <div id="observatoryBodyStrip" class="observatory-strip glass-panel" role="list" aria-label="太阳系 19 大天体快速跃迁"></div>
+    <div class="observatory-browser glass-panel">
+      <div class="obs-body-filters" role="group" aria-label="选择天体类别">
+        <button type="button" class="photo-chip active" data-obs-filter="all" aria-pressed="true">全部</button>
+        <button type="button" class="photo-chip" data-obs-filter="primary" aria-pressed="false">主天体</button>
+        <button type="button" class="photo-chip" data-obs-filter="moon" aria-pressed="false">卫星</button>
+      </div>
+      <div id="observatoryBodyStrip" class="observatory-strip" role="list" aria-label="天体快速跃迁"></div>
+    </div>
   </section>
 
   <!-- =========================================================
@@ -774,8 +786,7 @@
     <div class="dialog-frame">
       <header class="dialog-header">
         <div>
-          <div class="eyebrow">SHIPYARD HANGAR · LIVERY &amp; MODULES</div>
-          <h2 id="hangarTitle">领航艇机库 · 涂装与改装</h2>
+          <h2 id="hangarTitle">领航艇机库</h2>
         </div>
         <div class="hangar-header-right">
           <span id="hangarStatsBadge" class="hangar-stats-badge num">★ 0 / 36 · ◆ 0 / 12</span>
@@ -784,15 +795,34 @@
       </header>
 
       <div class="hangar-body">
-        <section class="hangar-section">
-          <div class="eyebrow">机身涂装与等离子尾焰 · HULL LIVERY</div>
-          <div id="hangarSkinGrid" class="hangar-grid" role="radiogroup" aria-label="飞船涂装选择"></div>
-        </section>
+        <figure class="hangar-preview">
+          <div class="hangar-preview-stage">
+            <canvas id="hangarPreviewCanvas" role="img" aria-label="领航艇涂装的 3D 预览"></canvas>
+            <p id="hangarPreviewFallback" hidden>当前浏览器无法打开 3D 预览</p>
+          </div>
+          <figcaption class="hangar-preview-caption">
+            <div>
+              <strong id="hangarPreviewName">领航艇</strong>
+              <p id="hangarPreviewStatus"></p>
+            </div>
+            <div id="hangarPreviewControls" class="hangar-preview-controls" role="group" aria-label="旋转飞船预览">
+              <button type="button" id="hangarRotateLeft" class="btn btn-glass btn-sm" aria-label="向左旋转预览">←</button>
+              <button type="button" id="hangarResetView" class="btn btn-glass btn-sm">复位</button>
+              <button type="button" id="hangarRotateRight" class="btn btn-glass btn-sm" aria-label="向右旋转预览">→</button>
+            </div>
+          </figcaption>
+        </figure>
+        <div class="hangar-options">
+          <section class="hangar-section">
+            <h3>机身涂装</h3>
+            <div id="hangarSkinGrid" class="hangar-grid" role="radiogroup" aria-label="飞船涂装选择"></div>
+          </section>
 
-        <section class="hangar-section">
-          <div class="eyebrow">轻量化航行模组 · FLIGHT MODULE</div>
-          <div id="hangarModuleGrid" class="hangar-grid" role="radiogroup" aria-label="航行模组选择"></div>
-        </section>
+          <section class="hangar-section">
+            <h3>航行模组</h3>
+            <div id="hangarModuleGrid" class="hangar-grid" role="radiogroup" aria-label="航行模组选择"></div>
+          </section>
+        </div>
       </div>
     </div>
   </dialog>
