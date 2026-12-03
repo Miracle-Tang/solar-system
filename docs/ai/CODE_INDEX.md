@@ -40,8 +40,8 @@
 | --- | ---: | --- |
 | `src/app/download.js` | 26 | `downloadJsonFile`, `downloadDataUrl` |
 | `src/app/inputController.js` | 246 | `createInputController` |
-| `src/app/modesController.js` | 250 | `createModesController` |
-| `src/app/sessionFeedback.js` | 286 | `createSessionFeedback` |
+| `src/app/modesController.js` | 257 | `createModesController` |
+| `src/app/sessionFeedback.js` | 293 | `createSessionFeedback` |
 | `src/audio/soundEngine.js` | 649 | `createSoundEngine` |
 | `src/core/codex/moons.js` | 244 | `MOONS` |
 | `src/core/codex/primaryBodies.js` | 418 | `PRIMARY_BODIES` |
@@ -77,16 +77,16 @@
 | `src/game/orbits.js` | 81 | `ORBIT_YEARS_PER_SEC`, `solveKepler`, `getBodyPosition3D`, `getOrbitPoints3D` |
 | `src/game/physics.js` | 619 | `SHIP_CONFIG`, `getBodyGravityMass`, `createShipState`, `computeGravityAt`, `stepShipPhysics`, `computeTrajectoryPreview` |
 | `src/game/session/entities.js` | 282 | `buildPhaseObjectives`, `buildStardust`, `buildHazards`, `buildProbe`, `HAZARD_UPDATERS`, `updateDynamicEntities` |
-| `src/game/session/objectives.js` | 353 | `findWarningHazard`, `stepStardustCollection`, `getBoostApproach`, `OBJECTIVE_STEP_HANDLERS`, `stepObjectives`, `performScanPulse` |
+| `src/game/session/objectives.js` | 365 | `getDockRelativeSpeed`, `findWarningHazard`, `stepStardustCollection`, `getBoostApproach`, `OBJECTIVE_STEP_HANDLERS`, `stepObjectives`, `performScanPulse` |
 | `src/game/session/offsets.js` | 127 | `computeWorldBodies`, `updateWorldBodiesInPlace`, `getRadialTangentBasis`, `resolveOffset` |
-| `src/game/session/snapshot.js` | 298 | `buildHudSnapshot` |
+| `src/game/session/snapshot.js` | 305 | `buildHudSnapshot` |
 | `src/main.js` | 745 | _(entry/side-effect)_ |
 | `src/render/constants.js` | 88 | `RENDER_PALETTE`, `LANDMARK_LON`, `RING_BOUNDS`, `disposeObject3D`, `createIrregularRockGeometry` |
 | `src/render/props/hazardMeshes.js` | 341 | `HAZARD_MESH_BUILDERS`, `buildHazardMesh`, `HAZARD_MESH_SYNCERS`, `syncHazardMesh` |
 | `src/render/props/markerOcclusion.js` | 139 | `findClearMarker`, `getMarkerRadius`, `placeMissionMarker` |
 | `src/render/props/objectiveMeshes.js` | 381 | `OBJECTIVE_MESH_BUILDERS`, `buildObjectiveMesh`, `OBJECTIVE_MESH_SYNCERS`, `syncObjectiveMesh` |
 | `src/render/props/probeMesh.js` | 156 | `buildProbeMesh`, `syncProbeMesh` |
-| `src/render/sceneManager.js` | 924 | `createFrameBudget`, `getWallpaperFrame`, `projectViewPoint`, `createSceneManager` |
+| `src/render/sceneManager.js` | 1003 | `createFrameBudget`, `getWallpaperFrame`, `projectViewPoint`, `createSceneManager` |
 | `src/render/sessionProps.js` | 330 | `createSessionPropsManager`, `findClearMarker`, `createIrregularRockGeometry` |
 | `src/render/shaders/common.js` | 66 | `SIMPLEX_3D_GLSL`, `COLORSPACE_FOOTER_GLSL` |
 | `src/render/shaders/effects.js` | 375 | `createTitanHazeMaterial`, `createShadowCorridorMaterial`, `createCometTailMaterial`, `createHologramBeamMaterial`, `createThrusterFlameMaterial`, `createPulseRingMaterial`, `createShieldMaterial` |
@@ -95,16 +95,16 @@
 | `src/render/shaders/planets.js` | 488 | `createEarthMaterial`, `createEarthCloudMaterial`, `createPlanetMaterial`, `createPlanetaryRingMaterial`, `createAtmosphereMaterial` |
 | `src/render/shaders/skyAndSun.js` | 228 | `createNebulaSkyMaterial`, `bakeNebulaEnvironment`, `createSunMaterial`, `createProminenceMaterial` |
 | `src/render/shaders.js` | 3 | _(entry/side-effect)_ |
-| `src/render/shipMesh.js` | 792 | `createShipMesh`, `SHIP_SKINS` |
-| `src/render/solar/bodyVisuals.js` | 118 | `EAGER_TEXTURE_BODIES`, `PLANET_SHADER_CONFIGS`, `ATMO_CONFIGS`, `BRIEFING_CAMERA_PRESETS` |
+| `src/render/shipMesh.js` | 794 | `createShipMesh`, `SHIP_SKINS` |
+| `src/render/solar/bodyVisuals.js` | 127 | `EAGER_TEXTURE_BODIES`, `PLANET_SHADER_CONFIGS`, `ATMO_CONFIGS`, `BRIEFING_CAMERA_PRESETS` |
 | `src/render/solar/debrisBelts.js` | 221 | `createGpuDebrisMaterial`, `createDebrisOrbits`, `createGpuDebrisBelt`, `createSaturnPebblesBelt`, `createMainAsteroidBelt`, `createKuiperBelt` |
-| `src/render/solarObjects.js` | 707 | `createSolarSystem`, `createDebrisOrbits` |
-| `src/render/textures/gasGiants.js` | 406 | `generateJupiterTextures`, `generateSaturnTextures`, `generateUranusTextures`, `generateNeptuneTextures` |
+| `src/render/solarObjects.js` | 710 | `createSolarSystem`, `createDebrisOrbits` |
+| `src/render/textures/gasGiants.js` | 410 | `generateJupiterTextures`, `generateSaturnTextures`, `generateUranusTextures`, `generateNeptuneTextures` |
 | `src/render/textures/index.js` | 115 | `BODY_TEXTURE_GENERATORS`, `getBodyTextures`, `disposeAllCachedTextures`, `getRadialGlowTexture`, `getShipHullTexture`, `getHazardSurfaceTexture` |
 | `src/render/textures/misc.js` | 127 | `getRadialGlowTexture`, `getShipHullTexture`, `getHazardSurfaceTexture`, `disposeMiscTextures` |
-| `src/render/textures/moons.js` | 342 | `generateIoTextures`, `generateEuropaTextures`, `generateGanymedeTextures`, `generateTitanTextures`, `generateEnceladusTextures` |
+| `src/render/textures/moons.js` | 345 | `generateIoTextures`, `generateEuropaTextures`, `generateGanymedeTextures`, `generateTitanTextures`, `generateEnceladusTextures` |
 | `src/render/textures/noise.js` | 196 | `getLonTrig`, `filterRowCraters`, `noise3D`, `fbm3D`, `ridged3D`, `createCanvas`, `toTexture`, `mixRGBTo` (+5) |
-| `src/render/textures/terrestrial.js` | 465 | `generateEarthTextures`, `generateCrateredBodyTextures`, `generateVenusTextures`, `generatePlutoTextures`, `generateCometTextures` |
+| `src/render/textures/terrestrial.js` | 466 | `generateEarthTextures`, `generateCrateredBodyTextures`, `generateVenusTextures`, `generatePlutoTextures`, `generateCometTextures` |
 | `src/render/textures.js` | 10 | `BODY_TEXTURE_GENERATORS`, `getBodyTextures`, `getRadialGlowTexture`, `getShipHullTexture`, `getHazardSurfaceTexture`, `disposeAllCachedTextures` |
 | `src/render/vfx/bursts.js` | 185 | `VFX_EMITTERS` |
 | `src/render/vfx/cometTail.js` | 288 | `createCometTailVfx` |
@@ -116,12 +116,12 @@
 | `src/ui/dialogs/settingsDialog.js` | 167 | `createSettingsDialog` |
 | `src/ui/hud/miniRadar.js` | 213 | `createMiniRadar` |
 | `src/ui/hud/notifications.js` | 180 | `createHudNotifications` |
-| `src/ui/hud/worldOverlays.js` | 341 | `createWorldOverlays` |
-| `src/ui/hud.js` | 678 | `createHud` |
+| `src/ui/hud/worldOverlays.js` | 346 | `createWorldOverlays` |
+| `src/ui/hud.js` | 696 | `createHud` |
 | `src/ui/menus/helpers.js` | 55 | `getBodyColors`, `renderDifficultyStars`, `getStageNumStr`, `getLevelChapter`, `getLevelRegion`, `getFocusBodyId`, `getLevelPrerequisites`, `getContinueLevel` |
 | `src/ui/menus/missionScreens.js` | 346 | `createMissionScreens` |
 | `src/ui/menus/starMap.js` | 338 | `createStarMapView` |
 | `src/ui/menus.js` | 199 | `createMenus` |
 | `src/ui/observatoryOverlay.js` | 97 | `createObservatoryOverlay` |
 | `src/ui/overlayTransition.js` | 36 | `setOverlayVisible` |
-| `src/ui/photoOverlay.js` | 201 | `createPhotoOverlay` |
+| `src/ui/photoOverlay.js` | 216 | `createPhotoOverlay` |

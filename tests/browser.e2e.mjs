@@ -504,14 +504,16 @@ async function checkMigratedSaveAndRenderer(browser, pageErrors) {
     for (const quality of ['standard', 'high', 'standard', 'high', 'standard']) {
       await page.click(`[data-quality="${quality}"]`);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const { width, framebufferCount } = await page.evaluate(() => ({
-        width: document.querySelector('#stage').width, framebufferCount: window.liveFramebuffers,
-      }));
+      const { width, height, framebufferCount } = await page.evaluate(() => {
+        const canvas = document.querySelector('#stage');
+        return { width: canvas.width, height: canvas.height, framebufferCount: window.liveFramebuffers };
+      });
       if (quality === 'standard') {
         assert.ok(width >= 384 && width <= 768, `Performance mode should keep the backing width within budget, got ${width}`);
         standardCounts.push(framebufferCount);
       } else {
-        assert.equal(width, 1536);
+        assert.ok(width > 768 && width <= 1536, 'High quality still supersamples this viewport');
+        assert.ok(width * height <= 1440 * 810, 'High quality caps the live buffer on a high-DPI display');
       }
     }
     assert.ok(standardCounts.every((count) => count === standardCounts[0]), `Framebuffer count grew: ${standardCounts}`);
@@ -754,7 +756,19 @@ async function run() {
     assert.ok(await page.locator('#stage').evaluate((canvas) => canvas.width < 1280), 'Performance mode uses a smaller live buffer');
     assert.equal(png.readUInt32BE(16), 1280);
     assert.equal(png.readUInt32BE(20), Math.round(1280 / 2.39));
+    assert.equal(await page.locator('#photoExportSize').innerText(), '1280 × 536');
     await saveShot(page, '20_photo_mode.png');
+
+    await page.click('[data-photo-aspect="0.5625"]');
+    await page.selectOption('#photoPlacement', 'top');
+    assert.equal(await page.locator('#photoExportSize').innerText(), '450 × 800');
+    const [portraitDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('#photoSaveBtn'),
+    ]);
+    const portrait = fs.readFileSync(await portraitDownload.path());
+    assert.equal(portrait.readUInt32BE(16), 450);
+    assert.equal(portrait.readUInt32BE(20), 800);
 
     await page.focus('#photoFovInput');
     await page.keyboard.press('KeyH');

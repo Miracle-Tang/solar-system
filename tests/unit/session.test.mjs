@@ -257,14 +257,20 @@ test('Enceladus samples require an inactive plume and a physical fly-through', (
   assert.equal(run.objectives[1].locked, false);
 });
 
-test('gameSession: emits dash_denied on insufficient energy and populates scanTargetLabel & dockingTarget', () => {
+test('gameSession: reports missed scans, insufficient dash energy, and docking telemetry', () => {
   const deniedEvents = [];
+  const scanEvents = [];
   const session = createGameSession(getLevelById(1), {
     onEvent(type, payload) {
       if (type === 'dash_denied') deniedEvents.push(payload);
+      if (type === 'scan') scanEvents.push(payload);
     },
   });
   session.start();
+  const nearest = session.getHudSnapshot().activePrimaryTarget;
+  assert.equal(session.triggerScan().hits, 0);
+  assert.equal(scanEvents[0].missedTarget.label, nearest.label);
+  assert.ok(Math.abs(scanEvents[0].missedTarget.gap - (nearest.dist - nearest.radius)) < 1e-8);
 
   session.ship.energy = 10;
   session.step(1 / 60, { dash: true });
@@ -303,6 +309,7 @@ test('gameSession: emits dash_denied on insufficient energy and populates scanTa
   Object.assign(session.ship, { x: dockObj.x, z: dockObj.z, vx: 27, vz: 0 });
   snap = session.step(1 / 60);
   assert.equal(snap.dockingTarget.speedQualified, false);
+  assert.ok(snap.dockingTarget.relativeSpeed > snap.dockingTarget.maxRelativeSpeed);
   assert.equal(snap.dockingTarget.progress, 0);
 
   session.ship.x = dockObj.x;
@@ -312,6 +319,7 @@ test('gameSession: emits dash_denied on insufficient energy and populates scanTa
   snap = session.step(0.05, { brake: true });
   assert.ok(snap.dockingTarget, 'dockingTarget populated while inside dock zone');
   assert.equal(snap.dockingTarget.label, dockObj.label);
+  assert.ok(snap.dockingTarget.relativeSpeed <= snap.dockingTarget.maxRelativeSpeed);
   assert.ok(snap.dockingTarget.progress > 0 && snap.dockingTarget.progress < 1);
 });
 

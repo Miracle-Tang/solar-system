@@ -65,7 +65,8 @@ export function generateEarthTextures() {
       const detail = fbm3D(sx * 7.5, sy * 7.5, sz * 7.5, 4, 211);
       const ridge = ridged3D(sx * 5.2, sy * 5.2, sz * 5.2, 4, 307);
 
-      const elevation = continent * 0.82 + detail * 0.18 + ridge * 0.08;
+      const coastDetail = noise3D(sx * 23, sy * 23, sz * 23, 249) - 0.5;
+      const elevation = continent * 0.82 + detail * 0.18 + ridge * 0.08 + coastDetail * 0.023;
       const seaLevel = 0.535;
 
       const iceNoise = fbm3D(sx * 5.0, sy * 5.0, sz * 5.0, 3, 409) * 0.08;
@@ -77,7 +78,7 @@ export function generateEarthTextures() {
 
       if (elevation < seaLevel) {
         const depth = clamp((seaLevel - elevation) / 0.24, 0, 1);
-        const shelf = smoothstep(0.28, 0.0, depth);
+        const shelf = smoothstep(0.19, 0.0, depth);
         mixRGBTo(rgb, deepOcean, midOcean, 1 - depth);
         mixRGBScalar(rgb, shallowOcean[0], shallowOcean[1], shallowOcean[2], shelf * 0.72);
         bumpVal = 100;
@@ -139,7 +140,7 @@ export function generateEarthTextures() {
       const swirl = fbm3D(sx * 3.1, sy * 4.5, sz * 3.1, 3, 911) * 0.75;
       const c1 = fbm3D((sx + swirl * 0.45) * 4.2, sy * 6.0, (sz - swirl * 0.45) * 4.2, 5, 977);
       const c2 = fbm3D(sx * 11.0 + swirl, sy * 11.0, sz * 11.0 - swirl, 3, 1021);
-      const cloudMask = smoothstep(0.49, 0.76, c1 * 0.78 + c2 * 0.22);
+      const cloudMask = smoothstep(0.49, 0.75, c1 * 0.72 + c2 * 0.28);
       cImg.data[idx] = 248;
       cImg.data[idx + 1] = 251;
       cImg.data[idx + 2] = 255;

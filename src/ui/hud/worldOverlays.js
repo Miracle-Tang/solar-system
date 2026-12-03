@@ -203,14 +203,17 @@ export function createWorldOverlays({
 
     const items = [];
     const targets = Array.isArray(snapshot?.activeTargets) ? snapshot.activeTargets : [];
+    const dock = snapshot?.dockingTarget;
     for (const t of targets) {
       if (t.completed || t.done || t.locked) continue;
       const c = readCoords(t);
       if (!c) continue;
+      const docking = !isCompact && dock?.inRange && dock.id === t.id;
       items.push({
         coords: c,
         label: t.route?.label || t.label || t.name || '目标',
-        showWorldLabel: Boolean(t.route || t.showWorldLabel),
+        showWorldLabel: Boolean(t.route || t.showWorldLabel || docking),
+        remainingDockSec: docking && dock.speedQualified ? dock.remainingSec : null,
         kind: t.kind || t.type || 'objective',
         primary: t.id === snapshot.activePrimaryTarget?.id,
       });
@@ -274,7 +277,9 @@ export function createWorldOverlays({
 
       const node = ensurePointerNode(used);
       const worldDist = Math.hypot(item.coords.x - shipX, item.coords.z - shipZ);
-      const distText = `${Math.round(worldDist)} 航距`;
+      const distText = anchorOnTarget && Number.isFinite(item.remainingDockSec)
+        ? `还需 ${(Math.ceil(item.remainingDockSec * 10) / 10).toFixed(1)} 秒`
+        : `${Math.round(worldDist)} 航距`;
       const nextClass = `target-pointer kind-${item.kind}${item.primary ? ' is-primary' : ''}${anchorOnTarget ? ' on-world-target' : ''}`;
 
       if (node.el.hidden) node.el.hidden = false;

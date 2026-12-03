@@ -43,6 +43,7 @@ export function createModesController({
   const photoOverlay = createPhotoOverlay({
     canvas,
     getWallpaperFrame,
+    getExportFrame: scene.getPhotoExportFrame,
     setOverlayVisible,
     onClickSound: () => sound.playClick(),
     onOrbit: (dAz, dEl) => {
@@ -61,15 +62,21 @@ export function createModesController({
       scene.resetPhotoView();
       requestFrame();
     },
+    onFramingChange: (aspect, placement) => {
+      scene.setPhotoFraming(aspect, placement);
+      requestFrame();
+    },
     onSpeedChange: (speed) => {
       photoTimeScale = speed;
     },
-    onCapture: (cinema) => {
+    onCapture: (aspect) => {
       sound.playShutter();
-      const dataUrl = scene.captureWallpaperDataUrl(cinema);
+      const dataUrl = scene.captureWallpaperDataUrl(aspect);
       if (dataUrl) {
         downloadDataUrl(`solaris-${photoPrevFocus || 'cosmos'}.png`, dataUrl);
         hud.showToast('高清壁纸 PNG 已导出');
+      } else {
+        hud.showToast('未能导出壁纸，请稍后重试');
       }
     },
     onExit: () => exitPhotoMode(),

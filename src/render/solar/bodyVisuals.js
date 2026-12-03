@@ -16,8 +16,8 @@ export const PLANET_SHADER_CONFIGS = {
   neptune: { rimColor: 0x5294ff, rimIntensity: 0.64, rimPower: 2.7, bumpScale: 0.12, roughness: 0.62, diffuseWrap: 0.18, specularStrength: 0.14 },
   pluto: { rimColor: 0xdcc4a8, rimIntensity: 0.24, rimPower: 3.4, bumpScale: 0.18, roughness: 0.82, specularStrength: 0.1 },
   moon: { rimColor: 0xdbeafe, rimIntensity: 0.14, rimPower: 3.8, bumpScale: 0.24, roughness: 0.92, specularStrength: 0.03 },
-  io: { rimColor: 0xffb84d, rimIntensity: 0.24, rimPower: 3.4, bumpScale: 0.16, roughness: 0.86 },
-  europa: { rimColor: 0xbae6fd, rimIntensity: 0.36, rimPower: 3.1, bumpScale: 0.14, roughness: 0.28, specularStrength: 0.34 },
+  io: { rimColor: 0xffcf72, rimIntensity: 0.20, rimPower: 3.4, bumpScale: 0.16, roughness: 0.87, diffuseWrap: 0.13 },
+  europa: { rimColor: 0xbae6fd, rimIntensity: 0.29, rimPower: 3.1, bumpScale: 0.19, roughness: 0.45, specularStrength: 0.25, diffuseWrap: 0.12 },
   ganymede: { rimColor: 0xd6d3d1, rimIntensity: 0.2, rimPower: 3.6, bumpScale: 0.16, roughness: 0.76, specularStrength: 0.1 },
   callisto: { rimColor: 0xbcb6aa, rimIntensity: 0.16, rimPower: 3.8, bumpScale: 0.18, roughness: 0.88 },
   enceladus: { rimColor: 0xa5f3fc, rimIntensity: 0.54, rimPower: 2.8, bumpScale: 0.14, roughness: 0.24, specularStrength: 0.38 },
@@ -35,8 +35,21 @@ export const ATMO_CONFIGS = {
   neptune: { color: 0x4b8cff, intensity: 0.68, power: 2.4, scale: 1.18, limbRatio: 0.53 },
 };
 
+function jupiterMoonCamera(side, distanceInRadii) {
+  return ({ pos, size, sweep, isPreview, getBodyPosition }) => {
+    const jupiter = getBodyPosition('jupiter');
+    const outward = Math.atan2(pos.z - jupiter.z, pos.x - jupiter.x);
+    return {
+      dist: size * distanceInRadii,
+      height: size * 1.8,
+      camAngle: outward + side * 1.13 + sweep * 0.25,
+      rightBias: isPreview ? 0.035 : 0.29,
+    };
+  };
+}
+
 /**
- * Briefing & Star-Map preview camera presets keyed by bodyId.
+ * Briefing, star-map preview, and observatory camera presets keyed by bodyId.
  */
 export const BRIEFING_CAMERA_PRESETS = {
   saturn: ({ size, sunAngle, sweep, isPreview }) => ({
@@ -61,12 +74,8 @@ export const BRIEFING_CAMERA_PRESETS = {
     camAngle: sunAngle + 1.12 + sweep * 0.5,
     rightBias: isPreview ? 0.12 : 0.34,
   }),
-  europa: ({ sunAngle, sweep, isPreview }) => ({
-    dist: 11.5,
-    height: 4.6,
-    camAngle: sunAngle + 0.52 + sweep * 0.5,
-    rightBias: isPreview ? 0.12 : 0.34,
-  }),
+  io: jupiterMoonCamera(1, 5.5),
+  europa: jupiterMoonCamera(-1, 5.9),
   mercury: ({ sunAngle, sweep, isPreview }) => ({
     dist: 18.5,
     height: 6.2,

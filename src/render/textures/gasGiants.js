@@ -178,6 +178,10 @@ export function generateSaturnTextures() {
       const bn = (bi + 1) % bands.length;
       const f = smoothstep(0.1, 0.9, coord - Math.floor(coord));
       mixRGBTo(rgb, bands[bi], bands[bn], f);
+      const fineBands = Math.sin(yw * 125 + gentleWarp * 13) * 0.6 + Math.sin(yw * 218) * 0.4;
+      const haze = 0.026 * (1 + fineBands);
+      mixRGBScalar(rgb, 141, 112, 85, haze);
+      mixRGBScalar(rgb, 249, 236, 203, (0.055 - haze) * 0.72);
 
       const northPole = smoothstep(0.76, 0.97, sy);
       const southPole = smoothstep(0.78, 0.97, -sy);

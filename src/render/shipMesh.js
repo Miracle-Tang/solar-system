@@ -509,9 +509,11 @@ export function createShipMesh() {
 
   const headingGeometry = new THREE.BufferGeometry();
   headingGeometry.setAttribute('position', new THREE.Float32BufferAttribute([
-    4.8, 0.3, -0.4, 5.5, 0.3, 0, 4.8, 0.3, 0.4,
+    3.4, 0.32, 0, 5.9, 0.32, 0,
+    5.15, 0.32, -0.63, 5.9, 0.32, 0,
+    5.9, 0.32, 0, 5.15, 0.32, 0.63,
   ], 3));
-  const headingTick = new THREE.Line(headingGeometry, new THREE.LineBasicMaterial({ color: 0xb5f7ff }));
+  const headingTick = new THREE.LineSegments(headingGeometry, new THREE.LineBasicMaterial({ color: 0xb5f7ff }));
   headingTick.visible = false;
   root.add(headingTick);
 

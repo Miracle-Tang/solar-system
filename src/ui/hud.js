@@ -88,6 +88,8 @@ export function createHud(callbacks = {}) {
   const scanPromptTextEl = document.getElementById('hudScanPromptText');
   const dockBarEl = document.getElementById('hudDockBar');
   const dockFillEl = document.getElementById('hudDockFill');
+  const dockReadoutEl = document.getElementById('hudDockReadout');
+  const shipMarker = document.getElementById('hudShipMarker');
   const touchControlsEl = document.getElementById('touchControls');
 
   viewBtn?.addEventListener('click', () => callbacks.onToggleView?.());
@@ -310,9 +312,11 @@ export function createHud(callbacks = {}) {
       if (snapshot.scanHintVisible) {
         instruction = `${snapshot.scanTargetLabel} · 已进入扫描范围`;
       } else if (snapshot.phaseProgress01 > 0) {
-        instruction = `${brake} 减速，再对准下一座信标`;
+        instruction = speed > 5 ? `${brake} 缩短滑行虚线` : '转动船头，对准下一座信标';
       } else {
-        instruction = speed < 4 ? `${thrust} 推进，接近信标` : '松开推进后仍会滑行，虚线显示滑行方向';
+        instruction = speed < 4 ? `${thrust}，让飞船开始前进`
+          : snapshot.ship.thrustLevel > 0.25 ? '松开推进，观察飞船继续滑行'
+          : '青色实线是船头，金色虚线是滑行轨迹';
       }
     } else if (stage === 'dust') {
       instruction = '沿星尘前进，转弯前轻按制动';
@@ -415,11 +419,19 @@ export function createHud(callbacks = {}) {
       }
     }
 
+    if (shipMarker) {
+      const ship = snapshot.ship;
+      const point = cameraMode === 'tactical' && ship.alive ? projectToScreen?.(ship.x, ship.y, ship.z) : null;
+      shipMarker.hidden = !point?.visible;
+      if (point?.visible) shipMarker.style.transform = `translate3d(${point.x}px, ${point.y}px, 0)`;
+    }
+
     if (scanPromptEl) {
       const dockInfo = snapshot.dockingTarget;
       const showScan = snapshot.scanHintVisible && !dockInfo;
       const relicInRange = snapshot.scanTargetKind === 'probe';
       const isCoarse = isCoarsePointer;
+      if (dockReadoutEl) dockReadoutEl.hidden = !dockInfo;
 
       if (showScan) {
         const label = snapshot.scanTargetLabel || (relicInRange ? snapshot.probePos?.name : '目标') || '目标';
@@ -440,7 +452,13 @@ export function createHud(callbacks = {}) {
       } else if (dockInfo) {
         const pct = Math.max(0, Math.min(100, Math.round((dockInfo.progress || 0) * 100)));
         const dockingState = !dockInfo.inRange ? 'approach' : dockInfo.speedQualified ? 'capture' : 'fast';
-        const scanKey = `dock:${dockInfo.label || ''}:${dockingState}:${isCoarse ? 't' : 'k'}`;
+        const interrupted = dockingState !== 'capture' && pct > 0;
+        const scanKey = `dock:${dockInfo.label || ''}:${dockingState}:${interrupted}:${isCoarse ? 't' : 'k'}`;
+        if (dockReadoutEl) {
+          const remaining = Math.ceil(dockInfo.remainingSec * 10) / 10;
+          const readout = `相对速度 ${dockInfo.relativeSpeed.toFixed(1)} / ≤${dockInfo.maxRelativeSpeed} · 还需 ${remaining.toFixed(1)} 秒`;
+          if (dockReadoutEl.textContent !== readout) dockReadoutEl.textContent = readout;
+        }
         if (pct !== lastDockPct) {
           lastDockPct = pct;
           if (dockFillEl) dockFillEl.style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
@@ -450,15 +468,15 @@ export function createHud(callbacks = {}) {
           scanPromptEl.hidden = false;
           scanPromptEl.classList.remove('is-relic');
           scanPromptEl.classList.add('is-dock');
-          if (dockBarEl) dockBarEl.hidden = dockingState === 'approach';
+          if (dockBarEl) dockBarEl.hidden = dockingState === 'approach' && !interrupted;
           if (scanPromptTextEl) {
             const brakeCue = isCoarse ? '按住下箭头' : '按住 S';
             if (dockingState === 'approach') {
-              scanPromptTextEl.textContent = `捕获范围外 · 飞入环内，${brakeCue} 减速`;
+              scanPromptTextEl.textContent = interrupted ? '离开捕获环 · 低速保持中断' : `飞入捕获环 · ${brakeCue}减速`;
             } else if (dockingState === 'capture') {
-              scanPromptTextEl.textContent = `正在匹配相对速度 · 保持低速 ${dockInfo.holdDuration} 秒`;
+              scanPromptTextEl.textContent = '已匹配相对速度 · 保持低速';
             } else {
-              scanPromptTextEl.textContent = `相对速度过高 · ${brakeCue} 减速`;
+              scanPromptTextEl.textContent = interrupted ? '相对速度过高 · 低速保持中断' : `相对速度过高 · ${brakeCue}减速`;
             }
           }
         }

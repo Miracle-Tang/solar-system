@@ -2,6 +2,10 @@ import { clamp } from '../../core/math.js';
 import { computeStardustPoints } from '../../core/format.js';
 import { STARDUST_CONFIG, BOOST_CONFIG, DOCK_CONFIG, SCAN_CONFIG, SCORE_CONFIG } from '../constants.js';
 
+export function getDockRelativeSpeed(ship, dock) {
+  return Math.hypot(ship.vx - dock.vx, ship.vz - dock.vz);
+}
+
 export function findWarningHazard(hazards, ship) {
   return hazards.find((hazard) => {
     if (!hazard.warning) return false;
@@ -117,7 +121,7 @@ export const OBJECTIVE_STEP_HANDLERS = {
     const { ship, emit, dockGraceBonus } = ctx;
     const holdDur = obj.holdDuration || DOCK_CONFIG.defaultHoldSec;
     obj.inRange = dist <= obj.radius;
-    obj.speedQualified = Math.hypot(ship.vx - obj.vx, ship.vz - obj.vz) <=
+    obj.speedQualified = getDockRelativeSpeed(ship, obj) <=
       (obj.maxRelativeSpeed ?? DOCK_CONFIG.maxRelSpeed);
     if (obj.inRange && obj.speedQualified) {
       obj.dockGraceTimer = 0;
@@ -259,11 +263,13 @@ export function performScanPulse(ctx) {
 
   let hits = 0;
   let foundEgg = false;
+  let nearestMiss = null;
 
   for (const obj of objectives) {
     if (obj.completed || obj.locked) continue;
     const dist = Math.hypot(obj.x - ship.x, obj.z - ship.z);
-    if (obj.kind === 'scan' && dist <= (obj.scanRadius || effectiveScanDefault)) {
+    const scanRange = obj.scanRadius || effectiveScanDefault;
+    if (obj.kind === 'scan' && dist <= scanRange) {
       obj.completed = true;
       obj.progress = 1;
       hits += 1;
@@ -275,6 +281,11 @@ export function performScanPulse(ctx) {
         x: obj.x,
         z: obj.z,
       });
+    } else if (obj.kind === 'scan' && !obj.optional) {
+      const gap = dist - scanRange;
+      if (!nearestMiss || gap < nearestMiss.gap) {
+        nearestMiss = { label: obj.label, gap };
+      }
     } else if (
       obj.scanCollect !== false &&
       (obj.kind === 'collect_crystal' || obj.kind === 'pickup_cell') &&
@@ -344,6 +355,7 @@ export function performScanPulse(ctx) {
     hits,
     foundEgg,
     probeId: foundEgg && probe ? probe.id : null,
+    missedTarget: hits === 0 ? nearestMiss : null,
   });
 
   if (hits > 0) ctx.updateDynamicPositions(0);

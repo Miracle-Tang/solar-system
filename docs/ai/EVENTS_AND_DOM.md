@@ -11,7 +11,7 @@
 | `objective_complete` | Any objective completed | `id`, `kind`, `label`, `x`, `z` | Sound (dock/gate), VFX, callout, Toast |
 | `lock_ready` | Ship enters scan range | `id`, `label`, `isProbe`, `x`, `z` | Sound lock tick, violet callout (probe) |
 | `dock_tick` | Steady hold inside dock ring | `id`, `progress`, `x`, `z` | Sound dock pitch tick |
-| `scan` | `Space` pulse fired | `x`, `z`, `radius`, `hits`, `foundEgg`, `probeId` | Sound (scan/sonar), VFX, "closer" hint |
+| `scan` | `Space` pulse fired | `x`, `z`, `radius`, `hits`, `foundEgg`, `probeId`, `missedTarget` | Sound (scan/sonar), VFX, range feedback |
 | `pickup` | Stardust / cell / crystal collected | `kind`, `id`, `x`, `z`, `combo`, `score` | Sound pentatonic pitch, VFX, callout |
 | `probe_found` | Hidden probe scanned | `id`, `probeId`, `name`, `x`, `z`, `bonus` | VFX, callout, Save codex unlock, Toast |
 | `dash` | Warp dash triggered | `x`, `z`, `angle` | Sound dash, VFX speed lines |

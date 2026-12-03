@@ -31,11 +31,15 @@ export function createSessionFeedback({
   let lastBounceFeedbackMs = 0;
   let lastDeflectFeedbackMs = 0;
   let lastDustCalloutMs = -Infinity;
+  let lastScanMissMs = -Infinity;
+  let lastDashDeniedMs = -Infinity;
 
   function resetThrottle() {
     lastBounceFeedbackMs = 0;
     lastDeflectFeedbackMs = 0;
     lastDustCalloutMs = -Infinity;
+    lastScanMissMs = -Infinity;
+    lastDashDeniedMs = -Infinity;
   }
 
   function spawnWorldCallout(x, z, text, tone = 'cyan') {
@@ -73,20 +77,18 @@ export function createSessionFeedback({
         sound.playScan(Boolean(payload.foundEgg));
       }
       scene.emitVfx('scan', payload);
-      if ((payload.hits || 0) === 0 && session?.ship) {
-        const ship = session.ship;
-        const nearObj = (session.objectives || []).some((obj) => {
-          if (obj.completed || obj.locked || obj.kind !== 'scan') return false;
-          const r = obj.scanRadius || 14.5;
-          return Math.hypot(obj.x - ship.x, obj.z - ship.z) <= r * 2.2;
-        });
-        const nearProbe =
-          session.probe?.visible &&
-          !session.probe.found &&
-          Math.hypot(session.probe.x - ship.x, session.probe.z - ship.z) <= (session.probe.scanRadius || 15) * 2.2;
-        if (nearObj || nearProbe) {
-          spawnWorldCallout(ship.x, ship.z, '再靠近一些', 'cyan');
-        }
+      if (payload.hits || !session?.ship) return;
+
+      const now = performance.now();
+      if (now - lastScanMissMs < 950) return;
+      lastScanMissMs = now;
+      if (payload.missedTarget) {
+        const { label, gap } = payload.missedTarget;
+        hud.showToast(`${label} · 再靠近 ${Math.ceil(gap)} 进入扫描范围`);
+      } else if (session.probe?.visible && !session.probe.found &&
+          Math.hypot(session.probe.x - session.ship.x, session.probe.z - session.ship.z) <=
+            (session.probe.scanRadius || 15) * 2.2) {
+        spawnWorldCallout(session.ship.x, session.ship.z, '再靠近一些', 'cyan');
       }
     },
     pickup(payload, { currentLevel, session }) {
@@ -111,9 +113,14 @@ export function createSessionFeedback({
       sound.playDash();
       scene.emitVfx('dash', payload);
     },
-    dash_denied() {
+    dash_denied({ needed }) {
       sound.playDenied();
       hud.flashEnergyDenied();
+      const now = performance.now();
+      if (now - lastDashDeniedMs >= 950) {
+        lastDashDeniedMs = now;
+        hud.showToast(`能量不足 · 冲刺需要 ${needed}%`);
+      }
     },
     dash_deflect(payload) {
       const now = performance.now();

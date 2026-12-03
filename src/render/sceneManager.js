@@ -12,8 +12,11 @@ import { disposeAllCachedTextures } from './textures.js';
 import { createShipMesh } from './shipMesh.js';
 import { createVfxSystem } from './vfx.js';
 import { CinematicFinishShader, bakeNebulaEnvironment } from './shaders.js';
+import { RING_BOUNDS } from './constants.js';
 
 const PERFORMANCE_PIXEL_BUDGET = 1280 * 720;
+const HIGH_PIXEL_BUDGET = 1440 * 810;
+const BLOOM_SCALE = 0.38;
 const PERFORMANCE_SCALES = [1, 0.85, 0.7, 0.6, 0.5];
 const FRAME_SAMPLE_COUNT = 36;
 
@@ -74,6 +77,8 @@ function createUnsupportedFallback() {
     orbitPhoto() {},
     zoomPhoto() {},
     setPhotoFov() {},
+    setPhotoFraming() {},
+    getPhotoExportFrame() { return null; },
     resetPhotoView() {},
     captureWallpaperDataUrl() { return null; },
     syncSolarSystem() {},
@@ -88,10 +93,10 @@ function createUnsupportedFallback() {
   };
 }
 
-export function getWallpaperFrame(width, height, cinema) {
-  const aspect = 2.39;
-  const cropWidth = cinema ? Math.min(width, Math.max(1, Math.round(height * aspect))) : width;
-  const cropHeight = cinema ? Math.min(height, Math.max(1, Math.round(width / aspect))) : height;
+export function getWallpaperFrame(width, height, aspect) {
+  const ratio = aspect === true ? 2.39 : aspect;
+  const cropWidth = ratio > 0 ? Math.min(width, Math.max(1, Math.round(height * ratio))) : width;
+  const cropHeight = ratio > 0 ? Math.min(height, Math.max(1, Math.round(width / ratio))) : height;
   return {
     x: Math.floor((width - cropWidth) / 2),
     y: Math.floor((height - cropHeight) / 2),
@@ -194,7 +199,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   const ambientLight = new THREE.AmbientLight(0x14203d, 0.12);
   scene.add(ambientLight);
 
-  // ---------------- Post-Processing (High Quality Half-Res Bloom + Cinema Finish) ----------------
+  // ---------------- Post-Processing (High Quality Bloom + Cinema Finish) ----------------
   let composer = null;
   let bloomPass = null;
   let finishPass = null;
@@ -220,16 +225,16 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       type: supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
     };
     if (renderer.capabilities.isWebGL2) {
-      rtOptions.samples = 4;
+      rtOptions.samples = 2;
     }
     const renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, rtOptions);
     renderTarget.texture.name = 'SolarisComposer.rt1';
 
-    const halfW = Math.max(1, Math.round(rtWidth * 0.5));
-    const halfH = Math.max(1, Math.round(rtHeight * 0.5));
+    const bloomWidth = Math.max(1, Math.round(rtWidth * BLOOM_SCALE));
+    const bloomHeight = Math.max(1, Math.round(rtHeight * BLOOM_SCALE));
     const renderPass = new RenderPass(scene, camera);
     bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(halfW, halfH),
+      new THREE.Vector2(bloomWidth, bloomHeight),
       0.38,
       0.48,
       1.06
@@ -244,8 +249,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     composer.addPass(bloomPass);
     composer.addPass(outputPass);
     composer.addPass(finishPass);
-    // Apply half-res bloom AFTER addPass so EffectComposer.addPass does not overwrite it to full-res
-    bloomPass.setSize(halfW, halfH);
+    // addPass uses the full composer size, so restore the bloom budget after adding it.
+    bloomPass.setSize(bloomWidth, bloomHeight);
   }
 
   if (currentQuality === 'high') {
@@ -282,16 +287,28 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     pitch: 0.32,
     dist: 26,
     fov: 45,
-    anchorMode: 'auto', // 'auto' | 'ship' | 'body'
+    aspect: 0,
+    placement: 'center',
+    cropWidth: width / height,
+    cropHeight: 1,
   };
 
   function resetPhotoView() {
     const bodySize = solarSystem.getBodySize(focusBodyId);
     const pos = solarSystem.getBodyPosition(focusBodyId);
     const sunAngle = pos ? Math.atan2(pos.z, pos.x) + Math.PI : 0.65;
-    photoState.yaw = lastShip ? 0.65 : sunAngle + 0.52;
-    photoState.pitch = 0.28;
-    photoState.dist = lastShip ? 22 : Math.max(15, bodySize * 3.4 + 7.5);
+    const shipInFrame = lastShip && shipMesh.group.visible;
+    const saturn = focusBodyId === 'saturn' && !shipInFrame;
+    const portrait = isJupiterPortrait(focusBodyId) && !shipInFrame
+      ? BRIEFING_CAMERA_PRESETS[focusBodyId]({
+          pos, size: bodySize, sweep: 0, isPreview: true, getBodyPosition: solarSystem.getBodyPosition,
+        })
+      : null;
+    photoState.yaw = portrait?.camAngle ?? (shipInFrame ? 0.65 : sunAngle + (saturn ? 0.74 : 0.52));
+    photoState.pitch = portrait ? Math.atan2(portrait.height, portrait.dist) : saturn ? 0.43 : 0.28;
+    photoState.dist = shipInFrame ? 22 : Math.max(15, bodySize * 3.4 + 7.5);
+    if (portrait) photoState.dist = Math.hypot(portrait.dist, portrait.height);
+    if (saturn) photoState.dist = bodySize * RING_BOUNDS.saturnOuterRatio * 2.65;
     photoState.fov = 45;
   }
 
@@ -308,15 +325,33 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     photoState.fov = clamp(Number(fov) || 45, 28, 72);
   }
 
+  function syncPhotoCrop() {
+    const frame = getWallpaperFrame(width, height, photoState.aspect);
+    photoState.cropWidth = frame.width / height;
+    photoState.cropHeight = frame.height / height;
+  }
+
+  function setPhotoFraming(aspect, placement) {
+    photoState.aspect = aspect;
+    photoState.placement = placement;
+    syncPhotoCrop();
+    if (cameraMode === 'photo') updateCamera(0, true);
+  }
+
   const camPos = camera.position.clone();
   const camTarget = new THREE.Vector3(10, 0, 8);
   const desiredPos = new THREE.Vector3();
   const desiredTarget = new THREE.Vector3();
   const tmpForward = new THREE.Vector3();
   const tmpRight = new THREE.Vector3();
+  const tmpUp = new THREE.Vector3();
   const upAxis = new THREE.Vector3(0, 1, 0);
   const shakeVec = new THREE.Vector3();
   const projVec = new THREE.Vector3();
+
+  function isJupiterPortrait(bodyId) {
+    return bodyId === 'io' || bodyId === 'europa';
+  }
 
   function computeBriefingCamera(bodyId, timeVal, outPos, outTarget, isPreview = false) {
     const pos = solarSystem.getBodyPosition(bodyId);
@@ -329,7 +364,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       ? presetFn({ pos, size, sunAngle, sweep, isPreview, getBodyPosition: solarSystem.getBodyPosition })
       : null;
 
-    const dist = preset?.dist ?? Math.max(22, size * 4.1 + 11.5);
+    const fit = isJupiterPortrait(bodyId) ? Math.max(1, 0.78 / camera.aspect) : 1;
+    const dist = (preset?.dist ?? Math.max(22, size * 4.1 + 11.5)) * fit;
     const height = preset?.height ?? size * 1.45 + 7.2;
     const camAngle = preset?.camAngle ?? sunAngle + 0.56 + sweep;
     const rightBias = preset?.rightBias ?? (isPreview ? 0.08 : 0.185);
@@ -343,7 +379,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     // Offset look-at slightly toward camera-left so the hero planet sits cleanly in the unobstructed right ~62%
     tmpForward.set(pos.x - outPos.x, (pos.y || 0) - outPos.y, pos.z - outPos.z).normalize();
     tmpRight.crossVectors(tmpForward, upAxis).normalize();
-    const rightShift = dist * rightBias;
+    const rightShift = dist * rightBias * Math.min(1, camera.aspect);
     outTarget.set(
       pos.x - tmpRight.x * rightShift,
       pos.y || 0,
@@ -360,7 +396,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
 
   function getPlaybackDpr() {
     if (currentQuality === 'high') {
-      return getPhotoDpr() * Math.max(0.7, frameBudget.scale);
+      const cap = Math.sqrt(HIGH_PIXEL_BUDGET / (width * height));
+      return Math.min(getPhotoDpr(), cap) * Math.max(0.6, frameBudget.scale);
     }
     const cappedDpr = Math.min(window.devicePixelRatio || 1, 1, Math.sqrt(PERFORMANCE_PIXEL_BUDGET / (width * height)));
     return cappedDpr * frameBudget.scale;
@@ -377,8 +414,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       composer.setSize(rtWidth, rtHeight);
       if (bloomPass) {
         bloomPass.setSize(
-          Math.max(1, Math.round(rtWidth * 0.5)),
-          Math.max(1, Math.round(rtHeight * 0.5))
+          Math.max(1, Math.round(rtWidth * BLOOM_SCALE)),
+          Math.max(1, Math.round(rtHeight * BLOOM_SCALE))
         );
       }
     }
@@ -391,6 +428,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     height = Math.max(1, canvas.clientHeight || window.innerHeight || 800);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    syncPhotoCrop();
     frameBudget.resetSamples();
     updateDrawBuffer();
   }
@@ -461,12 +499,28 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       const ay = anchor.y || 0;
       const az = anchor.z || 0;
       const cosP = Math.cos(photoState.pitch);
+      const { cropWidth, cropHeight, placement } = photoState;
+      const saturn = bodyId === 'saturn' && !shipMesh.group.visible;
+      const verticalRoom = cropHeight * (saturn ? 1.55 : 1);
+      const portraitMargin = saturn && cropWidth < cropHeight ? 1.12 : 1;
+      const distance = photoState.dist * portraitMargin / Math.max(0.28, Math.min(1, cropWidth, verticalRoom));
+
       outTarget.set(ax, ay, az);
       outPos.set(
-        ax + Math.cos(photoState.yaw) * cosP * photoState.dist,
-        ay + Math.sin(photoState.pitch) * photoState.dist,
-        az + Math.sin(photoState.yaw) * cosP * photoState.dist
+        ax + Math.cos(photoState.yaw) * cosP * distance,
+        ay + Math.sin(photoState.pitch) * distance,
+        az + Math.sin(photoState.yaw) * cosP * distance
       );
+      if (placement !== 'center') {
+        const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(photoState.fov / 2));
+        tmpForward.subVectors(outTarget, outPos).normalize();
+        tmpRight.crossVectors(tmpForward, upAxis).normalize();
+        tmpUp.crossVectors(tmpRight, tmpForward);
+        const shiftAxis = placement === 'left' ? tmpRight : tmpUp;
+        const shift = halfHeight * (placement === 'left' ? -cropWidth * 0.32 : cropHeight * 0.24);
+        outTarget.addScaledVector(shiftAxis, shift);
+        outPos.addScaledVector(shiftAxis, shift);
+      }
       lerpRate = 9.5;
       targetFov = photoState.fov;
     } else if (mode === 'preview' || mode === 'observatory') {
@@ -492,8 +546,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       const isBoost = (ship.boostTimer || 0) > 0;
 
       const narrow = camera.aspect < 0.85;
-      const backDist = 23 + clamp(speed * 0.14, 0, 7) + (narrow ? 6 : 0);
-      const heightOff = 24 + clamp(speed * 0.08, 0, 5) + (narrow ? 13 : 0);
+      const backDist = 20 + clamp(speed * 0.14, 0, 7) + (narrow ? 7 : 0);
+      const heightOff = 21 + clamp(speed * 0.08, 0, 5) + (narrow ? 14 : 0);
       const headingLead = narrow ? 2.5 : 5.5;
       const velocityLead = narrow ? 0.09 : 0.19;
       const headingFollow = isReducedMotion ? 0.35 : 0.53;
@@ -520,11 +574,12 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     return { targetFov, lerpRate };
   }
 
-  function startWarpTransition() {
+  function startWarpTransition(travel = true) {
     camTransition = {
       type: 'warp',
       elapsed: 0,
       duration: 0.48,
+      travel,
       startPos: camPos.clone(),
       startTarget: camTarget.clone(),
       startFov: currentFov,
@@ -552,8 +607,17 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       return;
     }
 
-    if (cameraMode === 'briefing' || cameraMode === 'preview' || cameraMode === 'observatory') {
-      ensureFocusClusterTextures(focusBodyId);
+    const previewing = cameraMode === 'briefing' || cameraMode === 'preview' || cameraMode === 'observatory';
+    if (previewing) ensureFocusClusterTextures(focusBodyId);
+
+    const enteringMoonView = previewing && isJupiterPortrait(focusBodyId);
+    const leavingMoonView = prevMode === 'observatory' && isJupiterPortrait(prevBodyId);
+    if ((prevBodyId !== focusBodyId || prevMode !== cameraMode) &&
+        (previewing || cameraMode === 'title') && (enteringMoonView || leavingMoonView)) {
+      // Blend the field of view around a cut without translating through Jupiter.
+      if (isReducedMotion) updateCamera(0, true);
+      else startWarpTransition(false);
+      return;
     }
 
     computeTargetPose(cameraMode, focusBodyId, cameraTime, lastShip, desiredPos, desiredTarget);
@@ -603,6 +667,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
 
   function syncSolarSystem(simTimeSec, dt = 0.016) {
     syncedThisFrame = true;
+    const isPhoto = cameraMode === 'photo';
+    const closePortrait = cameraMode === 'observatory' && isJupiterPortrait(focusBodyId);
     solarSystem.update(
       simTimeSec,
       dt,
@@ -610,7 +676,11 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       lastGravityInfo,
       isReducedMotion,
       currentQuality === 'standard',
-      { orbitOpacityScale: cameraMode === 'photo' ? 0 : 1, showGravityGuides: cameraMode !== 'photo' }
+      {
+        orbitOpacityScale: isPhoto || closePortrait ? 0 : cameraMode === 'title' ? 0.32 : 1,
+        showGravityGuides: !isPhoto && !closePortrait,
+        showDebris: !isPhoto && !closePortrait,
+      }
     );
   }
 
@@ -663,9 +733,10 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       {
         ship: session.freeRoamOrbitOnly ? null : ship,
         deferBackgroundTextures,
+        showDebris: !inPhoto,
         flightFocus: !inPhoto && session.state === 'playing' && !session.isFreeRoam,
         showGravityGuides: !inPhoto,
-        orbitOpacityScale: inPhoto ? 0 : session.state === 'playing' && !session.isFreeRoam ? 0.3 : 1,
+        orbitOpacityScale: inPhoto ? 0 : session.state === 'playing' && !session.isFreeRoam ? 0.16 : 1,
       }
     );
 
@@ -745,7 +816,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
           const p = u / split;
           const easeIn = p * p;
           tmpForward.subVectors(camTransition.startTarget, camTransition.startPos).normalize();
-          camPos.copy(camTransition.startPos).addScaledVector(tmpForward, easeIn * 14);
+          camPos.copy(camTransition.startPos).addScaledVector(tmpForward, camTransition.travel ? easeIn * 14 : 0);
           camTarget.copy(camTransition.startTarget);
           currentFov = camTransition.startFov + easeIn * 15;
           transitionWarp = easeIn * 0.92;
@@ -753,7 +824,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
           if (!camTransition.swapped) {
             camTransition.swapped = true;
             tmpForward.subVectors(desiredTarget, desiredPos).normalize();
-            camTransition.arrivePos = desiredPos.clone().addScaledVector(tmpForward, -16);
+            camTransition.arrivePos = desiredPos.clone().addScaledVector(tmpForward, camTransition.travel ? -16 : 0);
             camTransition.arriveTarget = desiredTarget.clone();
           }
           const p = (u - split) / (1 - split);
@@ -849,7 +920,13 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     }
   }
 
-  function captureWallpaperDataUrl(cinema = false) {
+  function getPhotoExportFrame(aspect) {
+    const exportDpr = getPhotoDpr();
+    return getWallpaperFrame(Math.floor(width * exportDpr), Math.floor(height * exportDpr), aspect);
+  }
+
+  function captureWallpaperDataUrl(aspect = 0) {
+    if (contextLost) return null;
     const exportDpr = getPhotoDpr();
     const resizeForExport = Math.abs(exportDpr - dpr) > 0.001;
     if (resizeForExport) {
@@ -857,8 +934,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     }
     try {
       drawFrame();
-      if (!cinema) return canvas.toDataURL('image/png');
-      const frame = getWallpaperFrame(canvas.width, canvas.height, cinema);
+      const frame = getWallpaperFrame(canvas.width, canvas.height, aspect);
+      if (frame.width === canvas.width && frame.height === canvas.height) return canvas.toDataURL('image/png');
       const image = document.createElement('canvas');
       image.width = frame.width;
       image.height = frame.height;
@@ -910,7 +987,9 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     orbitPhoto,
     zoomPhoto,
     setPhotoFov,
+    setPhotoFraming,
     resetPhotoView,
+    getPhotoExportFrame,
     captureWallpaperDataUrl,
     syncSolarSystem,
     syncSession,

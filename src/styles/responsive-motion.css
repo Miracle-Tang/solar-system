@@ -326,8 +326,12 @@
     border-radius: 16px;
   }
 
-  .photo-hint {
-    display: none;
+  .photo-toolbar :is(.photo-chip, .btn) {
+    min-height: 36px;
+  }
+
+  .photo-actions {
+    flex-basis: 100%;
   }
 
   .photo-reveal-pill {

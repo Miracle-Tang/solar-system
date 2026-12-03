@@ -1,12 +1,13 @@
 /**
  * Photo / Wallpaper Mode UI controller.
- * Manages DOM toolbar, 2.39:1 cinema frame sync, FOV readout, pointer orbit drag,
+ * Manages crop and framing presets, FOV readout, pointer orbit drag,
  * wheel zoom, and mobile two-finger pinch-to-zoom.
  */
 
 export function createPhotoOverlay({
   canvas,
   getWallpaperFrame,
+  getExportFrame,
   setOverlayVisible,
   onClickSound,
   onOrbit,
@@ -15,7 +16,7 @@ export function createPhotoOverlay({
   onResetView,
   onCapture,
   onSpeedChange,
-  onCinemaChange,
+  onFramingChange,
   onExit,
   isActive,
 }) {
@@ -25,7 +26,9 @@ export function createPhotoOverlay({
   const frameEl = document.getElementById('photoFrame');
   const fovInput = document.getElementById('photoFovInput');
   const fovValEl = document.getElementById('photoFovVal');
-  const cinemaBtn = document.getElementById('photoCinemaBtn');
+  const placementSelect = document.getElementById('photoPlacement');
+  const exportSize = document.getElementById('photoExportSize');
+  const aspectButtons = [...screenEl.querySelectorAll('[data-photo-aspect]')];
   const hideUiBtn = document.getElementById('photoHideUiBtn');
   const resetBtn = document.getElementById('photoResetBtn');
   const saveBtn = document.getElementById('photoSaveBtn');
@@ -33,7 +36,7 @@ export function createPhotoOverlay({
   const speedButtons = screenEl ? Array.from(screenEl.querySelectorAll('[data-photo-speed]')) : [];
 
   let uiHidden = false;
-  let cinema = false;
+  let aspect = 0;
   let timeScale = 0;
 
   // Pointer drag & two-finger pinch state
@@ -45,13 +48,15 @@ export function createPhotoOverlay({
   }
 
   function syncFrame() {
+    const actual = getExportFrame?.(aspect);
+    exportSize.textContent = actual ? `${actual.width} × ${actual.height}` : '';
     if (!frameEl) return;
-    frameEl.hidden = !cinema;
-    if (!cinema) return;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     if (!width || !height) return;
-    const frame = getWallpaperFrame(width, height, true);
+    const frame = getWallpaperFrame(width, height, aspect);
+    frameEl.hidden = frame.width === width && frame.height === height;
+    if (frameEl.hidden) return;
     const left = (100 * frame.x) / width;
     const top = (100 * frame.y) / height;
     const right = (100 * (width - frame.x - frame.width)) / width;
@@ -63,8 +68,11 @@ export function createPhotoOverlay({
     if (toolbarEl) toolbarEl.hidden = uiHidden;
     if (revealUiBtn) revealUiBtn.hidden = !uiHidden;
     syncFrame();
-    cinemaBtn?.setAttribute('aria-pressed', String(cinema));
-    cinemaBtn?.classList.toggle('active', cinema);
+    for (const button of aspectButtons) {
+      const active = Number(button.dataset.photoAspect) === aspect;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
     hideUiBtn?.classList.toggle('active', uiHidden);
     speedButtons.forEach((b) => {
       const active = Number(b.dataset.photoSpeed) === timeScale;
@@ -79,6 +87,7 @@ export function createPhotoOverlay({
     if (fovInput) fovInput.value = '45';
     updateFovLabel(45);
     setOverlayVisible(screenEl, true);
+    onFramingChange?.(aspect, placementSelect.value);
     syncUi();
   }
 
@@ -103,11 +112,17 @@ export function createPhotoOverlay({
     onSetFov?.(val);
   });
 
-  cinemaBtn?.addEventListener('click', () => {
-    onClickSound?.();
-    cinema = !cinema;
-    onCinemaChange?.(cinema);
-    syncUi();
+  for (const button of aspectButtons) {
+    button.addEventListener('click', () => {
+      onClickSound?.();
+      aspect = Number(button.dataset.photoAspect);
+      onFramingChange?.(aspect, placementSelect.value);
+      syncUi();
+    });
+  }
+
+  placementSelect.addEventListener('change', () => {
+    onFramingChange?.(aspect, placementSelect.value);
   });
 
   hideUiBtn?.addEventListener('click', () => {
@@ -130,7 +145,7 @@ export function createPhotoOverlay({
   });
 
   saveBtn?.addEventListener('click', () => {
-    onCapture?.(cinema);
+    onCapture?.(aspect);
   });
 
   exitBtn?.addEventListener('click', () => {
@@ -174,6 +189,7 @@ export function createPhotoOverlay({
   };
   canvas.addEventListener('pointerup', endPointer);
   canvas.addEventListener('pointercancel', endPointer);
+  canvas.addEventListener('lostpointercapture', endPointer);
   canvas.addEventListener(
     'wheel',
     (e) => {
@@ -189,7 +205,6 @@ export function createPhotoOverlay({
     hide,
     syncFrame,
     syncUi,
-    isCinema: () => cinema,
     getTimeScale: () => timeScale,
     getUiHidden: () => uiHidden,
     revealUi: () => {

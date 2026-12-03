@@ -1,4 +1,4 @@
-import { getBoostApproach } from './objectives.js';
+import { getBoostApproach, getDockRelativeSpeed } from './objectives.js';
 import { clamp } from '../../core/math.js';
 import { BOOST_CONFIG, DOCK_CONFIG, RADAR_MAX_RANGE, STARDUST_CONFIG, getMasteryRule } from '../constants.js';
 
@@ -107,6 +107,8 @@ export function buildHudSnapshot(ctx) {
         locked: obj.locked,
         speedQualified: obj.speedQualified,
         holdDuration: obj.holdDuration,
+        relativeSpeed: obj.kind === 'dock' ? getDockRelativeSpeed(ship, obj) : undefined,
+        maxRelativeSpeed: obj.maxRelativeSpeed,
         isProbe: false,
       });
     }
@@ -200,12 +202,17 @@ export function buildHudSnapshot(ctx) {
   const activeDock = activeTargets.find((t) =>
     t.kind === 'dock' && !t.locked && t.dist <= t.radius + DOCK_CONFIG.approachMargin
   );
+  const dockHoldDuration = activeDock?.holdDuration ?? DOCK_CONFIG.defaultHoldSec;
   const dockingTarget = activeDock
     ? {
+        id: activeDock.id,
         label: activeDock.label,
         progress: activeDock.progress,
         speedQualified: activeDock.speedQualified,
-        holdDuration: activeDock.holdDuration ?? DOCK_CONFIG.defaultHoldSec,
+        relativeSpeed: activeDock.relativeSpeed,
+        maxRelativeSpeed: activeDock.maxRelativeSpeed ?? DOCK_CONFIG.maxRelSpeed,
+        holdDuration: dockHoldDuration,
+        remainingSec: dockHoldDuration * (1 - activeDock.progress),
         inRange: activeDock.inRange,
       }
     : null;

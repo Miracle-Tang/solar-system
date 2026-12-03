@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { PerspectiveCamera, Vector3 } from 'three';
-import { createFrameBudget, projectViewPoint } from '../../src/render/sceneManager.js';
+import { createFrameBudget, getWallpaperFrame, projectViewPoint } from '../../src/render/sceneManager.js';
 import { createPlaytestRecorder } from '../../src/core/playtest.js';
 import { mulberry32, TAU } from '../../src/core/math.js';
 import { createDebrisOrbits } from '../../src/render/solarObjects.js';
@@ -26,6 +26,13 @@ test('graphics: scales down on sustained drops and recovers after a longer stabl
   assert.equal(budget.scale, 1);
   for (let frame = 0; frame < 36 * 12; frame++) budget.sample(0.09);
   assert.equal(budget.scale, 0.5);
+});
+
+test('wallpaper crops use the same centered frame for landscape, portrait and cinema', () => {
+  assert.deepEqual(getWallpaperFrame(1920, 1080, 16 / 9), { x: 0, y: 0, width: 1920, height: 1080 });
+  assert.deepEqual(getWallpaperFrame(1920, 1080, 9 / 16), { x: 656, y: 0, width: 608, height: 1080 });
+  assert.deepEqual(getWallpaperFrame(1080, 1920, 16 / 9), { x: 0, y: 656, width: 1080, height: 608 });
+  assert.deepEqual(getWallpaperFrame(1920, 1080, 2.39), { x: 0, y: 138, width: 1920, height: 803 });
 });
 
 test('projection preserves left/right behind the camera and distinguishes depth clipping', () => {

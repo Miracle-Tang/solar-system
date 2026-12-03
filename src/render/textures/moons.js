@@ -22,12 +22,12 @@ export function generateIoTextures() {
   const bCtx = bumpCanvas.getContext('2d');
   const img = ctx.createImageData(w, h);
   const bImg = bCtx.createImageData(w, h);
-  const calderas = makeCraters(7103, 24, 0.03, 0.11);
+  const calderas = makeCraters(7103, 25, 0.024, 0.135);
   const rowCalderas = [];
   const craterOut = { height: 0, ejecta: 0 };
   const rgb = [0, 0, 0];
-  const ioYellow = [236, 206, 78];
-  const ioOrange = [216, 124, 42];
+  const ioYellow = [238, 211, 110];
+  const ioOrange = [201, 131, 54];
   const { cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
@@ -45,15 +45,14 @@ export function generateIoTextures() {
       const n2 = fbm3D(sx * 8.5, sy * 8.5, sz * 8.5, 3, 7187);
       mixRGBTo(rgb, ioYellow, ioOrange, smoothstep(0.32, 0.72, n1));
       mixRGBScalar(rgb, 142, 114, 40, smoothstep(0.55, 0.85, n2) * 0.55);
-      mixRGBScalar(rgb, 248, 242, 204, smoothstep(0.7, 0.9, n1 * n2 * 1.6) * 0.65);
+      mixRGBScalar(rgb, 246, 235, 199, smoothstep(0.60, 0.88, n1 * n2 * 1.7) * 0.62);
 
       sampleCraters(sx, sy, sz, rowCalderas, craterOut);
       const cH = craterOut.height;
-      if (cH < -0.1) {
-        mixRGBScalar(rgb, 46, 32, 22, clamp(-cH * 1.2, 0, 0.92));
-      } else if (cH > 0.04) {
-        mixRGBScalar(rgb, 238, 102, 34, clamp(cH * 2.2, 0, 0.7));
-      }
+      const vent = smoothstep(0.11, 0.44, -cH);
+      const halo = smoothstep(0.016, 0.13, Math.max(cH, craterOut.ejecta));
+      mixRGBScalar(rgb, 167, 71, 40, halo * 0.65);
+      mixRGBScalar(rgb, 57, 39, 31, vent * 0.88);
 
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);
@@ -87,11 +86,13 @@ export function generateEuropaTextures() {
 
   const rng = mulberry32(7307);
   const planes = [];
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 28; i++) {
     const a = rng() * TAU;
     const b = (rng() * 2 - 1) * 0.95;
     const s = Math.sqrt(1 - b * b);
-    planes.push({ x: Math.cos(a) * s, y: b, z: Math.sin(a) * s, width: lerp(0.012, 0.032, rng()) });
+    const major = i < 9;
+    const width = major ? lerp(0.013, 0.025, rng()) : lerp(0.004, 0.011, rng());
+    planes.push({ x: Math.cos(a) * s, y: b, z: Math.sin(a) * s, width, strength: major ? 1 : 0.34 });
   }
 
   const rgb = [0, 0, 0];
@@ -112,6 +113,8 @@ export function generateEuropaTextures() {
       const ice = fbm3D(sx * 3.5, sy * 3.5, sz * 3.5, 4, 7331);
       const warp = (fbm3D(sx * 6.0, sy * 6.0, sz * 6.0, 3, 7393) - 0.5) * 0.08;
       mixRGBTo(rgb, eurDark, eurLight, ice);
+      const frost = smoothstep(0.40, 0.72, ice + warp * 2);
+      mixRGBScalar(rgb, 244, 247, 241, frost * 0.28);
 
       let crack = 0;
       let ridge = 0;
@@ -120,8 +123,8 @@ export function generateEuropaTextures() {
         const dist = Math.abs(sx * p.x + sy * p.y + sz * p.z + warp);
         if (dist < p.width) {
           const centerDist = dist / p.width;
-          crack = Math.max(crack, 1 - centerDist);
-          ridge = Math.max(ridge, smoothstep(0.28, 0.55, centerDist) * (1 - smoothstep(0.55, 0.96, centerDist)));
+          crack = Math.max(crack, (1 - centerDist) * p.strength);
+          ridge = Math.max(ridge, smoothstep(0.28, 0.55, centerDist) * (1 - smoothstep(0.55, 0.96, centerDist)) * p.strength);
         }
       }
 

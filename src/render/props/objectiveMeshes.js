@@ -234,7 +234,7 @@ function buildScanBeaconMesh(_obj, group) {
   ring2.position.y = 1.1;
   group.add(ring2);
 
-  const rangeGeo = new THREE.RingGeometry(4.2, 4.65, 48);
+  const rangeGeo = new THREE.RingGeometry(4.55, 4.65, 64);
   rangeGeo.rotateX(-Math.PI / 2);
   const rangeMat = new THREE.MeshBasicMaterial({
     color: RENDER_PALETTE.cyan,
@@ -336,13 +336,13 @@ function syncScanBeaconMesh(entry, obj, elapsed, dt, primaryTargetId) {
   core.material.emissiveIntensity = primary ? 1.35 : 0.45;
   core.scale.setScalar(primary ? 1 : 0.72);
   ring1.material.opacity = primary ? 0.82 : 0.30;
-  ring2.visible = primary;
+  ring2.visible = primary && obj.inRange;
   rangeRing.scale.setScalar(obj.scanRadius / 4.65);
   rangeRing.visible = !obj.locked && primary;
-  rangeMat.opacity = obj.inRange ? 0.56 : 0.16;
+  rangeMat.opacity = obj.inRange ? 0.46 : 0.12;
   if (beamMat?.uniforms) {
     beamMat.uniforms.uTime.value = elapsed;
-    beamMat.uniforms.uOpacity.value = primary ? (obj.inRange ? 0.22 : 0.14) : 0.03;
+    beamMat.uniforms.uOpacity.value = primary ? (obj.inRange ? 0.18 : 0.07) : 0;
     beamMat.uniforms.uColor.value.setHex(obj.inRange ? 0xffd288 : RENDER_PALETTE.cyan);
   }
   if (bracketGroup && bracketMat) {
@@ -352,7 +352,7 @@ function syncScanBeaconMesh(entry, obj, elapsed, dt, primaryTargetId) {
     bracketGroup.scale.setScalar(5.9 - lt * 2.35);
     bracketGroup.rotation.y += dt * (0.65 + lt * 1.85);
     bracketMat.color.setHex(lt > 0.35 ? 0xffd288 : RENDER_PALETTE.cyan);
-    bracketMat.opacity = 0.32 + lt * 0.58;
+    bracketMat.opacity = 0.15 + lt * 0.55;
   }
 }
 

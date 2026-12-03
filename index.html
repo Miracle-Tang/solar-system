@@ -374,10 +374,13 @@
       </div>
     </div>
 
+    <div id="hudShipMarker" class="hud-ship-marker" aria-hidden="true" hidden></div>
+
     <!-- Live Scan-Ready / Docking Prompt Pill -->
     <div id="hudScanPrompt" class="hud-scan-prompt glass-panel" hidden>
       <span class="scan-pulse-ring" aria-hidden="true"></span>
       <span id="hudScanPromptText" role="status">目标已进入扫描范围 · 按 <kbd>Space</kbd> 扫描</span>
+      <span class="scan-dock-readout num" id="hudDockReadout" hidden></span>
       <span class="scan-dock-bar" id="hudDockBar" hidden aria-hidden="true">
         <span class="scan-dock-fill" id="hudDockFill" style="transform: scaleX(0)"></span>
       </span>
@@ -700,9 +703,12 @@
     <div id="photoFrame" class="photo-frame" hidden aria-hidden="true"></div>
 
     <div id="photoToolbar" class="photo-toolbar glass-panel">
-      <div class="photo-group">
-        <span class="eyebrow">PHOTO MODE</span>
-        <span class="photo-hint">拖拽环绕 · 滚轮缩放</span>
+      <div class="photo-group photo-ratios" role="group" aria-label="壁纸画幅">
+        <button type="button" class="photo-chip active" data-photo-aspect="0" aria-pressed="true">原画幅</button>
+        <button type="button" class="photo-chip" data-photo-aspect="1.7777777777777777" aria-pressed="false">16:9</button>
+        <button type="button" class="photo-chip" data-photo-aspect="0.5625" aria-pressed="false">9:16</button>
+        <button type="button" id="photoCinemaBtn" class="photo-chip" data-photo-aspect="2.39" aria-pressed="false">2.39:1</button>
+        <output id="photoExportSize" class="photo-export-size num" aria-label="壁纸导出尺寸"></output>
       </div>
 
       <div class="photo-group" role="group" aria-label="时间流速">
@@ -717,11 +723,16 @@
         <span id="photoFovVal" class="photo-fov-val num">45°</span>
       </label>
 
-      <div class="photo-group">
-        <button type="button" id="photoCinemaBtn" class="photo-chip" aria-pressed="false">2.39:1 画幅</button>
+      <select id="photoPlacement" class="photo-chip" aria-label="主体构图">
+        <option value="center">主体居中</option>
+        <option value="left">左侧留白</option>
+        <option value="top">顶部留白</option>
+      </select>
+
+      <div class="photo-group photo-actions">
         <button type="button" id="photoHideUiBtn" class="photo-chip">纯净画面</button>
         <button type="button" id="photoResetBtn" class="photo-chip">重置机位</button>
-        <button type="button" id="photoSaveBtn" class="btn btn-primary btn-sm">导出高清壁纸 PNG</button>
+        <button type="button" id="photoSaveBtn" class="btn btn-primary btn-sm">导出 PNG</button>
         <button type="button" id="photoExitBtn" class="btn btn-ghost btn-sm">退出 <kbd class="kbd-inline">H</kbd></button>
       </div>
     </div>

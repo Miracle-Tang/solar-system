@@ -39,7 +39,9 @@
   flex-wrap: wrap;
   gap: 12px;
   padding: 10px 14px;
-  max-width: calc(100vw - 24px);
+  width: min(760px, calc(100vw - 24px));
+  max-height: min(62dvh, 260px);
+  overflow-y: auto;
   pointer-events: auto;
 }
 
@@ -50,9 +52,23 @@
   gap: 6px;
 }
 
-.photo-hint {
-  font-size: 11.5px;
-  color: var(--text-muted);
+.photo-ratios {
+  flex-basis: 100%;
+  justify-content: center;
+}
+
+.photo-export-size {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-inline-start: 4px;
+}
+
+.photo-actions {
+  justify-content: center;
+}
+
+select.photo-chip {
+  color-scheme: dark;
 }
 
 .photo-fov-wrap {

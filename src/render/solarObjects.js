@@ -554,7 +554,7 @@ export function createSolarSystem(scene) {
     gravityInfo = null,
     reducedMotion = false,
     performanceMode = false,
-    { ship = null, deferBackgroundTextures = false, orbitOpacityScale = 1, flightFocus = false, showGravityGuides = true } = {}
+    { ship = null, deferBackgroundTextures = false, orbitOpacityScale = 1, flightFocus = false, showGravityGuides = true, showDebris = true } = {}
   ) {
     const jumped = lastSimTime === null || Math.abs(simTimeSec - lastSimTime) > 1.5;
     lastSimTime = simTimeSec;
@@ -659,7 +659,10 @@ export function createSolarSystem(scene) {
       }
     }
 
+    mainBelt.mesh.visible = showDebris;
+    kuiperBelt.mesh.visible = showDebris;
     if (saturnPebbles) {
+      saturnPebbles.mesh.visible = showDebris;
       const u = saturnPebbles.mat.userData.debrisUniforms;
       u.uOrbitTime.value = animTime;
       u.uAnimTime.value = animTime;
