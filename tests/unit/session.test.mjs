@@ -476,3 +476,46 @@ test('gameSession: render state interpolation, skipSnapshot equivalence, and uni
     }
   }
 });
+
+test('scan pickup prompt matches scanner reach, cooldown and contact-only rules', () => {
+  const pickups = [];
+  const run = createGameSession(getLevelById(10), {
+    onEvent(type, payload) { if (type === 'pickup') pickups.push(payload); },
+  });
+  run.start();
+  const [cell, next] = run.objectives;
+  Object.assign(run.ship, { x: cell.x, z: cell.z + 10, energy: 20, shield: 1 });
+  assert.equal(run.getHudSnapshot().scanTargetKind, 'pickup');
+  assert.equal(run.getHudSnapshot().scanTargetLabel, cell.label);
+  assert.equal(run.triggerScan().hits, 1);
+  assert.equal(pickups[0].id, cell.id);
+  assert.ok(run.ship.energy > 20);
+  assert.equal(run.ship.shield, 2);
+  Object.assign(run.ship, { x: next.x, z: next.z + 10 });
+  assert.ok(run.getHudSnapshot().scanCooldown > 0);
+  assert.equal(run.triggerScan().fired, false);
+
+  const rings = createGameSession(getLevelById(7));
+  rings.start();
+  const crystal = rings.objectives[0];
+  Object.assign(rings.ship, { x: crystal.x, z: crystal.z + 8 });
+  assert.notEqual(rings.getHudSnapshot().scanTargetKind, 'pickup');
+  rings.triggerScan();
+  assert.equal(crystal.completed, false);
+});
+
+test('trajectory reuses samples across frames without leaking points between sessions', () => {
+  const a = createGameSession(getLevelById(16));
+  const b = createGameSession(getLevelById(16));
+  for (const run of [a, b]) {
+    run.start();
+    Object.assign(run.ship, { vx: 30, speed: 30 });
+    run.updateTrajectory();
+  }
+  const point = a.trajectory[0];
+  assert.notEqual(point, b.trajectory[0]);
+  a.ship.x += 2;
+  a.updateTrajectory();
+  assert.equal(a.trajectory[0], point);
+  assert.notEqual(point.x, b.trajectory[0].x);
+});

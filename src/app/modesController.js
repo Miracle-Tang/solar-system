@@ -62,12 +62,13 @@ export function createModesController({
       scene.resetPhotoView();
       requestFrame();
     },
-    onFramingChange: (aspect, placement) => {
-      scene.setPhotoFraming(aspect, placement);
+    onFramingChange: (aspect, placement, solo) => {
+      scene.setPhotoFraming(aspect, placement, solo);
       requestFrame();
     },
     onSpeedChange: (speed) => {
       photoTimeScale = speed;
+      startLoop();
     },
     onCapture: (aspect) => {
       sound.playShutter();

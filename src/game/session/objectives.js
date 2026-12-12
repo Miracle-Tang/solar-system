@@ -60,9 +60,19 @@ export function stepStardustCollection(ctx, safeDt) {
   }
 }
 
+export function canScanPickup(obj, dist, scanRadius) {
+  return !obj.completed && !obj.locked && obj.scanCollect !== false && !obj.clearHazardId &&
+    (obj.kind === 'collect_crystal' || obj.kind === 'pickup_cell') && dist <= scanRadius * 0.8;
+}
+
 function handlePickupObjective(obj, dist, ctx) {
   if (dist > (obj.radius || 6)) return;
   if (obj.clearHazardId && ctx.hazards.some((hazard) => hazard.id === obj.clearHazardId && hazard.active)) return;
+  collectPickup(obj, ctx);
+  if (obj.sequentialIndex >= 0) ctx.updateDynamicPositions(0);
+}
+
+function collectPickup(obj, ctx) {
   const { ship, emit } = ctx;
   obj.completed = true;
   obj.progress = 1;
@@ -86,7 +96,6 @@ function handlePickupObjective(obj, dist, ctx) {
     x: obj.x,
     z: obj.z,
   });
-  if (obj.sequentialIndex >= 0) ctx.updateDynamicPositions(0);
 }
 
 /**
@@ -286,34 +295,9 @@ export function performScanPulse(ctx) {
       if (!nearestMiss || gap < nearestMiss.gap) {
         nearestMiss = { label: obj.label, gap };
       }
-    } else if (
-      obj.scanCollect !== false &&
-      (obj.kind === 'collect_crystal' || obj.kind === 'pickup_cell') &&
-      !obj.clearHazardId &&
-      dist <= effectiveScanDefault * 0.8
-    ) {
-      obj.completed = true;
-      obj.progress = 1;
+    } else if (canScanPickup(obj, dist, effectiveScanDefault)) {
+      collectPickup(obj, ctx);
       hits += 1;
-      ctx.score += SCORE_CONFIG.pickupCrystalOrCell;
-      if (obj.kind === 'pickup_cell') {
-        ship.energy = clamp(ship.energy + SCORE_CONFIG.energyCellRestore, 0, ship.maxEnergy);
-        if (ship.shield < ship.maxShield) ship.shield += 1;
-      }
-      emit('pickup', {
-        kind: obj.kind === 'pickup_cell' ? 'cell' : 'crystal',
-        x: obj.x,
-        z: obj.z,
-        combo: Math.max(1, ctx.combo),
-        score: ctx.score,
-      });
-      emit('objective_complete', {
-        id: obj.id,
-        kind: obj.kind,
-        label: obj.label,
-        x: obj.x,
-        z: obj.z,
-      });
     }
   }
 

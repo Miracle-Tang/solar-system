@@ -1,6 +1,22 @@
 import * as THREE from 'three';
 import { COLORSPACE_FOOTER_GLSL } from './common.js';
 
+// Broad painted values, softened at their boundaries to keep the globe volumetric.
+const ORBITAL_LIGHT_GLSL = /* glsl */ `
+  float paintedLight(float light) {
+    float value = 0.12 + 0.30 * smoothstep(0.05, 0.12, light)
+      + 0.32 * smoothstep(0.34, 0.42, light) + 0.26 * smoothstep(0.72, 0.82, light);
+    return mix(light, value, 0.36);
+  }
+
+  vec3 limbLight(vec3 normal, vec3 viewDir, float sun) {
+    float facing = max(dot(normal, viewDir), 0.0);
+    vec3 edge = mix(vec3(0.18, 0.26, 0.98), vec3(0.68, 0.92, 1.0), smoothstep(-0.34, 0.38, sun));
+    float glint = 1.0 - smoothstep(0.04, 0.16, facing);
+    return edge * (glint * 0.43 + 0.14 * (1.0 - smoothstep(0.1, 0.46, facing)));
+  }
+`;
+
 /**
  * Earth Day/Night shader with ocean specular glint, cloud shadow, terminator twilight, and city lights.
  */
@@ -38,6 +54,7 @@ export function createEarthMaterial({ map, nightMap, roughnessMap, bumpMap, clou
       }
     `,
     fragmentShader: /* glsl */ `
+      ${ORBITAL_LIGHT_GLSL}
       uniform sampler2D uDayMap;
       uniform sampler2D uNightMap;
       uniform sampler2D uRoughnessMap;
@@ -81,25 +98,29 @@ export function createEarthMaterial({ map, nightMap, roughnessMap, bumpMap, clou
         }
 
         float dayFactor = smoothstep(-0.08, 0.18, ndotl);
-        float diffuse = max(ndotl, 0.0) * cloudShadow;
+        float diffuse = paintedLight(max(ndotl, 0.0)) * cloudShadow;
 
         vec3 H = normalize(sunDir + viewDir);
         float specMask = clamp(1.0 - rough * 1.15, 0.0, 1.0);
         float spec = pow(max(dot(bumpedN, H), 1e-4), 46.0) * specMask * 0.78 * smoothstep(0.0, 0.22, ndotlRaw);
 
         float twArg = (ndotlRaw - 0.02) / 0.11;
-        float twilight = exp(-(twArg * twArg)) * 0.25;
-        vec3 twilightCol = vec3(0.98, 0.44, 0.18) * twilight;
+        float twilight = exp(-(twArg * twArg)) * 0.075;
+        vec3 twilightCol = vec3(1.0, 0.26, 0.49) * twilight;
 
-        vec3 nightAmbient = dayTex * vec3(0.048, 0.072, 0.138);
-        float nightMask = smoothstep(0.06, -0.14, ndotlRaw);
+        vec3 nightAmbient = dayTex * vec3(0.074, 0.093, 0.29) + vec3(0.014, 0.009, 0.058);
+        float nightMask = (1.0 - smoothstep(-0.14, 0.06, ndotlRaw));
         vec3 cityGlow = nightTex * nightMask * vec3(1.48, 1.26, 0.94);
 
         float fresnel = pow(max(1.0 - max(dot(N, viewDir), 0.0), 1e-4), 3.1);
         vec3 scatter = vec3(0.24, 0.62, 1.0) * fresnel * smoothstep(-0.24, 0.45, ndotlRaw) * 0.68;
 
         vec3 litDay = dayTex * (diffuse * 1.2 + 0.035) + vec3(1.0, 0.96, 0.88) * spec;
-        vec3 color = mix(nightAmbient, litDay, dayFactor) + twilightCol + cityGlow + scatter;
+        float polar = abs(sin((vUv.y - 0.5) * 3.141593));
+        float arc = (polar - 0.914 - 0.017 * sin(vUv.x * 37.699 + 1.3) - 0.01 * sin(vUv.x * 81.681)) * 52.0;
+        float rays = 0.7 + 0.19 * sin(vUv.x * 383.274) + 0.11 * cos(vUv.x * 741.416);
+        vec3 aurora = vec3(0.03, 0.74, 0.53) * exp(-arc * arc) * rays * nightMask * 0.23;
+        vec3 color = mix(nightAmbient, litDay, dayFactor) + twilightCol + cityGlow + scatter + aurora + limbLight(N, viewDir, ndotlRaw);
 
         gl_FragColor = vec4(color, 1.0);
         ${COLORSPACE_FOOTER_GLSL}
@@ -154,7 +175,8 @@ export function createEarthCloudMaterial(cloudsMap) {
         vec3 nightCol = vec3(0.08, 0.12, 0.22);
         vec3 col = mix(nightCol, dayCol, dayMask) + vec3(0.98, 0.56, 0.26) * twilight;
 
-        float alpha = tex.a * mix(0.09, 0.86, dayMask);
+        float cotton = mix(tex.a, smoothstep(0.28, 0.42, tex.a), 0.48);
+        float alpha = cotton * mix(0.18, 0.92, dayMask);
         gl_FragColor = vec4(col, alpha);
         ${COLORSPACE_FOOTER_GLSL}
       }
@@ -183,6 +205,7 @@ export function createPlanetMaterial({
   ringInner = 1.32,
   ringOuter = 2.38,
   isTitanHaze = false,
+  isComet = false,
 } = {}) {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -208,6 +231,7 @@ export function createPlanetMaterial({
       uPlanetCenter: { value: new THREE.Vector3(0, 0, 0) },
       uRingInner: { value: ringInner },
       uRingOuter: { value: ringOuter },
+      uIsComet: { value: isComet },
       uIsTitanHaze: { value: isTitanHaze ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
@@ -233,6 +257,7 @@ export function createPlanetMaterial({
       }
     `,
     fragmentShader: /* glsl */ `
+      ${ORBITAL_LIGHT_GLSL}
       uniform sampler2D uMap;
       uniform float uHasMap;
       uniform sampler2D uBumpMap;
@@ -256,6 +281,7 @@ export function createPlanetMaterial({
       uniform vec3 uPlanetCenter;
       uniform float uRingInner;
       uniform float uRingOuter;
+      uniform bool uIsComet;
       uniform float uIsTitanHaze;
 
       varying vec2 vUv;
@@ -286,7 +312,7 @@ export function createPlanetMaterial({
         float ndotlRaw = dot(N, sunDir);
         float ndotl = dot(surfN, sunDir);
         float wrapDiff = clamp((ndotl + uDiffuseWrap) / (1.0 + uDiffuseWrap), 0.0, 1.0);
-        float dayMask = smoothstep(-0.10, 0.18, ndotl);
+        float dayMask = smoothstep(-0.065, 0.09, ndotl);
 
         float ringShadow = 1.0;
         if (uHasRingShadow > 0.5 && ndotlRaw > -0.05) {
@@ -311,17 +337,24 @@ export function createPlanetMaterial({
         float spec = pow(max(dot(surfN, H), 1e-4), shininess) * uSpecularStrength * smoothstep(0.0, 0.25, ndotlRaw) * ringShadow;
 
         float termArg = (ndotlRaw - 0.02) / 0.14;
-        float termBand = exp(-(termArg * termArg)) * uTerminatorStrength;
+        float termBand = exp(-(termArg * termArg)) * uTerminatorStrength * 0.48;
         vec3 termGlow = uTerminatorTint * termBand;
 
-        vec3 nightFill = albedo * vec3(0.036, 0.055, 0.108);
-        vec3 litSurface = albedo * (wrapDiff * 1.18 * ringShadow + 0.03) + vec3(0.98, 0.99, 1.0) * spec;
-        vec3 color = mix(nightFill, litSurface, dayMask) + termGlow;
+        vec3 nightFill = albedo * vec3(0.057, 0.058, 0.19) + vec3(0.012, 0.009, 0.048);
+        vec3 sunset = mix(vec3(1.12, 0.52, 0.69), vec3(1.0), smoothstep(0.0, 0.37, ndotlRaw));
+        vec3 litSurface = albedo * sunset * (paintedLight(wrapDiff) * 1.16 * ringShadow + 0.03) + vec3(0.98, 0.99, 1.0) * spec;
+        vec3 color = mix(nightFill, litSurface, dayMask) + termGlow + limbLight(N, viewDir, ndotlRaw);
 
         float fresnel = pow(max(1.0 - max(dot(N, viewDir), 0.0), 1e-4), uRimPower);
-        float sunLimbMod = smoothstep(-0.28, 0.5, ndotlRaw) * 0.88 + 0.12;
+        float sunLimbMod = smoothstep(-0.28, 0.5, ndotlRaw) * 1.22 + 0.065;
+        color += vec3(0.027, 0.067, 0.14) * fresnel * (1.0 - dayMask) * uRimIntensity;
         color += uRimColor * fresnel * uRimIntensity * sunLimbMod * mix(0.45, 1.0, ringShadow);
 
+        if (uIsComet) {
+          float fissure = smoothstep(0.28, 0.84, albedo.g);
+          vec3 ice = mix(vec3(0.08, 0.24, 0.68), vec3(0.27, 1.05, 1.32), fissure);
+          color += ice * (fissure * 0.82 + 0.10 + fresnel * 0.18);
+        }
         if (uIsTitanHaze > 0.5) {
           float outerFresnel = pow(max(1.0 - max(dot(N, viewDir), 0.0), 1e-4), 5.2);
           color += vec3(0.42, 0.68, 0.98) * outerFresnel * smoothstep(-0.1, 0.6, ndotlRaw) * 0.36;
@@ -413,7 +446,12 @@ export function createPlanetaryRingMaterial(
         float phase = 0.88 + 0.18 * abs(dot(viewDir, lightDir)) + forwardScatter;
 
         vec3 litColor = tex.rgb * phase * uPhaseBright;
-        vec3 color = mix(tex.rgb * uShadowTint, litColor, litFactor);
+        float band = vUv.x;
+        vec3 ice = mix(vec3(0.45, 0.86, 1.35), vec3(1.22, 0.64, 0.84), smoothstep(0.21, 0.55, band));
+        ice = mix(ice, vec3(0.54, 0.57, 1.32), smoothstep(0.56, 0.85, band));
+        vec3 color = mix(tex.rgb * (uShadowTint + vec3(0.07, 0.06, 0.23)), litColor * ice, litFactor);
+        float threads = 1.0 - smoothstep(0.001, 0.008, min(abs(band - 0.547), abs(band - 0.679)));
+        color += vec3(0.76, 0.96, 1.32) * threads * litFactor;
 
         gl_FragColor = vec4(color, alpha);
         ${COLORSPACE_FOOTER_GLSL}

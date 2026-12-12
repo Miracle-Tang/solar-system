@@ -29,11 +29,12 @@ export function createStarfieldMaterial() {
 
       void main() {
         vColor = aColor;
-        float twinkle = mix(0.76 + 0.24 * sin(uTime * 1.8 + aPhase), 0.94, uReducedMotion);
-        vAlpha = twinkle;
-        vSpike = smoothstep(3.8, 6.2, aSize);
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = clamp(aSize * uPixelRatio * (520.0 / max(-mvPosition.z, 1.0)), 1.2, 16.0);
+        float twinkle = mix(0.91 + 0.09 * sin(uTime * 1.4 + aPhase), 0.94, uReducedMotion);
+        vAlpha = twinkle * mix(0.44, 1.0, smoothstep(1.35, 4.5, aSize));
+        vSpike = smoothstep(7.2, 9.2, aSize);
+        // Stars are effectively at infinity. Translation would move them through the planets.
+        vec4 mvPosition = vec4(mat3(viewMatrix) * normalize(position) * 2600.0, 1.0);
+        gl_PointSize = clamp((aSize + vSpike * 16.0) * uPixelRatio, 1.45, 72.0);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -46,12 +47,12 @@ export function createStarfieldMaterial() {
         vec2 c = gl_PointCoord - vec2(0.5);
         float d = length(c) * 2.0;
         if (d > 1.0) discard;
-        float core = exp(-d * d * 5.6);
-        float halo = pow(max(1.0 - d, 1e-4), 2.4) * 0.42;
+        float core = exp(-d * d * mix(5.6, 76.0, vSpike));
+        float halo = exp(-d * d * 5.0) * 0.16;
 
-        float spikeX = exp(-abs(c.y) * 28.0) * exp(-abs(c.x) * 4.5);
-        float spikeY = exp(-abs(c.x) * 28.0) * exp(-abs(c.y) * 4.5);
-        float spikes = (spikeX + spikeY) * vSpike * 0.55;
+        vec2 axes = abs(c) * vec2(1.25, 1.0);
+        float diamond = max(axes.x, axes.y) + 9.0 * min(axes.x, axes.y);
+        float spikes = (1.0 - smoothstep(0.16, 0.52, diamond)) * vSpike * 0.92;
 
         float a = clamp((core + halo + spikes) * vAlpha, 0.0, 1.0);
         gl_FragColor = vec4(vColor * (1.0 + core * 0.45 + spikes * 0.6), a);

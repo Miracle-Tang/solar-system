@@ -49,7 +49,7 @@ export function createNebulaSkyMaterial({ linearOutput = false } = {}) {
         float dustRift = smoothstep(0.42, 0.72, sunFbm(d * 6.8 + vec3(4.1, 1.3, -2.8)));
         float coreMask = smoothstep(-0.15, 0.85, d.x * 0.6 + d.z * 0.8) * band;
 
-        vec3 col = vec3(0.006, 0.010, 0.026);
+        vec3 col = vec3(0.003, 0.005, 0.014);
         float mw = band * smoothstep(0.28, 0.86, n1) * (1.0 - dustRift * 0.72);
         col += vec3(0.058, 0.088, 0.225) * mw * 0.78;
 
@@ -64,7 +64,32 @@ export function createNebulaSkyMaterial({ linearOutput = false } = {}) {
 
         float starDust = pow(max(smoothstep(0.58, 0.94, fine), 1e-4), 2.2) * band * (1.0 - dustRift * 0.78);
         col += vec3(0.15, 0.18, 0.25) * starDust * 0.36;
-        return col;
+        // Bake the thin, backlit dust fronts once. No additional full-screen passes.
+        float lane = galCoord + galWarp + (n2 - 0.47) * 0.21;
+        float spine = exp(-lane * lane * 43.0);
+        float veil = smoothstep(0.31, 0.73, n2 * 0.52 + fine * 0.48);
+        float knots = smoothstep(0.40, 0.77, fine + (n1 - 0.48) * 0.42);
+        vec3 tint = mix(vec3(0.068, 0.155, 0.32), vec3(0.39, 0.17, 0.095), coreMask);
+        col += tint * spine * (0.18 + knots) * veil;
+        col += vec3(0.099, 0.043, 0.165) * wideBand * knots * veil * 0.65;
+        col += vec3(0.016, 0.043, 0.082) * smoothstep(0.43, 0.76, n1) * (0.20 + veil);
+        float rift = exp(-85.0 * lane * lane) * smoothstep(0.39, 0.66, n1 + fine * 0.22);
+        // Two asymmetric banks of luminous gas with a bright painted edge.
+        float curl = lane + (n1 - 0.5) * 0.28 + 0.034 * sin(13.0 * d.z + n2 * 3.0);
+        float bank = abs(curl + 0.19);
+        float plume = exp(-bank * 8.0) * (0.22 + 0.78 * veil);
+        float lip = (1.0 - smoothstep(0.0, 0.022, bank)) * knots;
+        vec3 sky = mix(vec3(0.025, 0.24, 0.43), vec3(0.45, 0.085, 0.32), smoothstep(-0.5, 0.64, d.x + d.z));
+        col = col * vec3(0.74, 0.73, 1.14) + vec3(0.003, 0.004, 0.017);
+        col += sky * (0.43 * plume + 0.23 * lip);
+        col += vec3(0.11, 0.044, 0.24) * smoothstep(0.54, 0.57, fine) * wideBand * veil * 0.23;
+        // A tapered auroral fold runs behind the dust, away from the galactic core.
+        float fold = galCoord - 0.44 - 0.10 * sin(d.z * 5.0 + d.x * 3.0) - 0.048 * n1;
+        float ribbon = exp(-abs(fold) * 24.0) * smoothstep(-0.024, 0.003, fold);
+        float silk = exp(-abs(fold - 0.046 - n2 * 0.06) * 48.0);
+        vec3 aurora = mix(vec3(0.016, 0.27, 0.37), vec3(0.31, 0.058, 0.30), smoothstep(-0.35, 0.7, d.z));
+        col += aurora * (ribbon + silk * 0.46) * smoothstep(0.32, 0.72, n1 + n2 * 0.24) * 0.57;
+        return col * (1.0 - 0.65 * rift);
       }
 
       void main() {
@@ -156,7 +181,8 @@ export function createSunMaterial() {
 
         float heat = clamp(gran * 0.72 + fineCells * 0.28 + plage, 0.0, 1.0) * mix(0.38, 1.0, spots);
 
-        vec3 deepRed = vec3(0.76, 0.16, 0.03);
+        heat = mix(heat, 0.26 + smoothstep(0.40, 0.44, heat) * 0.29 + smoothstep(0.60, 0.63, heat) * 0.33, 0.54);
+        vec3 deepRed = vec3(0.76, 0.045, 0.068);
         vec3 plasmaOrange = vec3(1.08, 0.48, 0.08);
         vec3 golden = vec3(1.30, 0.90, 0.34);
         vec3 coreWhite = vec3(1.52, 1.40, 1.10);

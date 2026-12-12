@@ -189,7 +189,7 @@ test('save import rejects unrelated JSON and preserves old numbered and current 
   }
   const storage = createMemoryStorage();
   const save = loadSave(storage);
-  for (const id of [1, 14, 15]) recordLevelResult(save, id, { stars: 3, timeSec: 12 });
+  for (const id of [1, 14, 15, 16]) recordLevelResult(save, id, { stars: 3, timeSec: 12 });
   assert.deepEqual(parseImportedSave(serializeSaveForExport(save)), save);
 
   const legacy = { version: 1, levels: { 2: { completed: true, stars: 3 } },

@@ -23,16 +23,18 @@ export function generateJupiterTextures() {
 
   const palette = [
     [242, 228, 200],
-    [214, 152, 92],
-    [154, 84, 48],
+    [255, 155, 94],
+    [169, 66, 76],
     [232, 212, 182],
-    [186, 114, 70],
-    [118, 124, 138],
+    [217, 100, 62],
+    [123, 110, 167],
     [224, 188, 138],
   ];
 
   const grsLon = LANDMARK_LON.jupiterGreatRedSpot;
   const grsLat = -0.37;
+  const grsCore = [194, 58, 34];
+  const grsSwirl = [232, 118, 62];
   const ovals = [
     { lon: 0.74 * TAU, lat: -0.52, rx: 0.14, ry: 0.055 },
     { lon: 0.16 * TAU, lat: 0.31, rx: 0.11, ry: 0.045 },
@@ -68,6 +70,11 @@ export function generateJupiterTextures() {
 
       const marble = clamp(0.5 + eddy * 0.9 + fine * 0.5, 0, 1);
       mixRGBScalar(rgb, 246, 234, 212, marble * 0.18);
+      // Stretch the existing eddies into thin filaments along the zonal jets.
+      const jet = warpedY * 124 + eddy * 5 + fine * 2;
+      const strands = Math.sin(jet) + 0.45 * Math.sin(jet * 2.3 + warp1 * 9);
+      mixRGBScalar(rgb, 255, 239, 210, smoothstep(0.28, 1.42, strands) * 0.22);
+      mixRGBScalar(rgb, 98, 55, 38, smoothstep(-0.22, -1.35, strands) * 0.16);
       const polar = smoothstep(0.68, 0.96, Math.abs(sy));
       mixRGBScalar(rgb, 112, 108, 122, polar * 0.55);
 
@@ -92,14 +99,15 @@ export function generateJupiterTextures() {
         if (gd < 1.0) {
           const core = smoothstep(1.0, 0.12, gd);
           const ring = smoothstep(0.2, 0.72, gd) * smoothstep(1.0, 0.72, gd);
-          const grsCore = [194, 58, 34];
-          const grsSwirl = [232, 118, 62];
+          const spiral = Math.sin(theta * 3 + gd * 19 + swirlNoise * 5);
           mixRGBTo(spotCol, grsCore, grsSwirl, clamp(ring * 1.4 + swirlNoise * 0.55, 0, 1));
           mixRGBScalar(spotCol, 245, 168, 112, smoothstep(0.32, 0.0, gd) * 0.45);
+          mixRGBScalar(spotCol, 255, 210, 157, (spiral + 1) * 0.15 * ring);
           mixRGBTo(rgb, rgb, spotCol, smoothstep(1.0, 0.75, gd));
           stormHeight = core * 70;
-        } else {
-          const collar = smoothstep(1.35, 1.0, gd) * 0.45;
+        }
+        if (gd > 0.85) {
+          const collar = smoothstep(0.85, 1, gd) * smoothstep(1.35, 1.0, gd) * 0.45;
           mixRGBScalar(rgb, 242, 232, 214, collar);
         }
       }
@@ -109,6 +117,7 @@ export function generateJupiterTextures() {
         let oLon = lon - ov.lon;
         if (oLon > Math.PI) oLon -= TAU;
         if (oLon < -Math.PI) oLon += TAU;
+        if (Math.abs(sy - ov.lat) >= ov.ry || Math.abs(oLon) >= ov.rx) continue;
         const ox = oLon / ov.rx;
         const oy = (sy - ov.lat) / ov.ry;
         const od = Math.sqrt(ox * ox + oy * oy);
@@ -149,12 +158,12 @@ export function generateSaturnTextures() {
   const aImg = aCtx.createImageData(w, h);
 
   const bands = [
-    [246, 232, 192],
-    [232, 206, 152],
-    [210, 178, 120],
-    [238, 220, 175],
-    [194, 160, 108],
-    [226, 202, 154],
+    [250, 214, 147],
+    [255, 180, 127],
+    [197, 123, 146],
+    [255, 222, 166],
+    [244, 159, 107],
+    [255, 204, 163],
   ];
 
   const rgb = [0, 0, 0];
@@ -166,27 +175,36 @@ export function generateSaturnTextures() {
     const sinLat = Math.sin(latAngle);
     const sy = Math.cos(latAngle);
 
+    const northPole = smoothstep(0.76, 0.97, sy);
+    const southPole = smoothstep(0.78, 0.97, -sy);
     for (let x = 0; x < w; x++) {
       const sx = cosLon[x] * sinLat;
       const sz = sinLon[x] * sinLat;
       const idx = (y * w + x) * 4;
 
-      const gentleWarp = (fbm3D(sx * 3.0, sy * 9.0, sz * 3.0, 3, 2101) - 0.5) * 0.045;
+      const gentleWarp = (fbm3D(sx * 3.0, sy * 9.0, sz * 3.0, 3, 2101) - 0.5) * 0.079;
       const yw = sy + gentleWarp;
       const coord = (yw + 1) * 4.5 + Math.sin(yw * 16) * 0.2;
       const bi = Math.abs(Math.floor(coord)) % bands.length;
       const bn = (bi + 1) % bands.length;
-      const f = smoothstep(0.1, 0.9, coord - Math.floor(coord));
+      const f = smoothstep(0.32, 0.78, coord - Math.floor(coord));
       mixRGBTo(rgb, bands[bi], bands[bn], f);
       const fineBands = Math.sin(yw * 125 + gentleWarp * 13) * 0.6 + Math.sin(yw * 218) * 0.4;
-      const haze = 0.026 * (1 + fineBands);
+      const haze = 0.071 * (1 + fineBands);
       mixRGBScalar(rgb, 141, 112, 85, haze);
-      mixRGBScalar(rgb, 249, 236, 203, (0.055 - haze) * 0.72);
+      mixRGBScalar(rgb, 249, 236, 203, (0.145 - haze) * 0.72);
 
-      const northPole = smoothstep(0.76, 0.97, sy);
-      const southPole = smoothstep(0.78, 0.97, -sy);
       mixRGBScalar(rgb, 132, 146, 152, northPole * 0.55);
       mixRGBScalar(rgb, 168, 154, 124, southPole * 0.35);
+      if (sy > 0.94) {
+        // Distance to six jet fronts in the polar plane, continuous at the UV seam.
+        const edge = Math.max(Math.abs(sx), 0.5 * Math.abs(sx) + 0.8660254 * Math.abs(sz));
+        const jet = edge - 0.22 + gentleWarp * 0.45;
+        mixRGBScalar(rgb, 57, 115, 126, smoothstep(0.012, -0.018, jet) * 0.72);
+        mixRGBScalar(rgb, 211, 232, 204, expBand(jet, 0.009) * 0.72);
+        mixRGBScalar(rgb, 211, 177, 119, expBand(sinLat - 0.052, 0.014) * 0.76);
+        mixRGBScalar(rgb, 37, 57, 70, smoothstep(0.05, 0.025, sinLat) * 0.9);
+      }
 
       aImg.data[idx] = Math.round(clamp(rgb[0], 0, 255));
       aImg.data[idx + 1] = Math.round(clamp(rgb[1], 0, 255));
@@ -373,7 +391,10 @@ export function generateNeptuneTextures() {
       const band = Math.sin(sy * 13.0 + wind * 2.4) * 0.5 + 0.5;
       mixRGBTo(rgb, nepDark, nepLight, band * 0.54 + wind * 0.46);
 
-      const cirrus = smoothstep(0.65, 0.84, streak) * latFade;
+      const stream = Math.sin(sy * 64 + wind * 7 + streak * 4);
+      const cirrus = smoothstep(0.62, 0.76, streak + stream * 0.05) * latFade;
+      mixRGBScalar(rgb, 99, 58, 200, smoothstep(-0.25, -0.97, stream) * wind * 0.47);
+      mixRGBScalar(rgb, 60, 226, 255, smoothstep(0.38, 0.96, stream) * streak * 0.4);
       mixRGBScalar(rgb, 224, 244, 255, cirrus * 0.72);
 
       let dLon = lon - spotLon;

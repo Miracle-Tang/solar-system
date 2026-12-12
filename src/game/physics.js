@@ -110,6 +110,10 @@ function applyShieldDamage(ship, amount, source, events, noDamage) {
   return actual;
 }
 
+function influenceRange(body) {
+  return (body.size || 2) * 5.2 + 38;
+}
+
 function accumulateGravity(x, z, worldBodies, out, trackStrongest = false) {
   let ax = 0;
   let az = 0;
@@ -124,10 +128,9 @@ function accumulateGravity(x, z, worldBodies, out, trackStrongest = false) {
     const dx = body.x - x;
     const dz = body.z - z;
     const distSq = dx * dx + dz * dz;
+    const influenceRadius = influenceRange(body);
+    if (distSq > influenceRadius * influenceRadius || distSq < 1e-8) continue;
     const dist = Math.sqrt(distSq);
-    const bodySize = body.size || 2;
-    const influenceRadius = bodySize * 5.2 + 38;
-    if (dist > influenceRadius || dist < 1e-4) continue;
 
     // Smooth radial fade-in so distant planets never annoyingly tug the ship
     const t = clamp(1 - dist / influenceRadius, 0, 1);
@@ -149,7 +152,7 @@ function accumulateGravity(x, z, worldBodies, out, trackStrongest = false) {
         x: body.x,
         y: body.y || 0,
         z: body.z,
-        size: bodySize,
+        size: body.size || 2,
         gravityMass: mass,
         dist,
         distance: dist,
@@ -565,7 +568,8 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
 }
 
 export function computeTrajectoryPreview(ship, worldBodies = [], steps = 28, stepDt = 0.065, options = {}) {
-  const points = [];
+  const points = options.points ?? [];
+  points.length = 0;
   if (!ship) return points;
   let px = ship.x;
   let pz = ship.z;
@@ -582,36 +586,72 @@ export function computeTrajectoryPreview(ship, worldBodies = [], steps = 28, ste
   const refVx = options.brakeRelativeTo?.vx ?? 0;
   const refVz = options.brakeRelativeTo?.vz ?? 0;
   const baseDrag = SHIP_CONFIG.linearDrag * (Number.isFinite(options.linearDragScale) ? options.linearDragScale : 1);
-  const dragFactor = Math.exp(-(ship.boostTimer > 0 ? baseDrag * 0.45 : baseDrag) * stepDt);
+  const drag = Math.exp(-baseDrag * stepDt);
+  const boostDrag = Math.exp(-baseDrag * 0.45 * stepDt);
+  const slipDrag = Math.exp(-baseDrag * 0.55 * stepDt);
   const brakeFactor = Math.exp(-SHIP_CONFIG.brakeDamping * stepDt);
   const gravOut = { ax: 0, az: 0 };
 
+  // Static bodies outside the maximum travel envelope cannot affect any sample.
+  const horizon = steps * stepDt;
+  const maxInitial = Math.max(Math.hypot(vx, vz), Math.hypot(refVx, refVz),
+    ship.dashTimer > 0 ? SHIP_CONFIG.dashSpeed : 0);
+  const reach = baseDrag < 0 ? Infinity : horizon * (maxInitial + SHIP_CONFIG.gravityMaxAccel * horizon);
+  const nearby = options.candidates ?? [];
+  nearby.length = 0;
+  for (const body of worldBodies) {
+    const limit = reach + influenceRange(body);
+    const dx = body.x - px;
+    const dz = body.z - pz;
+    if (dx * dx + dz * dz <= limit * limit) nearby.push(body);
+  }
+
   for (let i = 0; i < steps; i++) {
-    accumulateGravity(px, pz, worldBodies, gravOut, false);
-    if (isBraking) {
-      vx = refVx + (vx - refVx + gravOut.ax * stepDt) * brakeFactor;
-      vz = refVz + (vz - refVz + gravOut.az * stepDt) * brakeFactor;
+    const time = i * stepDt;
+    const dashing = time < ship.dashTimer;
+    const boosted = time + stepDt < ship.boostTimer;
+    if (dashing) {
+      vx = damp(vx, ship.forwardX * SHIP_CONFIG.dashSpeed, 9, stepDt);
+      vz = damp(vz, ship.forwardZ * SHIP_CONFIG.dashSpeed, 9, stepDt);
     } else {
-      vx = (vx + gravOut.ax * stepDt) * dragFactor;
-      vz = (vz + gravOut.az * stepDt) * dragFactor;
+      if (isBraking) {
+        const dx = (vx - refVx) * brakeFactor;
+        const dz = (vz - refVz) * brakeFactor;
+        const settled = dx * dx + dz * dz < 0.35 ** 2;
+        vx = refVx + (settled ? 0 : dx);
+        vz = refVz + (settled ? 0 : dz);
+      } else {
+        const factor = boosted ? boostDrag : time < ship.slipstreamTimer ? slipDrag : drag;
+        vx *= factor;
+        vz *= factor;
+      }
+      accumulateGravity(px, pz, nearby, gravOut);
+      vx += gravOut.ax * stepDt;
+      vz += gravOut.az * stepDt;
+    }
+    const cap = dashing ? SHIP_CONFIG.dashSpeed : boosted ? ship.boostMaxSpeed : SHIP_CONFIG.maxSpeed;
+    const speedSq = vx * vx + vz * vz;
+    if (speedSq > cap * cap) {
+      const speed = Math.sqrt(speedSq);
+      const scale = damp(speed, cap, 6.5, stepDt) / speed;
+      vx *= scale;
+      vz *= scale;
     }
     px += vx * stepDt;
     pz += vz * stepDt;
 
-    points.push({ x: px, y: ship.y || 0, z: pz });
+    const point = options.pool?.[i] ?? {};
+    point.x = px;
+    point.y = ship.y || 0;
+    point.z = pz;
+    points.push(point);
 
-    // Stop arc if hitting a planet atmosphere shell
-    let hitBody = false;
-    for (const body of worldBodies) {
+    for (const body of nearby) {
       const minDist = (body.size || 2) + SHIP_CONFIG.atmospherePadding;
       const dx = px - body.x;
       const dz = pz - body.z;
-      if (dx * dx + dz * dz < minDist * minDist) {
-        hitBody = true;
-        break;
-      }
+      if (dx * dx + dz * dz < minDist * minDist) return points;
     }
-    if (hitBody) break;
   }
 
   return points;

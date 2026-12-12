@@ -1,4 +1,4 @@
-import { getBoostApproach, getDockRelativeSpeed } from './objectives.js';
+import { canScanPickup, getBoostApproach, getDockRelativeSpeed } from './objectives.js';
 import { clamp } from '../../core/math.js';
 import { BOOST_CONFIG, DOCK_CONFIG, RADAR_MAX_RANGE, STARDUST_CONFIG, getMasteryRule } from '../constants.js';
 
@@ -56,6 +56,7 @@ export function buildHudSnapshot(ctx) {
   }
 
   const activeTargets = [];
+  let scanPickup = null;
   for (const obj of objectives) {
     if (obj.completed) continue;
     if (obj.kind === 'collect_stardust') {
@@ -88,6 +89,11 @@ export function buildHudSnapshot(ctx) {
         });
       }
     } else {
+      const dist = Math.hypot(obj.x - ship.x, obj.z - ship.z);
+      const inRange = obj.kind === 'scan' ? !obj.locked && dist <= obj.scanRadius : obj.inRange;
+      if (canScanPickup(obj, dist, ctx.effectiveScanDefault) && (!scanPickup || dist < scanPickup.dist)) {
+        scanPickup = { label: obj.label, dist };
+      }
       activeTargets.push({
         id: obj.id,
         kind: obj.kind,
@@ -100,8 +106,8 @@ export function buildHudSnapshot(ctx) {
         y: obj.y ?? planeY,
         z: obj.z,
         radius: obj.kind === 'scan' ? obj.scanRadius : obj.radius,
-        dist: Math.hypot(obj.x - ship.x, obj.z - ship.z),
-        inRange: obj.inRange,
+        dist,
+        inRange,
         progress: obj.progress,
         completed: obj.completed,
         locked: obj.locked,
@@ -196,9 +202,9 @@ export function buildHudSnapshot(ctx) {
 
   const inRangeScanTarget = activeTargets.find((t) => t.kind === 'scan' && t.inRange && !t.locked) || null;
   const probeInRange = Boolean(probe && !probe.found && probe.inRange);
-  const scanTargetKind = inRangeScanTarget ? 'objective' : probeInRange ? 'probe' : null;
+  const scanTargetKind = inRangeScanTarget ? 'objective' : probeInRange ? 'probe' : scanPickup ? 'pickup' : null;
   const scanHintVisible = Boolean(scanTargetKind);
-  const scanTargetLabel = inRangeScanTarget?.label ?? (probeInRange ? probe.name || '历史信号' : null);
+  const scanTargetLabel = inRangeScanTarget?.label ?? (probeInRange ? probe.name || '历史信号' : scanPickup?.label ?? null);
   const activeDock = activeTargets.find((t) =>
     t.kind === 'dock' && !t.locked && t.dist <= t.radius + DOCK_CONFIG.approachMargin
   );
@@ -288,6 +294,7 @@ export function buildHudSnapshot(ctx) {
     activeTargets,
     nearestGravityBody: ship.nearestGravityBody,
     radarBlips,
+    scanCooldown: ctx.scanCooldown,
     scanHintVisible,
     scanTargetLabel,
     scanTargetKind,

@@ -62,8 +62,10 @@ export function createMissionScreens(callbacks = {}) {
   const clickSfx = () => callbacks.onClickSfx?.();
 
   function renderBriefing(level, currentSave) {
-    briefingPracticeBtn.hidden = !level.phases.some((phase) => phase.practiceSpawn);
     if (!level) return;
+    briefingPracticeBtn.hidden = !level.phases.some((phase) => phase.practiceSpawn);
+    const content = briefingTitle?.closest('.briefing-content');
+    if (content) content.scrollTop = 0;
     const rec = getLevelRecord(currentSave, level);
     const idx = Math.max(0, LEVELS.findIndex((l) => l.id === level.id));
     const numStr = getStageNumStr(level, idx);

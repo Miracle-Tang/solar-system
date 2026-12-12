@@ -265,16 +265,17 @@ async function checkSideMissions(browser, pageErrors) {
 
     const card = (id) => page.locator(`#mapLevelGrid [data-level-id="${id}"]`);
     await openSideMissions();
-    assert.equal(await page.locator('#mapLevelGrid .stage-card').count(), 3);
-    for (const id of [13, 14, 15]) assert.ok(await card(id).isDisabled());
+    assert.equal(await page.locator('#mapLevelGrid .stage-card').count(), 4);
+    for (const id of [13, 14, 15, 16]) assert.ok(await card(id).isDisabled());
     assert.match(await card(14).innerText(), /第 08 关/);
+    assert.match(await card(16).innerText(), /第 07 关/);
     assert.match(await card(15).innerText(), /第 06 关/);
 
     await page.evaluate(({ key, levels }) => {
       const save = JSON.parse(localStorage.getItem(key) || '{}');
       save.levels = Object.fromEntries(levels.map((id) => [id, { completed: true, stars: 1 }]));
       localStorage.setItem(key, JSON.stringify(save));
-    }, { key: SAVE_KEY, levels: ['jupiter', 'titan'] });
+    }, { key: SAVE_KEY, levels: ['jupiter', 'titan', 'saturn'] });
     await page.reload({ waitUntil: 'load' });
     await page.clock.runFor(32);
     await openSideMissions();
@@ -282,7 +283,7 @@ async function checkSideMissions(browser, pageErrors) {
 
     await saveShot(page, '22_ex_starmap.png');
 
-    for (const id of [14, 15, 13]) {
+    for (const id of [14, 15, 16, 13]) {
       if (id === 13) {
         await page.evaluate(({ key, levels }) => {
           const save = JSON.parse(localStorage.getItem(key));
@@ -299,6 +300,10 @@ async function checkSideMissions(browser, pageErrors) {
       assert.ok(await page.isVisible('#briefingScreen'));
       await page.clock.runFor(336);
       await checkVisibleRectsInViewport(page, ['#briefingLaunchBtn', '#briefingBackBtn'], `briefing ${id}`);
+      if (id === 16) {
+        const fits = await page.locator('.briefing-content').evaluate(el => el.scrollHeight <= el.clientHeight + 1);
+        assert.ok(fits, 'Hexagon briefing shows the full record row on short desktop screens');
+      }
       await saveShot(page, `stage_${id}_briefing.png`);
       await page.keyboard.press('Enter');
 
@@ -340,9 +345,9 @@ async function checkSideMissions(browser, pageErrors) {
     await page.reload({ waitUntil: 'load' });
     await page.clock.runFor(32);
     await openSideMissions();
-    assert.match(await page.locator('[data-chapter="ex"]').innerText(), /3\/3/);
-    for (const id of [13, 14, 15]) assert.ok(await card(id).locator('.star-on').count() >= 1);
-    console.log('✓ All 3 side missions: prerequisites, keyboard victories, splits and reload persistence');
+    assert.match(await page.locator('[data-chapter="ex"]').innerText(), /4\/4/);
+    for (const id of [13, 14, 15, 16]) assert.ok(await card(id).locator('.star-on').count() >= 1);
+    console.log('✓ All 4 side missions: prerequisites, keyboard victories, splits and reload persistence');
   } finally {
     await context.close();
   }
@@ -582,7 +587,7 @@ async function run() {
     }
 
     // =========================================================================
-    // 1. DESKTOP E2E (1280 x 800) — 12 Stages, 3 Chapters, 30 Codex Entries
+    // 1. DESKTOP E2E (1280 x 800) — 12 Stages, 3 Chapters, 31 Codex Entries
     // =========================================================================
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
@@ -609,7 +614,7 @@ async function run() {
     await checkNoHorizontalOverflow(page, 'desktop-title');
     await checkVisibleRectsInViewport(page, ['.title-hero', '#titleStartBtn', '.title-telemetry-bar'], 'desktop-title');
     await saveShot(page, '01_title.png');
-    console.log(`✓ Desktop Title loaded (canvas ${canvasInfo.width}x${canvasInfo.height}, 3D region ${canvasInfo.samplePngBytes} B, 36★/12◆/30 Codex)`);
+    console.log(`✓ Desktop Title loaded (canvas ${canvasInfo.width}x${canvasInfo.height}, 3D region ${canvasInfo.samplePngBytes} B, 36★/12◆/31 Codex)`);
 
     // 1b. Star Map Level Select (12 Stages, 3 Chapter Tabs, Live Hover Preview)
     await page.click('#titleMapBtn');
@@ -715,7 +720,7 @@ async function run() {
     await page.waitForFunction(() => document.querySelector('#hudViewLabel')?.textContent.trim() === '追踪');
     console.log(`✓ Stage 01 controls verified (thrust=${speedWhileThrusting}, brake=${speedAfterBrake}, energy=${energyAfterDash}%)`);
 
-    // 1d. Pause -> Settings (Unlock All 12) -> Codex (0/30 locked, 18 bodies + 12 probes)
+    // 1d. Pause -> Settings (Unlock All 12) -> Codex (0/31 locked, 19 bodies + 12 probes)
     await page.keyboard.press('Escape');
     await page.waitForTimeout(250);
     assert.ok(await page.isVisible('#pauseScreen'), 'Pause modal should open on Escape');
@@ -773,6 +778,19 @@ async function run() {
     await page.waitForTimeout(200);
     assert.ok(!beforeOrbit.equals(await page.screenshot({ clip: photoSample })), 'Camera orbits while scene time is frozen');
 
+    await page.click('#photoSoloBtn');
+    assert.equal(await page.getAttribute('#photoSoloBtn', 'aria-pressed'), 'true');
+    for (const position of ['right', 'bottom', 'center']) {
+      await page.selectOption('#photoPlacement', position);
+      assert.equal(await page.inputValue('#photoPlacement'), position);
+    }
+    await page.click('#photoHideUiBtn');
+    assert.equal(await page.isVisible('#photoToolbar'), false);
+    await page.mouse.click(620, 340);
+    assert.equal(await page.isVisible('#photoToolbar'), true);
+    await page.click('[data-photo-speed="1"]');
+    await page.waitForTimeout(180);
+    await page.click('[data-photo-speed="0"]');
     await page.click('#photoCinemaBtn');
     assert.ok(await page.isVisible('#photoFrame'), 'Cinema framing should toggle on');
     const [download] = await Promise.all([
@@ -782,21 +800,21 @@ async function run() {
     const png = fs.readFileSync(await download.path());
     assert.equal(png.toString('ascii', 1, 4), 'PNG');
     assert.ok(await page.locator('#stage').evaluate((canvas) => canvas.width < 1280), 'Performance mode uses a smaller live buffer');
-    assert.equal(png.readUInt32BE(16), 1280);
-    assert.equal(png.readUInt32BE(20), Math.round(1280 / 2.39));
-    assert.equal(await page.locator('#photoExportSize').innerText(), '1280 × 536');
+    assert.equal(png.readUInt32BE(16), 3840);
+    assert.equal(png.readUInt32BE(20), Math.round(3840 / 2.39));
+    assert.equal(await page.locator('#photoExportSize').innerText(), '3840 × 1607');
     await saveShot(page, '20_photo_mode.png');
 
     await page.click('[data-photo-aspect="0.5625"]');
     await page.selectOption('#photoPlacement', 'top');
-    assert.equal(await page.locator('#photoExportSize').innerText(), '450 × 800');
+    assert.equal(await page.locator('#photoExportSize').innerText(), '2160 × 3840');
     const [portraitDownload] = await Promise.all([
       page.waitForEvent('download'),
       page.click('#photoSaveBtn'),
     ]);
     const portrait = fs.readFileSync(await portraitDownload.path());
-    assert.equal(portrait.readUInt32BE(16), 450);
-    assert.equal(portrait.readUInt32BE(20), 800);
+    assert.equal(portrait.readUInt32BE(16), 2160);
+    assert.equal(portrait.readUInt32BE(20), 3840);
 
     await page.focus('#photoFovInput');
     await page.keyboard.press('KeyH');
@@ -920,6 +938,15 @@ async function run() {
     await page.waitForTimeout(450);
     assert.ok(await page.isVisible('#observatoryScreen'), 'Observatory should open');
     assert.equal(await page.locator('#observatoryBodyStrip .obs-body-chip').count(), 19, 'Observatory strip shows 19 bodies');
+    await page.click('#observatoryBodyStrip [data-body-id="saturn"]');
+    await page.click('#obsPhotoBtn');
+    assert.equal(await page.getAttribute('#photoSoloBtn', 'aria-pressed'), 'false');
+    await page.click('[data-photo-aspect="0"]');
+    await page.selectOption('#photoPlacement', 'center');
+    await page.click('#photoSoloBtn');
+    await page.waitForTimeout(120);
+    await saveShot(page, '23_saturn_portrait.png');
+    await page.click('#photoExitBtn');
     await page.click('[data-obs-filter="moon"]');
     assert.equal(await page.locator('#observatoryBodyStrip .obs-body-chip:visible').count(), 7);
     await page.click('#observatoryBodyStrip [data-body-id="europa"]');
@@ -1013,7 +1040,7 @@ async function run() {
     await saveShot(mobilePage, '19_mobile_codex.png');
 
     await mobileContext.close();
-    console.log('✓ Mobile 390x844 Star Map, HUD (0 overlaps), and 30-entry Codex verified');
+    console.log('✓ Mobile 390x844 Star Map, HUD (0 overlaps), and 31-entry Codex verified');
 
     await checkFirstMission(browser, pageErrors);
     await checkSideMissions(browser, pageErrors);

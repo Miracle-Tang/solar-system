@@ -71,7 +71,7 @@ export const STAGE_05_CERES_BELT = {
     {
       id: 'l5b_p2',
       title: '回收两只数据盒',
-      subtitle: '数据盒沿谷神星外缘漂浮，可按当前位置选择先收哪一个。',
+      subtitle: '先靠近任一数据盒，扫描回收或直接飞过。留意另一只的位置。',
       objectives: [
         {
           id: 'l5b_core1',

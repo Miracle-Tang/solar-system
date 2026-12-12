@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createParticleSlots } from './particleSlots.js';
 import { clamp } from '../../core/math.js';
 import { createParticlePointMaterial, createCometTailMaterial } from '../shaders.js';
 
@@ -70,10 +71,11 @@ export function createCometTailVfx(parentGroup) {
     return { mesh, geo: g, mat: m, posAttr: pAttr, positions: pos };
   }
 
-  const ionRibbon = createCometRibbonMesh(0x4be2ff, 0.56, 1.55, 5.0);
-  const dustRibbon = createCometRibbonMesh(0xffd288, 0.42, 0.85, 3.5);
+  const ionRibbon = createCometRibbonMesh(0x17c4ff, 0.62, 1.55, 5.0);
+  const dustRibbon = createCometRibbonMesh(0xff9a45, 0.56, 0.85, 3.5);
 
-  let cometCursor = 0;
+  const slots = createParticleSlots(cometGeo, COMET_PARTICLES);
+  let nextIon = true;
   let cometEmitAccum = 0;
   let cometColorDirty = false;
   let prevCometX = null;
@@ -84,8 +86,7 @@ export function createCometTailVfx(parentGroup) {
   let lastCometVz = 0;
 
   function spawnCometParticle(x, y, z, vx, vy, vz, r, g, b, size, ttl) {
-    const i = cometCursor;
-    cometCursor = (cometCursor + 1) % COMET_PARTICLES;
+    const i = slots.acquire();
     cometColorDirty = true;
     cPos[i * 3] = x;
     cPos[i * 3 + 1] = y;
@@ -104,7 +105,10 @@ export function createCometTailVfx(parentGroup) {
   }
 
   function update(safeDt, elapsed, cometPos, cameraPos) {
-    if (!cometPos) return;
+    if (!cometPos) {
+      cometPoints.visible = ionRibbon.mesh.visible = dustRibbon.mesh.visible = false;
+      return;
+    }
     const cx = cometPos.x;
     const cy = cometPos.y || 0;
     const cz = cometPos.z;
@@ -118,7 +122,7 @@ export function createCometTailVfx(parentGroup) {
       return;
     }
 
-    cometPoints.visible = true;
+    cometPoints.visible = slots.count > 0;
     ionRibbon.mesh.visible = true;
     dustRibbon.mesh.visible = true;
     ionRibbon.mat.uniforms.uTime.value = elapsed;
@@ -129,11 +133,14 @@ export function createCometTailVfx(parentGroup) {
     const ay = cy / distSun;
     const az = cz / distSun;
 
-    if (prevCometX !== null && safeDt > 1e-4) {
+    if (prevCometX !== null) {
       const dx = cx - prevCometX;
       const dy = cy - prevCometY;
       const dz = cz - prevCometZ;
-      if (Math.hypot(dx, dy, dz) < 25) {
+      if (dx * dx + dy * dy + dz * dz >= 25 * 25) {
+        reset();
+        ionRibbon.mesh.visible = dustRibbon.mesh.visible = true;
+      } else if (safeDt > 1e-4) {
         lastCometVx = dx / safeDt;
         lastCometVy = dy / safeDt;
         lastCometVz = dz / safeDt;
@@ -167,12 +174,12 @@ export function createCometTailVfx(parentGroup) {
       }
     }
     const vMag = Math.hypot(cvx, cvz) || 1;
-    const lagX = -cvx / vMag;
-    const lagZ = -cvz / vMag;
+    const lagX = cvx || cvz ? -cvx / vMag : -az;
+    const lagZ = cvx || cvz ? -cvz / vMag : ax;
 
     for (let i = 0; i < COMET_RIBBON_SEGS; i++) {
       const t = i / (COMET_RIBBON_SEGS - 1);
-      const halfW = 0.75 + t * 5.2;
+      const halfW = 0.58 + t * 4.2;
       const ix = cx + ax * (t * ionLen);
       const iy = cy + ay * (t * ionLen);
       const iz = cz + az * (t * ionLen);
@@ -184,11 +191,11 @@ export function createCometTailVfx(parentGroup) {
       ionRibbon.positions[vi + 4] = iy - perpY * halfW;
       ionRibbon.positions[vi + 5] = iz - perpZ * halfW;
 
-      const curve = t * t * 14 * intensity;
+      const curve = t * t * 18 * intensity;
       const dxTail = cx + ax * (t * dustLen) + lagX * curve;
-      const dyTail = cy + ay * (t * dustLen);
+      const dyTail = cy + ay * (t * dustLen) - t * (7 + 8 * t) * intensity;
       const dzTail = cz + az * (t * dustLen) + lagZ * curve;
-      const dHalfW = 1.0 + t * 7.5;
+      const dHalfW = 0.84 + t * 6.2;
       dustRibbon.positions[vi] = dxTail + perpX * dHalfW;
       dustRibbon.positions[vi + 1] = dyTail + perpY * dHalfW;
       dustRibbon.positions[vi + 2] = dzTail + perpZ * dHalfW;
@@ -199,12 +206,14 @@ export function createCometTailVfx(parentGroup) {
     ionRibbon.posAttr.needsUpdate = true;
     dustRibbon.posAttr.needsUpdate = true;
 
+    if (safeDt === 0) return;
     cometEmitAccum += safeDt * 120 * intensity;
     const emitCount = Math.min(8, Math.floor(cometEmitAccum));
     cometEmitAccum -= emitCount;
 
     for (let n = 0; n < emitCount; n++) {
-      const isIon = (n & 1) === 0;
+      const isIon = nextIon;
+      nextIon = !nextIon;
       if (isIon) {
         const spd = (24 + Math.random() * 14) * intensity;
         spawnCometParticle(
@@ -215,7 +224,7 @@ export function createCometTailVfx(parentGroup) {
           ay * spd + (Math.random() - 0.5) * 1.1,
           az * spd + (Math.random() - 0.5) * 1.4,
           0.34, 0.84, 1.0,
-          2.1 + Math.random() * 1.6,
+          1.2 + Math.random() * 1.3,
           1.2 + Math.random() * 0.7
         );
       } else {
@@ -225,32 +234,31 @@ export function createCometTailVfx(parentGroup) {
           cy + (Math.random() - 0.5) * 1.25,
           cz + (Math.random() - 0.5) * 1.25,
           ax * spd - cvx * 0.35 + (Math.random() - 0.5) * 2.4,
-          ay * spd - cvy * 0.35 + (Math.random() - 0.5) * 1.6,
+          ay * spd - spd * 0.25 - cvy * 0.35 + (Math.random() - 0.5) * 1.6,
           az * spd - cvz * 0.35 + (Math.random() - 0.5) * 2.4,
           1.0, 0.84, 0.56,
-          2.6 + Math.random() * 2.2,
+          1.4 + Math.random() * 1.9,
           1.6 + Math.random() * 0.9
         );
       }
     }
 
-    for (let i = 0; i < COMET_PARTICLES; i++) {
-      if (cLife[i] <= 0) {
-        cAlpha[i] = 0;
-        continue;
-      }
+    for (let j = slots.count - 1; j >= 0; j--) {
+      const i = slots.indices[j];
       cLife[i] -= safeDt;
       if (cLife[i] <= 0) {
-        cAlpha[i] = 0;
+        slots.retire(j);
         continue;
       }
       cPos[i * 3] += cVx[i] * safeDt;
       cPos[i * 3 + 1] += cVy[i] * safeDt;
       cPos[i * 3 + 2] += cVz[i] * safeDt;
       const frac = cLife[i] / cMaxLife[i];
-      cAlpha[i] = frac * 0.65;
+      cAlpha[i] = frac * 0.42;
       cSize[i] = cBaseSize[i] * (1.25 - frac * 0.45);
     }
+    slots.sync();
+    cometPoints.visible = slots.count > 0;
     cPosAttr.needsUpdate = true;
     if (cometColorDirty) {
       cColAttr.needsUpdate = true;
@@ -265,9 +273,10 @@ export function createCometTailVfx(parentGroup) {
     lastCometVx = 0;
     lastCometVy = 0;
     lastCometVz = 0;
-    cLife.fill(0);
-    cAlpha.fill(0);
-    cAlphaAttr.needsUpdate = true;
+    slots.reset();
+    cometEmitAccum = 0;
+    nextIon = true;
+    cometPoints.visible = ionRibbon.mesh.visible = dustRibbon.mesh.visible = false;
   }
 
   function setPixelRatio(dpr) {

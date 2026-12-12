@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TAU, clamp } from '../core/math.js';
 import { createParticlePointMaterial, createPulseRingMaterial } from './shaders.js';
 import { createCometTailVfx } from './vfx/cometTail.js';
+import { createParticleSlots } from './vfx/particleSlots.js';
 import { VFX_EMITTERS } from './vfx/bursts.js';
 
 const MAX_PARTICLES = 1500;
@@ -54,17 +55,13 @@ export function createVfxSystem(scene) {
   mainPoints.frustumCulled = false;
   group.add(mainPoints);
 
-  let cursor = 0;
-  let aliveMainCount = 0;
+  const slots = createParticleSlots(mainGeo, MAX_PARTICLES);
+  mainPoints.visible = false;
   let mainColorDirty = false;
-  let mainIdleCleared = true;
 
   function spawnParticle(x, y, z, vx, vy, vz, r, g, b, size, ttl, pDrag = 1.2) {
-    const i = cursor;
-    cursor = (cursor + 1) % MAX_PARTICLES;
-    if (life[i] <= 0) aliveMainCount += 1;
+    const i = slots.acquire();
     mainColorDirty = true;
-    mainIdleCleared = false;
 
     positions[i * 3] = x;
     positions[i * 3 + 1] = y;
@@ -190,6 +187,7 @@ export function createVfxSystem(scene) {
   }
 
   let exhaustAccum = 0;
+  let leftNozzle = true;
   let elapsed = 0;
   let shakeIntensity = 0;
   let shakeSeed = 0;
@@ -221,7 +219,7 @@ export function createVfxSystem(scene) {
     );
   }
 
-  function update(dt = 0.016, { ship = null, shipMesh = null, cometPos = null, cameraPos = null, reducedMotion = false, speedLinesEnabled = true } = {}) {
+  function update(dt = 0.016, { ship = null, shipMesh = null, cometPos = null, cameraPos = null, reducedMotion = false, speedLinesEnabled = true, photo = false } = {}) {
     const safeDt = clamp(dt, 0, 0.05);
     elapsed += safeDt;
 
@@ -238,7 +236,8 @@ export function createVfxSystem(scene) {
           const count = Math.min(4, Math.floor(exhaustAccum));
           exhaustAccum -= count;
           for (let n = 0; n < count; n++) {
-            const nozzle = (n & 1) === 0 ? tmpLeft : tmpRight;
+            const nozzle = leftNozzle ? tmpLeft : tmpRight;
+            leftNozzle = !leftNozzle;
             const spd = (isDash ? 18 : 10) + Math.random() * 5;
             spawnParticle(
               nozzle.x + (Math.random() - 0.5) * 0.18,
@@ -254,7 +253,7 @@ export function createVfxSystem(scene) {
         }
       }
 
-      if (ship.braking && (ship.speed || 0) > 4.5 && !reducedMotion && Math.random() < 0.55) {
+      if (safeDt > 0 && ship.braking && (ship.speed || 0) > 4.5 && !reducedMotion && Math.random() < 0.55) {
         const fx = ship.forwardX ?? Math.cos(ship.angle || 0);
         const fz = ship.forwardZ ?? Math.sin(ship.angle || 0);
         const rx = -fz;
@@ -309,19 +308,14 @@ export function createVfxSystem(scene) {
       speedLines.visible = false;
     }
 
-    if (aliveMainCount > 0 || !mainIdleCleared) {
-      let remaining = 0;
-      for (let i = 0; i < MAX_PARTICLES; i++) {
-        if (life[i] <= 0) {
-          alphas[i] = 0;
-          continue;
-        }
+    if (slots.count && (safeDt > 0 || mainColorDirty)) {
+      for (let j = slots.count - 1; j >= 0; j--) {
+        const i = slots.indices[j];
         life[i] -= safeDt;
         if (life[i] <= 0) {
-          alphas[i] = 0;
+          slots.retire(j);
           continue;
         }
-        remaining += 1;
         const dampFactor = Math.exp(-drag[i] * safeDt);
         velX[i] *= dampFactor;
         velY[i] *= dampFactor;
@@ -334,8 +328,8 @@ export function createVfxSystem(scene) {
         alphas[i] = frac * frac;
         sizes[i] = baseSize[i] * (0.45 + 0.55 * frac);
       }
-      aliveMainCount = remaining;
-      if (remaining === 0) mainIdleCleared = true;
+      slots.sync();
+      mainPoints.visible = slots.count > 0;
 
       posAttr.needsUpdate = true;
       sizeAttr.needsUpdate = true;
@@ -366,7 +360,7 @@ export function createVfxSystem(scene) {
       slot.mat.uniforms.uProgress.value = u;
     }
 
-    if (cameraPos && !reducedMotion) {
+    if (cameraPos && !reducedMotion && !photo) {
       spaceDustPoints.visible = true;
       const anchorX = ship ? ship.x : cameraPos.x;
       const anchorY = ship ? (ship.y || 0) : 0;
@@ -393,7 +387,7 @@ export function createVfxSystem(scene) {
         spaceDustPosAttr.needsUpdate = true;
       }
     } else {
-      spaceDustPoints.visible = Boolean(cameraPos);
+      spaceDustPoints.visible = false;
     }
 
     if (shakeIntensity > 0) {
@@ -417,11 +411,11 @@ export function createVfxSystem(scene) {
   }
 
   function reset() {
-    life.fill(0);
-    alphas.fill(0);
-    aliveMainCount = 0;
-    mainIdleCleared = false;
-    alphaAttr.needsUpdate = true;
+    slots.reset();
+    mainPoints.visible = false;
+    mainColorDirty = false;
+    exhaustAccum = 0;
+    leftNozzle = true;
     for (let i = 0; i < RING_POOL_SIZE; i++) {
       ringPool[i].active = false;
       ringPool[i].mesh.visible = false;

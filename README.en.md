@@ -1,10 +1,10 @@
 # SOLARIS · Orbital Odyssey
 
-A 3D Solar System flight game built with **Three.js + Vite**, featuring **12 main missions and 3 EX missions**, a **19-body Observatory**, **Photo Mode**, a **Ship Hangar**, **Best-Run Ghost Trails**, and a **31-entry Deep-Space Codex**. Procedural textures, custom shaders, and synthesized audio work offline.
+A 3D Solar System flight game built with **Three.js + Vite**, featuring **12 main missions and 4 EX missions**, a **19-body Observatory**, **Photo Mode**, a **Ship Hangar**, **Best-Run Ghost Trails**, and a **31-entry Deep-Space Codex**. Procedural textures, custom shaders, and synthesized audio work offline.
 
 [Live demo (GitHub Pages)](https://miracle-tang.github.io/solar-system/) · [Offline Single-File (`play.html`)](https://miracle-tang.github.io/solar-system/play.html) · [中文说明](README.md) · [MIT License](LICENSE)
 
-The latest update adds Enceladus sampling and Europa mapping, and revises the Saturn ring and Titan descent routes. Earned stars carry over. Flying the revised missions sets new time records and ghost trails.
+The new Hexagon Relay traces Saturn’s polar storm. Look for finer cloud bands on Jupiter, scan prompts near recoverable pickups and a flight guide that accounts for expiring boosts.
 
 ![SOLARIS 3D Solar System Title Screen](screenshots/title.png)
 
@@ -12,14 +12,14 @@ The latest update adds Enceladus sampling and Europa mapping, and revises the Sa
 
 - **Cinematic True-3D Solar System**: Procedural offscreen Canvas textures (albedo, bump, roughness, clouds, night city lights, Ceres Occator bright spots) paired with custom GLSL shaders, WebGL antialiasing, half-resolution `UnrealBloomPass`, and `CinematicFinishShader` post-processing—one-time baked 512px Milky Way nebula cubemap skybox & PMREM IBL environment reflections, boiling granulated Sun with 3D prominence arcs, diffraction-spiked stars, sun-aware Earth cloud deck & day/night city-light terminator, turbulent domain-warped Jupiter with Great Red Spot, Saturn rings with real geometric planet-shadow projection & Cassini Division, feathered volumetric Titan haze & Mercury thermal shadow corridor shaders, tiger-stripe Enceladus, 98°-tilted Uranus, Pluto's Tombaugh Regio heart plain, camera-facing billboard dual ion/dust comet tail ribbons, 3D parallax space dust, and GPU vertex-driven `InstancedMesh` Main Asteroid Belt, Saturn Ring Pebbles, and outer Kuiper Belt.
 - **Accessible Arcade-Sim Flight & Signature Stage Mechanics**: Fixed-timestep physics/render interpolation, cinematic launch-dive & cross-sector warp camera transitions, 3D orbital-inclination (`planeY`) aligned navigation with 3D roll banking, 34-segment tapered plasma thruster ribbons, faded warp speed lines, forward retro-brake jets, holographic compass chevron, active inertial braking (`S` / `↓`), softened gravity wells with giant-planet slingshot boosts, 3-bar regenerating ion shields, `Shift` warp dashes, `V` Chase / Tactical camera modes, pooled 3D→2D floating callouts, and UI leave fade / GPU-composited HUD bars—plus Mercury thermal shadow cooling corridors, Jupiter Galilean moon boost chains, Saturn Cassini slipstream lanes, Titan sonar reveal pulses, and dual-sector solar flares.
-- **12 Main Solar Sectors (3 Chapters · 36 Stars) + 3 EX Missions**:
+- **12 Main Solar Sectors (3 Chapters · 36 Stars) + 4 EX Missions**:
   - **Chapter I · Inner Solar System**: `01 Earth–Moon Launch` → `02 Mercury Solar Scorch` → `03 Venus Golden Storm` → `04 Mars Relay Corridor`
   - **Chapter II · Gas Giant Corridor**: `05 Ceres & Asteroid Belt` → `06 Jupiter Gravity Slingshot` → `07 Saturn Ring Waltz` → `08 Titan Haze Descent`
   - **Chapter III · Deep-Space Frontier**: `09 Uranus Tilted Labyrinth` → `10 Neptune Supersonic Gale` → `11 Pluto Heart Frontier` → `12 Parker Corona & Comet Finale`
-  - Open the **EX tab** on the Star Map. Completing the campaign unlocks `13 Grand Tour · Heliopause`. Completing Mission 08 unlocks `14 Enceladus · Plume Sampling`, a close-pass sampling and docking run. Completing Mission 06 unlocks `15 Europa · Ice Survey`, a boost-assisted flyby and relay run. Unlock All opens every mission.
+  - Open the **EX tab** on the Star Map. Completing the campaign unlocks `13 Grand Tour · Heliopause`. Completing Mission 08 unlocks `14 Enceladus · Plume Sampling`, a close-pass sampling and docking run. Completing Mission 06 unlocks `15 Europa · Ice Survey`, a boost-assisted flyby and relay run. Completing Mission 07 opens `16 Saturn · Hexagon Relay`, a six-gate time trial followed by a data transmission. Unlock All opens every mission.
   - The redesigned left-docked Star Map keeps the right viewport open for live 3D planet inspection with a floating telemetry showcase card and chapter/arrow-key navigation.
 - **Wallpaper Photo Mode (`H`), Free-Roam Observatory & Ship Hangar**:
-  - **Photo / Wallpaper Mode (`H`)**: Drag to orbit, scroll to zoom, and adjust the `28–72°` field of view even when scene time is frozen at `0x`. Scene time can also run at `0.25x` or `1x`. The `2.39:1` setting applies the same crop to the preview and the exported PNG.
+  - **Photo / Wallpaper Mode (`H`)**: Drag to orbit, scroll to zoom, and adjust the `28–72°` field of view even when scene time is frozen at `0x`. Scene time can also run at `0.25x` or `1x`. Landscape and portrait PNGs render at 3840×2160 and 2160×3840. Cinema and native framing use up to 3840 pixels on the long edge and 8.3 megapixels. Center the subject or leave space on any of the four sides. Solo mode hides other celestial bodies for a clean portrait. Tap the canvas to restore hidden controls. Frozen scenes redraw only on demand.
   - **Solar Observatory Free Roam**: Warp between all **19 Solar System bodies** and switch to free flight. The `0x / 1x / 10x / 50x` controls change orbital motion while the ship responds at normal speed.
   - **Ship Hangar**: Unlock **4 hull liveries & thruster palettes** (SOLARIS / CASSINI / VOYAGER / PARKER) plus **4 lightweight flight modules** (Scanner / Magnet / Warp / Balanced).
 - **Unlockable Deep-Space Codex (31 Entries)**: Complete stages to unlock NASA JPL dossiers for 19 celestial bodies (including dwarf planet Ceres, Enceladus & Titan), and discover 12 hidden historical spacecraft relics (Apollo 11, BepiColombo, Magellan, Ingenuity, Dawn, Juno, Cassini–Huygens, Huygens Lander, Voyager 2, Voyager 1, New Horizons, Parker Solar Probe) by scanning their violet-gold signals with `Space`.
@@ -54,7 +54,7 @@ The three stars reward completing the mission, meeting its flight time target, a
 
 ### Option 1: Double-Click Offline (`play.html`)
 
-Open [`play.html`](play.html) directly in a browser to play all 15 missions offline.
+Open [`play.html`](play.html) directly in a browser to play all 16 missions offline.
 
 ### Option 2: Local Dev, Build & GitHub Pages
 
@@ -75,7 +75,7 @@ npm run build
 # Preview production build locally
 npm run preview
 
-# Run Node unit tests (orbits, flight physics, all 15 missions and codex unlocks)
+# Run Node unit tests (orbits, flight physics, all 16 missions and codex unlocks)
 npm test
 
 # Install Playwright Chromium (optional on macOS with Chrome) and test the production build
@@ -91,7 +91,7 @@ The game migrates identifiable mission records on first load and keeps unlocked 
 
 - `src/main.js` — Application state machine, Photo Mode, Observatory Free Roam, ghost playback, visibility pause, and main `requestAnimationFrame` loop.
 - `src/core/` — Deterministic math & PRNG (`math.js`), shared formatters & combo scoring (`format.js`), NASA/ESA 31-entry Codex catalog (`codexData.js`), and safe `localStorage` persistence (`save.js` with hangar & ghost records).
-- `src/game/` — Keplerian orbits, the 12 main missions and 3 EX missions, flight physics, and the mission session engine.
+- `src/game/` — Keplerian orbits, the 12 main missions and 4 EX missions, flight physics, and the mission session engine.
 - `src/render/` — Three.js scene manager with baked cubemap/IBL environment, half-res Bloom & dive/warp camera transitions (`sceneManager.js`), procedural 19-body & hull texture cache (`textures.js`), custom GLSL shaders including baked nebula/IBL, sun-aware Earth clouds, and volumetric Titan haze/Mercury shadow corridors (`shaders.js`), 3D solar system with GPU vertex-driven `InstancedMesh` debris belts & staggered focus-cluster texture hydration (`solarObjects.js`), mission props & ghost trail (`sessionProps.js`), spacecraft mesh with 4 hangar liveries (`shipMesh.js`), and GPU particle/comet/dust VFX (`vfx.js`).
 - `src/audio/` — Pure Web Audio synthesizer (`soundEngine.js`) with chapter soundscapes.
 - `src/ui/` & `src/styles/` — Observatory glassmorphism design system (`main.css`), Title/left-docked Star Map/Briefing/Result overlays (`menus.js`), minimalist HUD + thermal gauge + mini-radar (`hud.js`), and 31-entry Deep-Space Codex / Hangar / Settings / Help dialogs (`codexModal.js`).

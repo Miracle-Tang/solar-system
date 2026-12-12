@@ -698,7 +698,9 @@ function initApp() {
       firstRenderPending = false;
     }
     if (appState === 'result') resultEffectsRemaining = Math.max(0, resultEffectsRemaining - dt);
-    if (!isSceneFrozen()) requestFrame();
+    // A still photo only needs a new frame for input, resize or pending texture uploads.
+    const still = modes.photoMode && modes.photoTimeScale === 0 && !scene.hasPendingPortrait?.();
+    if (!still && !isSceneFrozen()) requestFrame();
   }
 
   function requestFrame() {

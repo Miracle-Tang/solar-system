@@ -105,6 +105,20 @@ export function getWallpaperFrame(width, height, aspect) {
   };
 }
 
+// Reframe the projection itself so portrait exports never need a giant landscape canvas.
+export function getWallpaperProjection(width, height, aspect, fov) {
+  const ratio = aspect > 0 ? aspect : width / height;
+  const crop = Math.min(1, width / height / ratio);
+  const radians = Math.PI / 360;
+  const longEdge = Math.min(3840, Math.sqrt(3840 * 2160 * Math.max(ratio, 1 / ratio)));
+  return {
+    width: Math.max(1, Math.round(longEdge * Math.min(1, ratio))),
+    height: Math.max(1, Math.round(longEdge / Math.max(1, ratio))),
+    fov: Math.atan(Math.tan(fov * radians) * crop) / radians,
+    crop,
+  };
+}
+
 export function projectViewPoint(point, camera, width, height) {
   const depth = -point.z;
   const projection = camera.projectionMatrix.elements;
@@ -177,6 +191,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     if (currentQuality === 'high') buildComposer();
     resize();
     contextLost = false;
+    drawFrame();
   }
   canvas.addEventListener('webglcontextlost', onContextLost, false);
   canvas.addEventListener('webglcontextrestored', onContextRestored, false);
@@ -289,6 +304,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     fov: 45,
     aspect: 0,
     placement: 'center',
+    solo: false,
     cropWidth: width / height,
     cropHeight: 1,
   };
@@ -304,11 +320,16 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
           pos, size: bodySize, sweep: 0, isPreview: true, getBodyPosition: solarSystem.getBodyPosition,
         })
       : null;
-    photoState.yaw = portrait?.camAngle ?? (shipInFrame ? 0.65 : sunAngle + (saturn ? 0.74 : 0.52));
+    photoState.yaw = portrait?.camAngle ?? (shipInFrame ? 0.65 : sunAngle + (saturn ? 0.87 : focusBodyId === 'earth' ? 1.04 : 0.78));
     photoState.pitch = portrait ? Math.atan2(portrait.height, portrait.dist) : saturn ? 0.43 : 0.28;
-    photoState.dist = shipInFrame ? 22 : Math.max(15, bodySize * 3.4 + 7.5);
+    photoState.dist = shipInFrame ? 22 : Math.max(bodySize * 3.95, bodySize * 3.2 + 3.5);
     if (portrait) photoState.dist = Math.hypot(portrait.dist, portrait.height);
     if (saturn) photoState.dist = bodySize * RING_BOUNDS.saturnOuterRatio * 2.65;
+    if (focusBodyId === 'comet' && !shipInFrame) {
+      photoState.yaw = sunAngle + 1.16;
+      photoState.pitch = 0.46;
+      photoState.dist = 19;
+    }
     photoState.fov = 45;
   }
 
@@ -318,7 +339,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   }
 
   function zoomPhoto(delta) {
-    photoState.dist = clamp(photoState.dist + delta, 7, 260);
+    photoState.dist = clamp(photoState.dist + delta, shipMesh.group.visible ? 4 : solarSystem.getBodySize(focusBodyId) * 1.26, 260);
   }
 
   function setPhotoFov(fov) {
@@ -331,7 +352,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     photoState.cropHeight = frame.height / height;
   }
 
-  function setPhotoFraming(aspect, placement) {
+  function setPhotoFraming(aspect, placement, solo = false) {
+    photoState.solo = solo;
     photoState.aspect = aspect;
     photoState.placement = placement;
     syncPhotoCrop();
@@ -410,7 +432,6 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     if (composer) {
       const rtWidth = Math.max(1, Math.round(width * dpr));
       const rtHeight = Math.max(1, Math.round(height * dpr));
-      composer.setPixelRatio(1);
       composer.setSize(rtWidth, rtHeight);
       if (bloomPass) {
         bloomPass.setSize(
@@ -462,12 +483,12 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
 
   function ensureFocusClusterTextures(bodyId) {
     if (!bodyId) return;
-    if (bodyId === 'titan' || bodyId === 'enceladus') {
+    if (bodyId === 'saturn' || bodyId === 'titan' || bodyId === 'enceladus') {
       solarSystem.ensureBodyTextures([bodyId, 'saturn', 'titan', 'enceladus'], { immediateFirstOnly: true });
     } else if (bodyId === 'earth' || bodyId === 'moon') {
       solarSystem.ensureBodyTextures([bodyId, 'earth', 'moon'], { immediateFirstOnly: true });
-    } else if (bodyId === 'jupiter') {
-      solarSystem.ensureBodyTextures(['jupiter', 'io', 'europa', 'ganymede', 'callisto'], { immediateFirstOnly: true });
+    } else if (bodyId === 'jupiter' || isJupiterPortrait(bodyId)) {
+      solarSystem.ensureBodyTextures([bodyId, 'jupiter', 'io', 'europa', 'ganymede', 'callisto'], { immediateFirstOnly: true });
     } else if (bodyId === 'uranus' || bodyId === 'neptune') {
       solarSystem.ensureBodyTextures([bodyId, 'uranus', 'neptune'], { immediateFirstOnly: true });
     } else {
@@ -503,7 +524,8 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       const saturn = bodyId === 'saturn' && !shipMesh.group.visible;
       const verticalRoom = cropHeight * (saturn ? 1.55 : 1);
       const portraitMargin = saturn && cropWidth < cropHeight ? 1.12 : 1;
-      const distance = photoState.dist * portraitMargin / Math.max(0.28, Math.min(1, cropWidth, verticalRoom));
+      const horizontalSpace = cropWidth * (placement === 'left' || placement === 'right' ? 0.78 : 1);
+      const distance = photoState.dist * portraitMargin / Math.max(0.1, Math.min(1, horizontalSpace, verticalRoom));
 
       outTarget.set(ax, ay, az);
       outPos.set(
@@ -516,8 +538,10 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
         tmpForward.subVectors(outTarget, outPos).normalize();
         tmpRight.crossVectors(tmpForward, upAxis).normalize();
         tmpUp.crossVectors(tmpRight, tmpForward);
-        const shiftAxis = placement === 'left' ? tmpRight : tmpUp;
-        const shift = halfHeight * (placement === 'left' ? -cropWidth * 0.32 : cropHeight * 0.24);
+        const horizontal = placement === 'left' || placement === 'right';
+        const shiftAxis = horizontal ? tmpRight : tmpUp;
+        const sign = placement === 'left' || placement === 'bottom' ? -1 : 1;
+        const shift = sign * halfHeight * (horizontal ? cropWidth * 0.32 : cropHeight * 0.24);
         outTarget.addScaledVector(shiftAxis, shift);
         outPos.addScaledVector(shiftAxis, shift);
       }
@@ -857,7 +881,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
       camera.updateProjectionMatrix();
     }
 
-    vfx.getShakeOffset(shakeVec, isReducedMotion || !cameraShakeEnabled);
+    vfx.getShakeOffset(shakeVec, cameraMode === 'photo' || isReducedMotion || !cameraShakeEnabled);
     camera.position.copy(camPos).add(shakeVec);
     camera.lookAt(camTarget);
     camera.updateMatrixWorld();
@@ -888,17 +912,18 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     }
     syncedThisFrame = false;
 
-    const cometPos = solarSystem.getBodyPosition('comet');
+    updateCamera(clamp(cameraDt, 0, 0.05), cameraMode === 'photo' && safeDt === 0);
+    const solo = soloSubject();
+    const cometPos = !solo || solo === 'comet' ? solarSystem.getBodyPosition('comet') : null;
     vfx.update(safeDt, {
       ship: lastShip,
       shipMesh: lastShip ? shipMesh : null,
       cometPos,
       cameraPos: camera.position,
       reducedMotion: isReducedMotion,
-      speedLinesEnabled,
+      speedLinesEnabled: speedLinesEnabled && cameraMode !== 'photo',
+      photo: cameraMode === 'photo',
     });
-
-    updateCamera(clamp(cameraDt, 0, 0.05));
 
     const shipWarpTarget = !isReducedMotion && lastShip && ((lastShip.dashTimer || 0) > 0 || (lastShip.boostTimer || 0) > 0 || lastShip.slingshotActive)
       ? ((lastShip.dashTimer || 0) > 0 ? 1.0 : 0.55)
@@ -912,8 +937,14 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     drawFrame();
   }
 
+  function soloSubject() {
+    if (cameraMode !== 'photo' || !photoState.solo) return null;
+    return shipMesh.group.visible ? 'ship' : focusBodyId;
+  }
+
   function drawFrame() {
-    if (currentQuality === 'high' && composer) {
+    solarSystem.updateDetail(camera, canvas.height, soloSubject());
+    if (cameraMode !== 'photo' && currentQuality === 'high' && composer) {
       composer.render();
     } else {
       renderer.render(scene, camera);
@@ -921,32 +952,36 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   }
 
   function getPhotoExportFrame(aspect) {
-    const exportDpr = getPhotoDpr();
-    return getWallpaperFrame(Math.floor(width * exportDpr), Math.floor(height * exportDpr), aspect);
+    return getWallpaperProjection(width, height, aspect, camera.fov);
   }
 
   function captureWallpaperDataUrl(aspect = 0) {
     if (contextLost) return null;
-    const exportDpr = getPhotoDpr();
-    const resizeForExport = Math.abs(exportDpr - dpr) > 0.001;
-    if (resizeForExport) {
-      updateDrawBuffer(exportDpr);
-    }
+    const frame = getPhotoExportFrame(aspect);
+    const oldFov = camera.fov;
+    const oldAspect = camera.aspect;
     try {
-      drawFrame();
-      const frame = getWallpaperFrame(canvas.width, canvas.height, aspect);
-      if (frame.width === canvas.width && frame.height === canvas.height) return canvas.toDataURL('image/png');
-      const image = document.createElement('canvas');
-      image.width = frame.width;
-      image.height = frame.height;
-      const context = image.getContext('2d');
-      if (!context) return null;
-      context.drawImage(canvas, frame.x, frame.y, frame.width, frame.height, 0, 0, image.width, image.height);
-      return image.toDataURL('image/png');
+      camera.aspect = frame.width / frame.height;
+      camera.fov = frame.fov;
+      camera.updateProjectionMatrix();
+      const scale = Math.min(5, frame.height / (height * frame.crop));
+      renderer.setDrawingBufferSize(frame.width, frame.height, 1);
+      solarSystem.setPixelRatio(scale);
+      vfx.setPixelRatio(scale);
+      // Render straight into the final PNG buffer, without 4K multisampled HDR intermediates.
+      solarSystem.updateDetail(camera, frame.height, soloSubject());
+      renderer.render(scene, camera);
+      return canvas.toDataURL('image/png');
     } catch {
       return null;
     } finally {
-      if (resizeForExport) updateDrawBuffer();
+      camera.aspect = oldAspect;
+      camera.fov = oldFov;
+      camera.updateProjectionMatrix();
+      renderer.setDrawingBufferSize(width, height, dpr);
+      solarSystem.setPixelRatio(dpr);
+      vfx.setPixelRatio(dpr);
+      drawFrame();
     }
   }
 
@@ -990,6 +1025,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     setPhotoFraming,
     resetPhotoView,
     getPhotoExportFrame,
+    hasPendingPortrait: () => solarSystem.hasPendingPortrait(),
     captureWallpaperDataUrl,
     syncSolarSystem,
     syncSession,

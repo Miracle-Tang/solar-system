@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { PerspectiveCamera, Vector3 } from 'three';
-import { createFrameBudget, getWallpaperFrame, projectViewPoint } from '../../src/render/sceneManager.js';
+import { createFrameBudget, getWallpaperFrame, getWallpaperProjection, projectViewPoint } from '../../src/render/sceneManager.js';
 import { createPlaytestRecorder } from '../../src/core/playtest.js';
 import { mulberry32, TAU } from '../../src/core/math.js';
 import { createDebrisOrbits } from '../../src/render/solarObjects.js';
@@ -183,4 +183,18 @@ test('debris: background orbits keep a minimum separation and the sparse prefix 
       }
     }
   }
+});
+
+test('wallpaper projection keeps framing across devices and budgets the final image only', () => {
+  for (const [width, height] of [[1280, 800], [390, 844], [2560, 1440]]) {
+    for (const [aspect, w, h] of [[16 / 9, 3840, 2160], [9 / 16, 2160, 3840], [2.39, 3840, 1607]]) {
+      const frame = getWallpaperProjection(width, height, aspect, 45);
+      assert.deepEqual([frame.width, frame.height], [w, h]);
+      const scale = Math.tan(frame.fov * Math.PI / 360) / Math.tan(Math.PI / 8);
+      assert.ok(Math.abs(scale * height - getWallpaperFrame(width, height, aspect).height) <= 0.51);
+    }
+  }
+  const square = getWallpaperProjection(900, 900, 0, 42);
+  assert.equal(square.width, square.height);
+  assert.equal(square.width, 2880);
 });

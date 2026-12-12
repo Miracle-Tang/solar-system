@@ -140,6 +140,11 @@ select.photo-chip {
   border-color: #e0f2fe;
 }
 
+.photo-reveal-pill:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .photo-reveal-pill {
   position: fixed;
   right: 18px;

@@ -26,6 +26,7 @@ export function createPhotoOverlay({
   const frameEl = document.getElementById('photoFrame');
   const fovInput = document.getElementById('photoFovInput');
   const fovValEl = document.getElementById('photoFovVal');
+  const soloBtn = document.getElementById('photoSoloBtn');
   const placementSelect = document.getElementById('photoPlacement');
   const exportSize = document.getElementById('photoExportSize');
   const aspectButtons = [...screenEl.querySelectorAll('[data-photo-aspect]')];
@@ -35,6 +36,7 @@ export function createPhotoOverlay({
   const exitBtn = document.getElementById('photoExitBtn');
   const speedButtons = screenEl ? Array.from(screenEl.querySelectorAll('[data-photo-speed]')) : [];
 
+  let solo = false;
   let uiHidden = false;
   let aspect = 0;
   let timeScale = 0;
@@ -42,6 +44,7 @@ export function createPhotoOverlay({
   // Pointer drag & two-finger pinch state
   const activePointers = new Map();
   let lastPinchDist = 0;
+  let tapOrigin = null;
 
   function updateFovLabel(val) {
     if (fovValEl) fovValEl.textContent = `${Math.round(val)}°`;
@@ -81,18 +84,32 @@ export function createPhotoOverlay({
     });
   }
 
+  function applyFraming() {
+    soloBtn.classList.toggle('active', solo);
+    soloBtn.setAttribute('aria-pressed', String(solo));
+    onFramingChange?.(aspect, placementSelect.value, solo);
+  }
+
+  soloBtn.addEventListener('click', () => {
+    onClickSound?.();
+    solo = !solo;
+    applyFraming();
+  });
+
   function show() {
+    solo = false;
     uiHidden = false;
     timeScale = 0;
     if (fovInput) fovInput.value = '45';
     updateFovLabel(45);
     setOverlayVisible(screenEl, true);
-    onFramingChange?.(aspect, placementSelect.value);
+    applyFraming();
     syncUi();
   }
 
   function hide() {
     activePointers.clear();
+    tapOrigin = null;
     lastPinchDist = 0;
     setOverlayVisible(screenEl, false);
   }
@@ -116,13 +133,13 @@ export function createPhotoOverlay({
     button.addEventListener('click', () => {
       onClickSound?.();
       aspect = Number(button.dataset.photoAspect);
-      onFramingChange?.(aspect, placementSelect.value);
+      applyFraming();
       syncUi();
     });
   }
 
   placementSelect.addEventListener('change', () => {
-    onFramingChange?.(aspect, placementSelect.value);
+    applyFraming();
   });
 
   hideUiBtn?.addEventListener('click', () => {
@@ -156,6 +173,7 @@ export function createPhotoOverlay({
   canvas.addEventListener('pointerdown', (e) => {
     if (!isActive()) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    tapOrigin = uiHidden && activePointers.size === 1 ? { x: e.clientX, y: e.clientY } : null;
     canvas.setPointerCapture?.(e.pointerId);
     if (activePointers.size === 2) {
       const pts = Array.from(activePointers.values());
@@ -165,6 +183,7 @@ export function createPhotoOverlay({
 
   canvas.addEventListener('pointermove', (e) => {
     if (!isActive() || !activePointers.has(e.pointerId)) return;
+    if (tapOrigin && Math.hypot(e.clientX - tapOrigin.x, e.clientY - tapOrigin.y) > 5) tapOrigin = null;
     const prev = activePointers.get(e.pointerId);
     const dx = e.clientX - prev.x;
     const dy = e.clientY - prev.y;
@@ -184,6 +203,11 @@ export function createPhotoOverlay({
   });
 
   const endPointer = (e) => {
+    if (tapOrigin && e.type === 'pointerup' && uiHidden && isActive()) {
+      uiHidden = false;
+      syncUi();
+    }
+    tapOrigin = null;
     activePointers.delete(e.pointerId);
     if (activePointers.size < 2) lastPinchDist = 0;
   };

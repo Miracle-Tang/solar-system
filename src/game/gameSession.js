@@ -421,9 +421,17 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
     );
   }
 
+  const previewOptions = {
+    pool: Array.from({ length: 26 }, () => ({ x: 0, y: 0, z: 0 })),
+    points: [],
+    candidates: [],
+    linearDragScale: level.linearDragScale,
+    brakeRelativeTo: null,
+  };
+
   function updateTrajectory() {
     if (!ctx.ship) {
-      ctx.trajectory = [];
+      ctx.trajectory.length = 0;
       return ctx.trajectory;
     }
     const showGravityTrail = ctx.ship.gravityStrength > 0.08 || ctx.ship.braking || ctx.ship.speed > 26;
@@ -432,12 +440,10 @@ export function createGameSession(level, { onEvent, modifiers = {}, freeRoam = f
       obj.kind === 'boost' && !obj.completed && !obj.locked && obj.dist <= obj.radius * BOOST_CONFIG.approachRadiusMultiplier
     );
     if (showGravityTrail || nearbyDock || nearBoost || (level.flightTutorial && ctx.ship.speed > 4)) {
-      ctx.trajectory = computeTrajectoryPreview(ctx.ship, ctx.bodies, 26, 0.065, {
-        linearDragScale: level.linearDragScale,
-        brakeRelativeTo: nearbyDock,
-      });
+      previewOptions.brakeRelativeTo = nearbyDock;
+      ctx.trajectory = computeTrajectoryPreview(ctx.ship, ctx.bodies, previewOptions.pool.length, 0.065, previewOptions);
     } else {
-      ctx.trajectory = [];
+      ctx.trajectory.length = 0;
     }
     return ctx.trajectory;
   }

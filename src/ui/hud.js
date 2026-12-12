@@ -344,10 +344,10 @@ export function createHud(callbacks = {}) {
 
     if (snapshot.gateChain) {
       const { limitSec, elapsedSec, active } = snapshot.gateChain;
-      if (elapsedSec === null) instruction = `精通 · 第一门起计，${limitSec} 秒内穿过余下两门`;
-      else if (active && elapsedSec <= limitSec) instruction = `倾角连门 · 剩余 ${(Math.ceil((limitSec - elapsedSec) * 10) / 10).toFixed(1)} 秒`;
-      else if (elapsedSec > limitSec) instruction = '倾角连门已超时 · 可继续完成任务';
-      else instruction = `倾角连门达成 · ${elapsedSec.toFixed(1)} 秒`;
+      if (elapsedSec === null) instruction = `精通 · 第一门起计，${limitSec} 秒内穿过末门`;
+      else if (active && elapsedSec <= limitSec) instruction = `连续过门 · 剩余 ${(Math.ceil((limitSec - elapsedSec) * 10) / 10).toFixed(1)} 秒`;
+      else if (elapsedSec > limitSec) instruction = '连续过门已超时 · 可继续完成任务';
+      else instruction = `连续过门达成 · ${elapsedSec.toFixed(1)} 秒`;
     } else if (snapshot.minFinalEnergy) {
       const energy = Math.floor(snapshot.ship.energy);
       instruction = `精通 · 当前能量 ${energy}% · 完赛至少 ${snapshot.minFinalEnergy}%`;
@@ -435,7 +435,8 @@ export function createHud(callbacks = {}) {
 
       if (showScan) {
         const label = snapshot.scanTargetLabel || (relicInRange ? snapshot.probePos?.name : '目标') || '目标';
-        const scanKey = `scan:${relicInRange ? 'relic' : 'obj'}:${label}:${isCoarse ? 't' : 'k'}`;
+        const cooling = snapshot.scanCooldown > 0;
+        const scanKey = `scan:${snapshot.scanTargetKind}:${cooling}:${label}:${isCoarse ? 't' : 'k'}`;
         if (scanKey !== lastScanKey) {
           lastScanKey = scanKey;
           scanPromptEl.hidden = false;
@@ -443,10 +444,11 @@ export function createHud(callbacks = {}) {
           scanPromptEl.classList.remove('is-dock');
           if (dockBarEl) dockBarEl.hidden = true;
           if (scanPromptTextEl) {
-            const actionCue = isCoarse ? '点击「扫描」' : '按空格扫描';
+            const actionCue = cooling ? '扫描充能中' : isCoarse ? '点击「扫描」' : '按空格扫描';
+            const pickup = snapshot.scanTargetKind === 'pickup' && !cooling;
             scanPromptTextEl.textContent = relicInRange
               ? `◆ ${label} 已锁定 · ${actionCue}`
-              : `${label} 已进入范围 · ${actionCue}`;
+              : `${label} 已进入范围 · ${actionCue}${pickup ? '拾取' : ''}`;
           }
         }
       } else if (dockInfo) {

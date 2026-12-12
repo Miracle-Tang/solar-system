@@ -24,7 +24,7 @@ function walkJsFiles(dir, out = []) {
   return out;
 }
 
-test('levels: all 12 stages (3 chapters) valid, safe spawns across all 18 bodies, and scenic alignments', () => {
+test('levels: all 12 stages (3 chapters) valid, safe spawns across all 19 bodies, and scenic alignments', () => {
   assert.equal(CHAPTERS.length, 3, '3 campaign chapters');
   assert.equal(LEVELS.length, 12, '12 campaign stages');
 
@@ -277,8 +277,8 @@ test('Enceladus samples require ordered close passes even when the scan pulse re
   assert.equal(session.objectives[0].kind, 'dock');
 });
 
-test('contracts: all 15 stages pass validateLevel, SSOT hangar/mastery sync, and HTML DOM IDs match JS', () => {
-  assert.equal(ALL_LEVELS.length, 15);
+test('contracts: all 16 stages pass validateLevel, SSOT hangar/mastery sync, and HTML DOM IDs match JS', () => {
+  assert.equal(ALL_LEVELS.length, 16);
   for (const level of ALL_LEVELS) {
     const errors = validateLevel(level, BODIES_BY_ID);
     assert.deepEqual(errors, [], `Stage ${level.code || level.id} validation failed: ${errors.join('; ')}`);
@@ -347,4 +347,23 @@ test('Phase 1-4 regressions: Mercury sun-outward wind, Neptune warp mod, Saturn 
   const imported = parseImportedSave(exported);
   assert.equal(imported?.levels['earth-moon']?.stars, 3);
   assert.equal(parseImportedSave('not-json'), null);
+});
+
+test('all hangar modules can finish every mission, using the flare warning to dash out of the finale', () => {
+  const dt = 0.016;
+  for (const moduleId of VALID_MODULES) {
+    for (const level of ALL_LEVELS) {
+      const run = createGameSession(level, { modifiers: getModuleModifiers(moduleId) });
+      const pilot = createCampaignPilot(dt);
+      run.start();
+      for (let frame = 0; frame < 7500 && run.state === 'playing'; frame++) {
+        const input = pilot(run, frame);
+        if (level.saveId === 'comet-finale' && run.phaseIndex === 2 && input.thrust) {
+          input.dash = run.hazards.some(h => h.type === 'solar_flare' && h.visible && h.warning);
+        }
+        run.step(dt, input, 1, { skipSnapshot: true });
+      }
+      assert.equal(run.state, 'victory', level.saveId + ' / ' + moduleId);
+    }
+  }
 });

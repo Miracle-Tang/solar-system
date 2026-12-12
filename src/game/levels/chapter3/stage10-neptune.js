@@ -19,7 +19,7 @@ export const STAGE_10_NEPTUNE = {
   hiddenProbeId: 'voyager1',
   briefing:
     '深空极寒持续消耗跃迁能量！先在海王星暴风外环抢收 3 枚能量补给电池稳住核心，随后顶住时速 2,100 km/h 的超音速暗斑风暴按序点亮 3 座远日跃迁门。',
-  tip: '每拾取一枚能量电池可瞬间回充 65% 跃迁能量与 1 格护盾；逆风区请提前压偏航角修正航迹。',
+  tip: '靠近电池后扫描即可回收，补充 65% 能量和 1 格护盾。留一枚在冲刺后再拿，避免浪费补给。',
   spawn: {
     anchorBodyId: 'neptune',
     offset: { radial: -26, tangent: -16 },

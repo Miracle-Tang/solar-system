@@ -142,11 +142,13 @@ export function createCometTailMaterial(colorHex, { opacity = 0.55, speed = 1.4,
         float streak1 = 0.65 + 0.35 * sin(vUv.y * uFreq * 3.14159 + vUv.x * 8.0 - uTime * uSpeed * 3.5);
         float streak2 = 0.72 + 0.28 * cos(vUv.y * (uFreq * 1.8) * 3.14159 - vUv.x * 12.0 + uTime * uSpeed * 2.1);
 
-        float alpha = crossFade * lenFade * streak1 * streak2 * uOpacity;
+        float strand = (vUv.y - 0.5) * 2.0 + 0.14 * sin(vUv.x * 9.0 - uTime * uSpeed);
+        float core = exp(-strand * strand * 34.0);
+        float alpha = crossFade * lenFade * (0.26 + streak1 * streak2 + core * 0.65) * uOpacity;
         if (alpha <= 0.003) discard;
 
-        vec3 col = mix(vec3(1.0), uColor, smoothstep(0.0, 0.32, vUv.x));
-        gl_FragColor = vec4(col * alpha * 1.25, alpha);
+        vec3 col = mix(vec3(0.55), uColor, smoothstep(0.0, 0.12, vUv.x));
+        gl_FragColor = vec4(col * (0.66 + core * 0.74), alpha);
         ${COLORSPACE_FOOTER_GLSL}
       }
     `,

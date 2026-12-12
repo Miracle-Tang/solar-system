@@ -36,12 +36,12 @@ export function generateEarthTextures() {
   const nImg = nCtx.createImageData(w, h);
   const cImg = cCtx.createImageData(w, h);
 
-  const deepOcean = [10, 32, 82];
-  const midOcean = [18, 66, 128];
-  const shallowOcean = [32, 118, 166];
-  const lushForest = [38, 102, 54];
-  const savanna = [108, 134, 62];
-  const desert = [196, 162, 108];
+  const deepOcean = [18, 32, 106];
+  const midOcean = [20, 104, 176];
+  const shallowOcean = [62, 215, 222];
+  const lushForest = [37, 121, 105];
+  const savanna = [124, 172, 105];
+  const desert = [231, 171, 117];
   const highland = [126, 114, 98];
   const snow = [238, 244, 250];
   const rgb = [0, 0, 0];
@@ -131,7 +131,8 @@ export function generateEarthTextures() {
       rImg.data[idx + 2] = roughVal;
       rImg.data[idx + 3] = 255;
 
-      const glow = Math.pow(cityVal, 1.45) * 0.83;
+      const windowLight = cityVal > 0 ? noise3D(sx * 196, sy * 196, sz * 196, 832) : 0;
+      const glow = Math.pow(cityVal, 1.12) * (0.34 + smoothstep(0.42, 0.75, windowLight) * 0.94);
       nImg.data[idx] = Math.round(clamp(glow * 255, 0, 255));
       nImg.data[idx + 1] = Math.round(clamp(glow * 204, 0, 255));
       nImg.data[idx + 2] = Math.round(clamp(glow * 112, 0, 255));
@@ -140,7 +141,8 @@ export function generateEarthTextures() {
       const swirl = fbm3D(sx * 3.1, sy * 4.5, sz * 3.1, 3, 911) * 0.75;
       const c1 = fbm3D((sx + swirl * 0.45) * 4.2, sy * 6.0, (sz - swirl * 0.45) * 4.2, 5, 977);
       const c2 = fbm3D(sx * 11.0 + swirl, sy * 11.0, sz * 11.0 - swirl, 3, 1021);
-      const cloudMask = smoothstep(0.49, 0.75, c1 * 0.72 + c2 * 0.28);
+      const ribbon = Math.sin(sy * 35 + swirl * 29 + c2 * 7);
+      const cloudMask = smoothstep(0.425, 0.735, c1 * 0.64 + c2 * 0.36 + ribbon * 0.046);
       cImg.data[idx] = 248;
       cImg.data[idx + 1] = 251;
       cImg.data[idx + 2] = 255;
@@ -413,8 +415,8 @@ export function generatePlutoTextures() {
 }
 
 export function generateCometTextures() {
-  const w = 256;
-  const h = 128;
+  const w = 512;
+  const h = 256;
   const canvas = createCanvas(w, h);
   const bumpCanvas = createCanvas(w, h);
   const ctx = canvas.getContext('2d');
@@ -423,8 +425,8 @@ export function generateCometTextures() {
   const bImg = bCtx.createImageData(w, h);
 
   const rgb = [0, 0, 0];
-  const rockDark = [54, 58, 66];
-  const rockLight = [108, 114, 124];
+  const rockDark = [27, 29, 87];
+  const rockLight = [85, 147, 205];
   const { cosLon, sinLon } = getLonTrig(w);
 
   for (let y = 0; y < h; y++) {
@@ -439,10 +441,12 @@ export function generateCometTextures() {
 
       const rock = fbm3D(sx * 4.5, sy * 4.5, sz * 4.5, 4, 8111);
       const ridge = ridged3D(sx * 7.5, sy * 7.5, sz * 7.5, 3, 8191);
-      const iceVent = smoothstep(0.73, 0.88, ridge);
+      const fracture = Math.abs(rock - 0.48 + (ridge - 0.5) * 0.055);
+      const branch = smoothstep(0.38, 0.58, ridge) * smoothstep(0.028, 0.003, fracture);
+      const iceVent = Math.max(branch, smoothstep(0.70, 0.91, ridge));
 
       mixRGBTo(rgb, rockDark, rockLight, rock);
-      mixRGBScalar(rgb, 168, 228, 252, iceVent * 0.72);
+      mixRGBScalar(rgb, 155, 251, 255, iceVent);
 
       img.data[idx] = Math.round(rgb[0]);
       img.data[idx + 1] = Math.round(rgb[1]);

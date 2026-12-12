@@ -115,3 +115,23 @@ test('physics: computeTrajectoryPreview stays deterministic and curves smoothly 
   assert.equal(trajA.length, 28);
   assert.ok(trajA[trajA.length - 1].z < trajA[0].z, 'Trajectory curves inward toward gravity well');
 });
+
+test('coasting preview follows the live speed limit after dash, boost and slipstream expire', () => {
+  const dt = 0.016;
+  for (const timers of [{ dashTimer: 0.24 }, { boostTimer: 0.31, boostMaxSpeed: 54 }, { slipstreamTimer: 0.31 }]) {
+    const ship = Object.assign(createShipState({ vx: 53 }), timers);
+    const points = computeTrajectoryPreview(ship, [], 90, dt);
+    for (const point of points) {
+      stepShipPhysics(ship, {}, dt);
+      assert.ok(Math.abs(point.x - ship.x) < 0.001, JSON.stringify(timers));
+    }
+  }
+});
+
+test('trajectory includes a distant body that comes within reach later in the flight', () => {
+  const ship = createShipState({ vx: 32 });
+  const planet = { size: 3, x: 61, z: 6, gravityMass: 50 };
+  const points = computeTrajectoryPreview(ship, [planet], 26);
+  assert.equal(points[0].z, 0);
+  assert.ok(points.at(-1).z > 0);
+});

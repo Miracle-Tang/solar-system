@@ -41,7 +41,7 @@ function createRadialRingGeometry(innerR, outerR, segments = 128) {
 }
 
 function createStarfield(scene) {
-  const count = 5600;
+  const count = 15800;
   const rng = mulberry32(202601);
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
@@ -66,16 +66,24 @@ function createStarfield(scene) {
     positions[i * 3 + 1] = u * dist;
     positions[i * 3 + 2] = Math.sin(phi) * sinTheta * dist;
 
+    // Concentrate faint stars along the same inclined plane as the baked dust lanes.
+    if (i >= 10500) {
+      const k = i * 3;
+      const h = positions[k] * 0.46 + positions[k + 1] * 0.76 - positions[k + 2] * 0.45;
+      positions[k] -= h * 0.39;
+      positions[k + 1] -= h * 0.65;
+      positions[k + 2] += h * 0.38;
+    }
     const pick = rng();
     const specIdx =
       pick < 0.14 ? 0 : pick < 0.34 ? 1 : pick < 0.60 ? 2 : pick < 0.80 ? 3 : pick < 0.93 ? 4 : 5;
     const col = spectral[specIdx];
-    const bright = 0.56 + Math.pow(rng(), 2.1) * 0.56;
+    const bright = 0.22 + Math.pow(rng(), 2.1) * 0.75;
     colors[i * 3] = col[0] * bright;
     colors[i * 3 + 1] = col[1] * bright;
     colors[i * 3 + 2] = col[2] * bright;
 
-    sizes[i] = 1.1 + Math.pow(rng(), 3.6) * 6.4;
+    sizes[i] = 1.35 + Math.pow(rng(), 7) * (i >= 10500 ? 1.3 : 7.8);
     phases[i] = rng() * TAU;
   }
 
@@ -177,6 +185,21 @@ export function createSolarSystem(scene) {
   let uranusRingMat = null;
   let saturnPebbles = null;
   let earthCloudMat = null;
+  // Shared unit spheres. Only the subject of a close-up needs a finely rounded silhouette.
+  const spheres = [16, 36, 72, 160].map(n => new THREE.SphereGeometry(1, n, n / 2));
+
+  function updateDetail(camera, pixelHeight, soloId = null) {
+    const focal = pixelHeight / (2 * Math.tan(camera.fov * Math.PI / 360));
+    for (const entry of bodyEntries.values()) {
+      entry.root.visible = !soloId || entry.body.id === soloId;
+      if (!entry.root.visible || entry.body.id === 'comet') continue;
+      const distance = camera.position.distanceTo(entry.root.position);
+      const radius = focal * entry.body.size / Math.max(0.01, distance);
+      const geometry = spheres[radius < 12 ? 0 : radius < 64 ? 1 : radius < 280 ? 2 : 3];
+      entry.spinMesh.geometry = geometry;
+      if (entry.cloudMesh) entry.cloudMesh.geometry = geometry;
+    }
+  }
 
   for (const body of BODIES) {
     const bodyRoot = new THREE.Group();
@@ -201,7 +224,7 @@ export function createSolarSystem(scene) {
 
     if (body.id === 'sun') {
       sunMat = createSunMaterial();
-      const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(body.size, 64, 48), sunMat);
+      const sunMesh = new THREE.Mesh(spheres[1], sunMat);
       tiltGroup.add(sunMesh);
       entry.spinMesh = sunMesh;
 
@@ -265,12 +288,12 @@ export function createSolarSystem(scene) {
       tiltGroup.add(sunProminences.group);
     } else if (body.id === 'earth') {
       const tex = getBodyTextures('earth');
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(body.size, 56, 40), createEarthMaterial(tex));
+      const mesh = new THREE.Mesh(spheres[1], createEarthMaterial(tex));
       tiltGroup.add(mesh);
       entry.spinMesh = mesh;
 
       earthCloudMat = createEarthCloudMaterial(tex.cloudsMap);
-      const cloudMesh = new THREE.Mesh(new THREE.SphereGeometry(body.size * 1.022, 48, 36), earthCloudMat);
+      const cloudMesh = new THREE.Mesh(spheres[1], earthCloudMat);
       cloudMesh.renderOrder = 1;
       tiltGroup.add(cloudMesh);
       entry.cloudMesh = cloudMesh;
@@ -285,16 +308,11 @@ export function createSolarSystem(scene) {
       const eager = EAGER_TEXTURE_BODIES.has(body.id);
       const tex = eager ? getBodyTextures('comet') : null;
       const mesh = new THREE.Mesh(
-        createIrregularRockGeometry(body.size, 2, 8821, 0.32),
-        new THREE.MeshStandardMaterial({
-          color: eager ? 0xffffff : new THREE.Color(body.color || '#93c5fd'),
-          map: tex?.map || null,
-          bumpMap: tex?.bumpMap || null,
-          bumpScale: 0.35,
-          roughness: 0.88,
-          metalness: 0.05,
-          emissive: 0x16384d,
-          emissiveIntensity: 0.35,
+        createIrregularRockGeometry(body.size, 4, 8821, 0.32),
+        createPlanetMaterial({
+          map: tex?.map, bumpMap: tex?.bumpMap, fallbackColor: 0x639fda,
+          bumpScale: 0.13, roughness: 0.22, specularStrength: 0.36,
+          rimColor: 0x74efff, rimIntensity: 0.88, isComet: true,
         })
       );
       tiltGroup.add(mesh);
@@ -324,7 +342,6 @@ export function createSolarSystem(scene) {
     } else {
       const eager = EAGER_TEXTURE_BODIES.has(body.id);
       const tex = eager ? getBodyTextures(body.id) : null;
-      const segs = body.size >= 6 ? 56 : 40;
       const pCfg = PLANET_SHADER_CONFIGS[body.id] || {};
       const isSaturn = body.id === 'saturn';
       const satInner = isSaturn ? body.size * (body.ring?.inner || RING_BOUNDS.saturnInnerRatio) : 1;
@@ -355,7 +372,7 @@ export function createSolarSystem(scene) {
       if (mat.uniforms?.uTexelSize && texImg?.width && texImg?.height) {
         mat.uniforms.uTexelSize.value.set(1 / texImg.width, 1 / texImg.height);
       }
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(body.size, segs, Math.round(segs * 0.72)), mat);
+      const mesh = new THREE.Mesh(spheres[1], mat);
       tiltGroup.add(mesh);
       entry.spinMesh = mesh;
       if (!eager) {
@@ -406,7 +423,7 @@ export function createSolarSystem(scene) {
           shadowTint: 0x101728,
           phaseBright: 1.08,
         });
-        const ringMesh = new THREE.Mesh(createRadialRingGeometry(innerR, outerR, 144), saturnRingMat);
+        const ringMesh = new THREE.Mesh(createRadialRingGeometry(innerR, outerR, 256), saturnRingMat);
         ringMesh.renderOrder = 1;
         tiltGroup.add(ringMesh);
 
@@ -441,6 +458,8 @@ export function createSolarSystem(scene) {
       }
     }
 
+    if (body.id !== 'comet') entry.spinMesh.scale.setScalar(body.size);
+    if (entry.cloudMesh) entry.cloudMesh.scale.setScalar(body.size * 1.012);
     bodyEntries.set(body.id, entry);
   }
 
@@ -500,7 +519,7 @@ export function createSolarSystem(scene) {
         opacityScale: 0.72,
       });
       uranusRingMat.uniforms.uPlanetCenter.value.set(entry.pos.x, entry.pos.y || 0, entry.pos.z);
-      entry.tiltGroup.add(new THREE.Mesh(createRadialRingGeometry(innerR, outerR, 112), uranusRingMat));
+      entry.tiltGroup.add(new THREE.Mesh(createRadialRingGeometry(innerR, outerR, 192), uranusRingMat));
       entry.ringAdded = true;
     }
   }
@@ -605,9 +624,7 @@ export function createSolarSystem(scene) {
 
     for (const [id, entry] of bodyEntries) {
       const snap = snapMap ? snapMap.get(id) : null;
-      const pos = snap
-        ? { x: snap.x, y: snap.y || 0, z: snap.z }
-        : getBodyPosition3D(entry.body, simTimeSec, BODIES_BY_ID);
+      const pos = snap || getBodyPosition3D(entry.body, simTimeSec, BODIES_BY_ID);
       entry.pos = pos;
       entry.root.position.set(pos.x, pos.y || 0, pos.z);
 
@@ -692,6 +709,11 @@ export function createSolarSystem(scene) {
 
   function dispose() {
     scene.remove(root);
+    for (const entry of bodyEntries.values()) {
+      if (entry.body.id !== 'comet') entry.spinMesh.geometry = null;
+      if (entry.cloudMesh) entry.cloudMesh.geometry = null;
+    }
+    for (const geometry of spheres) geometry.dispose();
     disposeObject3D(root);
     if (earthCloudMat) earthCloudMat.dispose();
   }
@@ -699,6 +721,8 @@ export function createSolarSystem(scene) {
   return {
     root,
     update,
+    updateDetail,
+    hasPendingPortrait: () => priorityTextureIds.length > 0,
     ensureBodyTextures,
     setPerformanceMode,
     getBodyPosition,
