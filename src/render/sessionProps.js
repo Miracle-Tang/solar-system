@@ -315,6 +315,7 @@ export function createSessionPropsManager(scene) {
   function dispose() {
     clear();
     scene.remove(root);
+    dustInstanced.dispose();
     dustGeo.dispose();
     dustMat.dispose();
     ghostGeo.dispose();

@@ -85,6 +85,8 @@ export function createSoundEngine() {
       return ctx;
     }
 
+    if (isHidden()) return null;
+
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return null;
 
@@ -207,7 +209,7 @@ export function createSoundEngine() {
   }
 
   function tone(freqStart, freqEnd, dur, vol, type = 'triangle', delay = 0, pan = 0) {
-    if (!ctx || !master || !enabled) return;
+    if (!ctx || !master || !enabled || ctx.state !== 'running') return;
     const t = ctx.currentTime + delay;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
@@ -301,7 +303,7 @@ export function createSoundEngine() {
   function playDash() {
     if (!enabled) return;
     const ac = ensureContext();
-    if (!ac || !master || !noiseBuffer) return;
+    if (!ac || !master || !noiseBuffer || ac.state !== 'running') return;
     const t = ac.currentTime;
     const dur = 0.52;
 
@@ -374,7 +376,7 @@ export function createSoundEngine() {
   function playDamage() {
     if (!enabled) return;
     const ac = ensureContext();
-    if (!ac || !master || !noiseBuffer) return;
+    if (!ac || !master || !noiseBuffer || ac.state !== 'running') return;
     tone(150, 46, 0.28, 0.18, 'sawtooth', 0);
     tone(95, 38, 0.3, 0.14, 'triangle', 0.02);
 
@@ -468,7 +470,7 @@ export function createSoundEngine() {
   function playSlingshot() {
     if (!enabled) return;
     const ac = ensureContext();
-    if (!ac || !master || !noiseBuffer) return;
+    if (!ac || !master || !noiseBuffer || ac.state !== 'running') return;
     tone(320, 740, 0.34, 0.085, 'triangle', 0);
     tone(640, 1280, 0.38, 0.05, 'sine', 0.04);
 

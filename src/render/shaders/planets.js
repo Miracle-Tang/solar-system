@@ -100,7 +100,8 @@ export function createEarthMaterial({ map, nightMap, roughnessMap, bumpMap, clou
         float dayFactor = smoothstep(-0.08, 0.18, ndotl);
         float diffuse = paintedLight(max(ndotl, 0.0)) * cloudShadow;
 
-        vec3 H = normalize(sunDir + viewDir);
+        vec3 hRaw = sunDir + viewDir;
+        vec3 H = dot(hRaw, hRaw) > 1e-6 ? normalize(hRaw) : bumpedN;
         float specMask = clamp(1.0 - rough * 1.15, 0.0, 1.0);
         float spec = pow(max(dot(bumpedN, H), 1e-4), 46.0) * specMask * 0.78 * smoothstep(0.0, 0.22, ndotlRaw);
 
@@ -332,7 +333,8 @@ export function createPlanetMaterial({
           }
         }
 
-        vec3 H = normalize(sunDir + viewDir);
+        vec3 hRaw = sunDir + viewDir;
+        vec3 H = dot(hRaw, hRaw) > 1e-6 ? normalize(hRaw) : surfN;
         float shininess = mix(64.0, 10.0, clamp(uRoughness, 0.0, 1.0));
         float spec = pow(max(dot(surfN, H), 1e-4), shininess) * uSpecularStrength * smoothstep(0.0, 0.25, ndotlRaw) * ringShadow;
 

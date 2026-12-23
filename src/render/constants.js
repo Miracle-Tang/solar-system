@@ -35,6 +35,7 @@ export const RING_BOUNDS = {
 export function disposeObject3D(obj) {
   if (!obj) return;
   obj.traverse((child) => {
+    if (child.isInstancedMesh) child.dispose();
     if (child.geometry) child.geometry.dispose();
     if (child.material) {
       if (Array.isArray(child.material)) {

@@ -253,9 +253,13 @@ function initApp() {
       if (appState === 'playing') {
         sound.playClick();
         toggleCameraView();
+        canvas.focus({ preventScroll: true });
       }
     },
-    onToggleSound: () => toggleSoundSetting(),
+    onToggleSound() {
+      toggleSoundSetting();
+      if (appState === 'playing') canvas.focus({ preventScroll: true });
+    },
     onOpenCodex() {
       sound.playClick();
       openCodexModal();
@@ -303,13 +307,18 @@ function initApp() {
     sound,
     hud,
     modals,
-    getState: () => ({
-      appState,
-      pausedByDialog,
-      photoMode: modes.photoMode,
-      obsFreePilot: modes.obsFreePilot,
-      lastResultVictory,
-    }),
+    getState: () => {
+      const idx = LEVELS.findIndex((l) => l.id === currentLevel?.id);
+      const canAdvanceNext =
+        lastResultVictory && !session?.practice && idx >= 0 && idx < LEVELS.length - 1;
+      return {
+        appState,
+        pausedByDialog,
+        photoMode: modes.photoMode,
+        obsFreePilot: modes.obsFreePilot,
+        canAdvanceNext,
+      };
+    },
     onClearPendingTime: () => { flightTimePending = 0; },
     actions: {
       enterPhotoMode: () => modes.enterPhotoMode(),
@@ -603,10 +612,15 @@ function initApp() {
     modals.openHangar(save);
   }
 
+  let resizeRafId = 0;
   window.addEventListener('resize', () => {
-    scene.resize();
-    if (modes.photoMode) modes.syncPhotoFrame();
-    requestFrame();
+    if (resizeRafId) return;
+    resizeRafId = requestAnimationFrame(() => {
+      resizeRafId = 0;
+      scene.resize();
+      if (modes.photoMode) modes.syncPhotoFrame();
+      requestFrame();
+    });
   });
 
   function isSceneFrozen() {
@@ -700,7 +714,11 @@ function initApp() {
     if (appState === 'result') resultEffectsRemaining = Math.max(0, resultEffectsRemaining - dt);
     // A still photo only needs a new frame for input, resize or pending texture uploads.
     const still = modes.photoMode && modes.photoTimeScale === 0 && !scene.hasPendingPortrait?.();
-    if (!still && !isSceneFrozen()) requestFrame();
+    if (!still && !isSceneFrozen()) {
+      requestFrame();
+    } else {
+      lastFrameTime = 0;
+    }
   }
 
   function requestFrame() {

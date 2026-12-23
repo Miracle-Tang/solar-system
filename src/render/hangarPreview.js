@@ -14,10 +14,11 @@ export function createHangarPreview(canvas) {
   const observer = new ResizeObserver(draw);
 
   function initialize() {
-    const context = canvas.getContext('webgl2', { alpha: true, antialias: true });
-    if (!context) return false;
-
-    renderer = new THREE.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    } catch {
+      return false;
+    }
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
     const key = new THREE.DirectionalLight(0xffe8c5, 3.4);
@@ -55,6 +56,11 @@ export function createHangarPreview(canvas) {
     draw();
   }
 
+  function handleContextLost(e) {
+    e.preventDefault();
+  }
+
+  canvas.addEventListener('webglcontextlost', handleContextLost);
   canvas.addEventListener('webglcontextrestored', draw);
 
   return {
@@ -83,6 +89,7 @@ export function createHangarPreview(canvas) {
     },
     dispose() {
       observer.disconnect();
+      canvas.removeEventListener('webglcontextlost', handleContextLost);
       canvas.removeEventListener('webglcontextrestored', draw);
       ship?.dispose();
       renderer?.dispose();

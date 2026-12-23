@@ -151,9 +151,12 @@ export const MASTERY_RULES = {
     id: 'grand-slingshot',
     label: '精准切入弹弓且零受伤',
     evaluate: (stats) => stats.precisionBoost && stats.damageTaken === 0,
-    explain: (stats) => stats.precisionBoost
-      ? `本次受击 ${stats.damageTaken} 次`
-      : describeBoostApproach(stats),
+    explain: (stats) => {
+      const parts = [];
+      if (!stats.precisionBoost) parts.push(describeBoostApproach(stats));
+      if (stats.damageTaken > 0) parts.push(`受击 ${stats.damageTaken} 次`);
+      return parts.join('，') || '精准切入弹弓且零受伤';
+    },
   },
 };
 

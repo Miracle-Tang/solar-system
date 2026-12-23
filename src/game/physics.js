@@ -418,9 +418,9 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
       const dz = ship.z - h.z;
       const dist = Math.hypot(dx, dz);
       const hitDist = (h.radius || 2.6) + SHIP_CONFIG.shipRadius;
-      if (dist < hitDist && dist > 1e-4) {
-        const nx = dx / dist;
-        const nz = dz / dist;
+      if (dist < hitDist) {
+        const nx = dist > 1e-4 ? dx / dist : 1;
+        const nz = dist > 1e-4 ? dz / dist : 0;
         if (ship.dashTimer > 0) {
           // Warp dash safely shoves aside debris without taking damage
           events.push({ type: 'dash_deflect', id: h.id, x: h.x, z: h.z });
@@ -437,7 +437,8 @@ export function stepShipPhysics(ship, input = {}, dt = 0.016, worldBodies = [], 
       const dz = ship.z - h.z;
       const dist = Math.hypot(dx, dz);
       if (dist <= (h.radius || 10) + SHIP_CONFIG.shipRadius * 0.5) {
-        const dealt = applyShieldDamage(ship, 1, 'plume', events, noDamage);
+        const source = h.anchorBodyId === 'io' ? 'plume_io' : 'plume';
+        const dealt = applyShieldDamage(ship, 1, source, events, noDamage);
         damageTaken += dealt;
         if (dealt > 0 && dist > 1e-3) {
           ship.vx += (dx / dist) * 18;

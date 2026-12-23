@@ -20,7 +20,17 @@ function walkJs(dir) {
 
 function getImports(filePath) {
   const txt = fs.readFileSync(filePath, 'utf8');
-  return [...txt.matchAll(/^\s*import\s+[\s\S]*?\s+from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+  const specs = [];
+  for (const m of txt.matchAll(/^\s*(?:import|export)\s+[\s\S]*?\s+from\s+['"]([^'"]+)['"]/gm)) {
+    specs.push(m[1]);
+  }
+  for (const m of txt.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)) {
+    specs.push(m[1]);
+  }
+  for (const m of txt.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+    specs.push(m[1]);
+  }
+  return specs;
 }
 
 function getExportedNames(filePath) {
@@ -35,7 +45,7 @@ test('architecture: campaign levels pass strict full-schema validation with uniq
   assert.deepEqual(errors, [], `Campaign validation errors:\n${errors.join('\n')}`);
 });
 
-test('architecture: strict one-way layer boundaries (game never imports DOM/Three/render/ui; ui never imports Three/render)', () => {
+test('architecture: strict one-way layer boundaries (core/game never import DOM/Three/render/ui; ui never imports Three/render)', () => {
   const allFiles = walkJs(SRC_ROOT);
   const violations = [];
 
@@ -44,8 +54,15 @@ test('architecture: strict one-way layer boundaries (game never imports DOM/Thre
     const layer = rel.split('/')[0];
     const imports = getImports(file);
 
+    if (layer === 'game' || layer === 'core') {
+      const code = fs.readFileSync(file, 'utf8').replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '');
+      if (/\b(?:window|document)\s*(?:\.|\?\.|\[)/.test(code)) {
+        violations.push(`${rel} (${layer}) must not reference DOM globals window/document`);
+      }
+    }
+
     for (const spec of imports) {
-      if (layer === 'game') {
+      if (layer === 'game' || layer === 'core') {
         if (spec === 'three' || spec.startsWith('three/')) {
           violations.push(`${rel} must not import "${spec}"`);
         }
@@ -53,7 +70,7 @@ test('architecture: strict one-way layer boundaries (game never imports DOM/Thre
           const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec));
           const targetLayer = target.split('/')[0];
           if (['render', 'ui', 'audio', 'app'].includes(targetLayer)) {
-            violations.push(`${rel} (game) must not import ${target} (${targetLayer})`);
+            violations.push(`${rel} (${layer}) must not import ${target} (${targetLayer})`);
           }
         }
       }

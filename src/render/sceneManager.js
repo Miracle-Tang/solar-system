@@ -233,9 +233,13 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
   function buildComposer() {
     const rtWidth = Math.max(1, Math.round(width * dpr));
     const rtHeight = Math.max(1, Math.round(height * dpr));
-    const supportsHalfFloat =
-      renderer.capabilities.isWebGL2 ||
-      Boolean(renderer.extensions.get('OES_texture_half_float'));
+    const isWebGL2 = Boolean(renderer.capabilities.isWebGL2);
+    const supportsHalfFloat = isWebGL2
+      ? Boolean(
+        renderer.extensions.has('EXT_color_buffer_float') ||
+        renderer.extensions.has('EXT_color_buffer_half_float')
+      )
+      : Boolean(renderer.extensions.has('EXT_color_buffer_half_float'));
     const rtOptions = {
       type: supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
     };
@@ -454,7 +458,13 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     updateDrawBuffer();
   }
 
+  let hydratedLastFrame = false;
+
   function adaptResolution(elapsedSec) {
+    if (hydratedLastFrame) {
+      hydratedLastFrame = false;
+      return;
+    }
     if (frameBudget.sample(elapsedSec)) updateDrawBuffer();
   }
 
@@ -465,7 +475,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     solarSystem.setPerformanceMode(currentQuality === 'standard');
     disposeComposer();
     resize();
-    if (currentQuality === 'high') buildComposer();
+    if (currentQuality === 'high' && !contextLost) buildComposer();
   }
 
   function setReducedMotion(flag) {
@@ -693,7 +703,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     syncedThisFrame = true;
     const isPhoto = cameraMode === 'photo';
     const closePortrait = cameraMode === 'observatory' && isJupiterPortrait(focusBodyId);
-    solarSystem.update(
+    if (solarSystem.update(
       simTimeSec,
       dt,
       null,
@@ -705,7 +715,9 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
         showGravityGuides: !isPhoto && !closePortrait,
         showDebris: !isPhoto && !closePortrait,
       }
-    );
+    )) {
+      hydratedLastFrame = true;
+    }
   }
 
   function syncSession(session, dt = 0.016, primaryTarget = null, ghostPoints = null, alpha = 1, photoTimeOffset = 0) {
@@ -747,7 +759,7 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
     const performanceMode = currentQuality === 'standard';
     const deferBackgroundTextures = performanceMode && !session.isFreeRoam &&
       (inBriefing || session.state === 'playing');
-    solarSystem.update(
+    if (solarSystem.update(
       (rState.simTimeSec || 0) + photoTimeOffset,
       safeDt,
       liveBodiesSnapshot,
@@ -762,7 +774,9 @@ export function createSceneManager(canvas, { quality = 'standard', reducedMotion
         showGravityGuides: !inPhoto,
         orbitOpacityScale: inPhoto ? 0 : session.state === 'playing' && !session.isFreeRoam ? 0.16 : 1,
       }
-    );
+    )) {
+      hydratedLastFrame = true;
+    }
 
     // Sync spacecraft mesh, world-space compass chevron, ribbon trails & trajectory preview
     if (ship) {

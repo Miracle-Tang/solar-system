@@ -14,7 +14,7 @@
 .photo-overlay.is-leaving,
 .observatory-overlay.is-leaving {
   pointer-events: none !important;
-  animation: screenFadeOut 0.15s ease-in forwards !important;
+  animation: screenFadeOut 0.15s ease-in forwards;
 }
 
 @keyframes screenFadeIn {

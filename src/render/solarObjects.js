@@ -590,13 +590,16 @@ export function createSolarSystem(scene) {
       }
     }
 
+    let didHydrate = false;
     if (priorityTextureIds.length > 0) {
       hydrateBody(priorityTextureIds.shift());
+      didHydrate = true;
     } else if (!deferBackgroundTextures && pendingTextureIds.length > 0 && dt > 0) {
       hydrationCooldown -= dt;
       if (hydrationCooldown <= 0) {
         hydrateBody(pendingTextureIds.shift());
         hydrationCooldown = performanceMode ? 0.16 : 0.06;
+        didHydrate = true;
       }
     }
 
@@ -691,6 +694,7 @@ export function createSolarSystem(scene) {
     const kuiperU = kuiperBelt.mat.userData.debrisUniforms;
     kuiperU.uOrbitTime.value = simTimeSec;
     kuiperU.uAnimTime.value = animTime;
+    return didHydrate;
   }
 
   function getBodyPosition(id) {

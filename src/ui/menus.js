@@ -102,15 +102,23 @@ export function createMenus(callbacks = {}) {
   bindClick(resultRestartBtn, () => callbacks.onRestart?.());
   bindClick(resultNextBtn, () => callbacks.onNextLevel?.());
 
-  screens.pause?.addEventListener('keydown', (event) => {
-    if (event.key !== 'Tab') return;
-    const buttons = screens.pause.querySelectorAll('button:not(:disabled):not([hidden])');
-    const first = buttons[0];
-    const last = buttons[buttons.length - 1];
-    if (event.shiftKey ? event.target !== first : event.target !== last) return;
-    event.preventDefault();
-    (event.shiftKey ? last : first)?.focus();
-  });
+  function attachModalFocusTrap(container) {
+    container?.addEventListener('keydown', (event) => {
+      if (event.key !== 'Tab') return;
+      const buttons = container.querySelectorAll('button:not(:disabled):not([hidden]), a[href]:not([hidden])');
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      if (!first || !last) return;
+      if (event.shiftKey ? event.target !== first : event.target !== last) return;
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    });
+  }
+
+  attachModalFocusTrap(screens.pause);
+  attachModalFocusTrap(screens.result);
+
+  let previousModalFocus = null;
 
   function showScreen(name) {
     const normalized =
@@ -119,6 +127,12 @@ export function createMenus(callbacks = {}) {
         : name === 'playing' || name === 'hud' || name === 'none' || !name
           ? 'none'
           : name;
+
+    const wasModal = currentScreen === 'pause' || currentScreen === 'result';
+    const isModal = normalized === 'pause' || normalized === 'result';
+    if (!wasModal && isModal) {
+      previousModalFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
 
     currentScreen = normalized;
     const reduced =
@@ -138,6 +152,11 @@ export function createMenus(callbacks = {}) {
     } else if (normalized === 'result') {
       const targetBtn = !resultNextBtn?.hidden ? resultNextBtn : resultRestartBtn;
       targetBtn?.focus({ preventScroll: true });
+    } else if (wasModal && !isModal && previousModalFocus) {
+      if (previousModalFocus.isConnected && !previousModalFocus.closest('[hidden]')) {
+        previousModalFocus.focus({ preventScroll: true });
+      }
+      previousModalFocus = null;
     }
   }
 

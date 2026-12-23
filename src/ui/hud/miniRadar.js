@@ -11,6 +11,17 @@ export function createMiniRadar(radarCanvas, readCoords) {
   let radarConeGrad = null;
   let radarConeDpr = 0;
   let lastRadarDrawMs = 0;
+  let radarVisible = true;
+
+  if (radarCanvas && typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const box = entry.contentRect;
+      radarVisible = box.width > 0 && box.height > 0;
+    });
+    ro.observe(radarCanvas);
+  }
 
   function setupDpi() {
     if (!radarCanvas) return;
@@ -54,7 +65,7 @@ export function createMiniRadar(radarCanvas, readCoords) {
   }
 
   function draw(snapshot) {
-    if (!radarCtx || !radarCanvas || radarCanvas.offsetParent === null) return;
+    if (!radarCtx || !radarCanvas || !radarVisible) return;
     const now = performance.now();
     if (lastRadarDrawMs > 0 && now - lastRadarDrawMs < 33) return;
     lastRadarDrawMs = now;

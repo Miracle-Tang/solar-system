@@ -17,7 +17,7 @@ export function solveKepler(meanAnomaly, eccentricity) {
   return E;
 }
 
-function evalLocalOrbit3D(body, angle) {
+function writeLocalOrbit3D(body, angle, out) {
   const e = body.eccentricity || body.e || 0;
   const inc = body.inclination || 0;
   let px;
@@ -38,34 +38,53 @@ function evalLocalOrbit3D(body, angle) {
   }
 
   // Slight inclination in Y for Pluto, Comet, etc. (keeps ship gameplay cleanly on XZ plane)
-  const py = inc ? Math.sin(angle) * (body.a || body.r) * Math.sin(inc) * 0.35 : 0;
-  return { x: px, y: py, z: pz };
+  out.x = px;
+  out.y = inc ? Math.sin(angle) * (body.a || body.r) * Math.sin(inc) * 0.35 : 0;
+  out.z = pz;
+  return out;
 }
 
-export function getBodyPosition3D(body, simTimeSec = 0, byId = BODIES_BY_ID) {
+function evalLocalOrbit3D(body, angle) {
+  return writeLocalOrbit3D(body, angle, { x: 0, y: 0, z: 0 });
+}
+
+export function writeBodyPosition3D(body, simTimeSec = 0, out = { x: 0, y: 0, z: 0 }, parentPos = null, byId = BODIES_BY_ID) {
   if (!body || body.id === 'sun' || (!body.r && !body.a)) {
-    return { x: 0, y: 0, z: 0 };
+    out.x = 0;
+    out.y = 0;
+    out.z = 0;
+    return out;
   }
 
   const period = body.periodYears || 1;
   const meanAnomaly = (body.phase || 0) + (TAU * simTimeSec * ORBIT_YEARS_PER_SEC) / period;
   const e = body.eccentricity || body.e || 0;
   const angle = solveKepler(meanAnomaly, e);
-  const local = evalLocalOrbit3D(body, angle);
+  writeLocalOrbit3D(body, angle, out);
 
   if (!body.parentId) {
-    return local;
+    return out;
+  }
+
+  if (parentPos) {
+    out.x += parentPos.x;
+    out.y += parentPos.y || 0;
+    out.z += parentPos.z;
+    return out;
   }
 
   const parent = byId instanceof Map ? byId.get(body.parentId) : byId?.[body.parentId];
-  if (!parent) return local;
+  if (!parent) return out;
 
-  const parentPos = getBodyPosition3D(parent, simTimeSec, byId);
-  return {
-    x: parentPos.x + local.x,
-    y: parentPos.y + local.y,
-    z: parentPos.z + local.z,
-  };
+  const resolvedParent = getBodyPosition3D(parent, simTimeSec, byId);
+  out.x += resolvedParent.x;
+  out.y += resolvedParent.y || 0;
+  out.z += resolvedParent.z;
+  return out;
+}
+
+export function getBodyPosition3D(body, simTimeSec = 0, byId = BODIES_BY_ID) {
+  return writeBodyPosition3D(body, simTimeSec, { x: 0, y: 0, z: 0 }, null, byId);
 }
 
 export function getOrbitPoints3D(body, segments = 128) {

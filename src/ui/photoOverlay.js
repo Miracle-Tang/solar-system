@@ -9,6 +9,7 @@ export function createPhotoOverlay({
   getWallpaperFrame,
   getExportFrame,
   setOverlayVisible,
+  isReducedMotion,
   onClickSound,
   onOrbit,
   onZoom,
@@ -102,7 +103,7 @@ export function createPhotoOverlay({
     timeScale = 0;
     if (fovInput) fovInput.value = '45';
     updateFovLabel(45);
-    setOverlayVisible(screenEl, true);
+    setOverlayVisible(screenEl, true, isReducedMotion);
     applyFraming();
     syncUi();
   }
@@ -111,7 +112,7 @@ export function createPhotoOverlay({
     activePointers.clear();
     tapOrigin = null;
     lastPinchDist = 0;
-    setOverlayVisible(screenEl, false);
+    setOverlayVisible(screenEl, false, isReducedMotion);
   }
 
   speedButtons.forEach((btn) => {
@@ -146,6 +147,7 @@ export function createPhotoOverlay({
     onClickSound?.();
     uiHidden = true;
     syncUi();
+    revealUiBtn?.focus({ preventScroll: true });
   });
 
   revealUiBtn?.addEventListener('click', () => {

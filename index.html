@@ -322,7 +322,7 @@
     <!-- Bottom-Left: Precision Astrolabe Instrument Cluster + Mini-Radar -->
     <div class="hud-cluster hud-bottom-left glass-panel">
       <div class="radar-bezel">
-        <canvas id="hudRadar" width="112" height="112" aria-label="星域局部雷达"></canvas>
+        <canvas id="hudRadar" width="112" height="112" role="img" aria-label="星域局部雷达"></canvas>
         <span class="radar-scan-sweep" aria-hidden="true"></span>
       </div>
 
@@ -403,22 +403,23 @@
       <span><kbd>V</kbd> 视角</span>
     </div>
 
-    <!-- Coarse-Pointer Only Compact Touch Controls (Hidden on Desktop) -->
-    <div id="touchControls" class="touch-controls" aria-label="触控驾驶键">
-      <div class="touch-pad-left">
-        <button type="button" class="touch-btn" data-key="KeyA" aria-label="左转">◀</button>
-        <div class="touch-col">
-          <button type="button" class="touch-btn touch-btn-thrust" data-key="KeyW" aria-label="推进">▲</button>
-          <button type="button" class="touch-btn" data-key="KeyS" aria-label="制动">▼</button>
-        </div>
-        <button type="button" class="touch-btn" data-key="KeyD" aria-label="右转">▶</button>
-      </div>
-      <div class="touch-pad-right">
-        <button type="button" class="touch-btn touch-btn-action" data-key="ShiftLeft" aria-label="曲速冲刺">冲刺</button>
-        <button type="button" class="touch-btn touch-btn-scan" data-key="Space" aria-label="深空扫描">扫描</button>
-      </div>
-    </div>
   </section>
+
+  <!-- Coarse-Pointer Only Compact Touch Controls (Hidden on Desktop; shared by Flight & Observatory Free Pilot) -->
+  <div id="touchControls" class="touch-controls" hidden aria-label="触控驾驶键">
+    <div class="touch-pad-left">
+      <button type="button" class="touch-btn" data-key="KeyA" aria-label="左转">◀</button>
+      <div class="touch-col">
+        <button type="button" class="touch-btn touch-btn-thrust" data-key="KeyW" aria-label="推进">▲</button>
+        <button type="button" class="touch-btn" data-key="KeyS" aria-label="制动">▼</button>
+      </div>
+      <button type="button" class="touch-btn" data-key="KeyD" aria-label="右转">▶</button>
+    </div>
+    <div class="touch-pad-right">
+      <button type="button" class="touch-btn touch-btn-action" data-key="ShiftLeft" aria-label="曲速冲刺">冲刺</button>
+      <button type="button" class="touch-btn touch-btn-scan" data-key="Space" aria-label="深空扫描">扫描</button>
+    </div>
+  </div>
 
   <!-- =========================================================
        5. PAUSE MODAL OVERLAY
@@ -458,9 +459,9 @@
       <p class="result-stage-sub" id="resultStageSub">01 · 地月启航</p>
 
       <div class="result-stars" id="resultStars" aria-label="关卡星级评价">
-        <span class="result-star" data-star="1">★</span>
-        <span class="result-star" data-star="2">★</span>
-        <span class="result-star" data-star="3">★</span>
+        <span class="result-star" data-star="1" aria-hidden="true">★</span>
+        <span class="result-star" data-star="2" aria-hidden="true">★</span>
+        <span class="result-star" data-star="3" aria-hidden="true">★</span>
       </div>
       <p class="result-star-hint" id="resultStarHint"></p>
       <p class="result-route" id="resultRoute" hidden></p>
@@ -586,8 +587,8 @@
 
         <label class="setting-row">
           <div class="setting-info">
-            <strong>减弱动效（Reduced Motion）</strong>
-            <span>关闭震屏、剧烈 FOV 拉伸与界面过渡位移</span>
+            <strong>减弱动效</strong>
+            <span>关闭震屏、剧烈视角拉伸与界面过渡位移</span>
           </div>
           <input type="checkbox" id="setReducedMotion" class="space-switch">
         </label>
@@ -626,18 +627,18 @@
 
         <label class="setting-row">
           <div class="setting-info">
-            <strong id="playtestLabel">本地试玩记录</strong>
-            <span id="playtestHint">从下一次起飞开始记录。关闭页面前可下载航行与帧时间数据。</span>
+            <strong id="playtestLabel">航行性能记录</strong>
+            <span id="playtestHint">从下一次起飞开始记录，关闭页面前可导出本次航行与流畅度报告。</span>
           </div>
           <input type="checkbox" id="setPlaytest" class="space-switch" aria-labelledby="playtestLabel" aria-describedby="playtestHint">
         </label>
 
         <div class="setting-row">
           <div class="setting-info">
-            <strong>试玩记录导出</strong>
+            <strong>航行记录导出</strong>
             <span id="playtestExportStatus" role="status">数据保存在当前页面内。</span>
           </div>
-          <button type="button" id="exportPlaytest" class="btn btn-glass btn-sm">下载 JSON</button>
+          <button type="button" id="exportPlaytest" class="btn btn-glass btn-sm">导出记录</button>
         </div>
 
         <div class="setting-row">
@@ -723,8 +724,8 @@
       </div>
 
       <label class="photo-fov-wrap">
-        <span>焦距 FOV</span>
-        <input type="range" id="photoFovInput" min="28" max="72" step="1" value="45" aria-label="摄影焦距 FOV">
+        <span>视场角 FOV</span>
+        <input type="range" id="photoFovInput" min="28" max="72" step="1" value="45" aria-label="摄影视场角 FOV">
         <span id="photoFovVal" class="photo-fov-val num">45°</span>
       </label>
 

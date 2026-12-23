@@ -1,6 +1,6 @@
 import { lerp } from '../../core/math.js';
 import { BODIES, BODIES_BY_ID } from '../../core/codexData.js';
-import { getBodyPosition3D } from '../orbits.js';
+import { getBodyPosition3D, writeBodyPosition3D } from '../orbits.js';
 
 /**
  * Compute initial 3D body positions array and lookup map for a mission/session.
@@ -36,24 +36,9 @@ export function updateWorldBodiesInPlace(bodies, simTimeSec, bodyPositions = nul
     const entry = bodies[i];
     const body = BODIES_BY_ID.get(entry.id);
     if (!body) continue;
-    // Fast path for moons: parent bodies appear earlier in BODIES, so reuse already-updated parent coords
-    if (body.parentId && bodyPositions) {
-      const parent = bodyPositions.get(body.parentId);
-      if (parent && body.orbitRadius) {
-        const theta = (body.phase ?? 0) + (body.orbitSpeed ?? 0) * simTimeSec;
-        const inc = body.inclination || 0;
-        const xLocal = Math.cos(theta) * body.orbitRadius;
-        const zFlat = Math.sin(theta) * body.orbitRadius;
-        entry.x = parent.x + xLocal;
-        entry.y = (parent.y || 0) + zFlat * Math.sin(inc);
-        entry.z = parent.z + zFlat * Math.cos(inc);
-        continue;
-      }
-    }
-    const pos = getBodyPosition3D(body, simTimeSec, BODIES_BY_ID);
-    entry.x = pos.x;
-    entry.y = pos.y || 0;
-    entry.z = pos.z;
+    // Parent bodies appear earlier in BODIES, so reuse already-updated parent coords with zero allocations.
+    const parentPos = body.parentId && bodyPositions ? bodyPositions.get(body.parentId) : null;
+    writeBodyPosition3D(body, simTimeSec, entry, parentPos, BODIES_BY_ID);
   }
 }
 

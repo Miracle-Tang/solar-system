@@ -47,10 +47,10 @@ export function createInputController({
   }
 
   function handleTouchInput(code, pointerId, pressed) {
-    const { appState, pausedByDialog } = getState();
+    const { appState, pausedByDialog, obsFreePilot } = getState();
     if (!pressed) {
       touchKeys.delete(pointerId);
-    } else if (appState === 'playing' && !pausedByDialog) {
+    } else if ((appState === 'playing' || (appState === 'observatory' && obsFreePilot)) && !pausedByDialog) {
       touchKeys.set(pointerId, code);
       queueFlightPress(code);
     }
@@ -79,12 +79,15 @@ export function createInputController({
   }
 
   window.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     const code = e.code;
-    const { appState, photoMode, obsFreePilot, lastResultVictory } = getState();
+    const { appState, photoMode, obsFreePilot, canAdvanceNext } = getState();
     const activatesButton =
       (code === 'Space' || code === 'Enter') && e.target?.closest?.('button, a[href], [role="button"]');
 
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    const isSelectEscape = e.target?.tagName === 'SELECT' && code === 'Escape';
+    if (isSelectEscape) return;
     if (isEditableTarget(e.target) && !(photoMode && (code === 'KeyH' || code === 'Escape'))) return;
 
     if (modals.isOpen()) {
@@ -95,6 +98,12 @@ export function createInputController({
           modals.closeAll();
         }
       }
+      return;
+    }
+
+    if (code === 'KeyM' && !e.repeat) {
+      e.preventDefault();
+      actions.toggleSoundSetting();
       return;
     }
 
@@ -152,7 +161,7 @@ export function createInputController({
         if (activatesButton) return;
         e.preventDefault();
         sound.playClick();
-        if (lastResultVictory) actions.goToNextLevel();
+        if (canAdvanceNext) actions.goToNextLevel();
         else actions.restartMission();
       } else if (code === 'Escape' && !e.repeat) {
         e.preventDefault();
@@ -184,9 +193,6 @@ export function createInputController({
         e.preventDefault();
         sound.playClick();
         actions.openCodexModal();
-      } else if (code === 'KeyM' && !e.repeat) {
-        e.preventDefault();
-        actions.toggleSoundSetting();
       }
       return;
     }
@@ -199,10 +205,6 @@ export function createInputController({
       if (code === 'KeyV' && !e.repeat) {
         sound.playClick();
         actions.toggleCameraView();
-        return;
-      }
-      if (code === 'KeyM' && !e.repeat) {
-        actions.toggleSoundSetting();
         return;
       }
       if (code === 'KeyC' && !e.repeat) {

@@ -113,7 +113,7 @@ export function createSettingsDialog(settingsDialog, callbacks = {}) {
       const text = await file.text();
       callbacks.onImportSave?.(text);
     } catch {
-      // ignore file read error
+      callbacks.onImportSave?.('');
     }
   });
 

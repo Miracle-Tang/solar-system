@@ -105,8 +105,14 @@ export function createNebulaSkyMaterial({ linearOutput = false } = {}) {
  */
 export function bakeNebulaEnvironment(renderer) {
   const isWebGL2 = Boolean(renderer?.capabilities?.isWebGL2);
+  const canRenderHalfFloat = isWebGL2
+    ? Boolean(
+      renderer?.extensions?.has?.('EXT_color_buffer_float') ||
+      renderer?.extensions?.has?.('EXT_color_buffer_half_float')
+    )
+    : Boolean(renderer?.extensions?.has?.('EXT_color_buffer_half_float'));
   const cubeRT = new THREE.WebGLCubeRenderTarget(512, {
-    type: isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
+    type: canRenderHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
     generateMipmaps: true,
     minFilter: THREE.LinearMipmapLinearFilter,
   });

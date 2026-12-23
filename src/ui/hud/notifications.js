@@ -57,6 +57,10 @@ export function createHudNotifications({
       );
     }
     bannerTimer = setTimeout(() => {
+      if (bannerAnim) {
+        bannerAnim.cancel();
+        bannerAnim = null;
+      }
       if (inner && typeof inner.animate === 'function' && !reduced) {
         bannerAnim = inner.animate(
           [

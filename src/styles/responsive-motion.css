@@ -110,11 +110,11 @@
   }
 
   body:has(#hud:not([hidden]) .hud-flight-guide:not([hidden])) .phase-banner {
-    top: 184px;
+    top: calc(184px + env(safe-area-inset-top, 0px));
   }
 
   body:has(#hud:not([hidden]) .hud-route-options:not([hidden])) .phase-banner {
-    top: 240px;
+    top: calc(240px + env(safe-area-inset-top, 0px));
   }
 
   .hud-layer[data-lesson]:not([data-lesson=""]) .hud-top-right {
@@ -221,25 +221,32 @@
 
 /* Coarse-pointer (touch) layout — placed AFTER max-width: 740px so touch rules always win */
 @media (pointer: coarse) {
-  .touch-controls {
+  .touch-controls:not([hidden]) {
     display: flex;
+    inset: auto max(14px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
   }
 
-  .hud-key-capsule {
+  .hud-key-capsule,
+  .kbd-inline {
     display: none;
   }
 
   .hud-bottom-left {
-    bottom: 132px;
+    bottom: max(132px, calc(env(safe-area-inset-bottom, 0px) + 124px));
   }
 
   .hud-scan-prompt {
-    bottom: 204px;
+    bottom: max(204px, calc(env(safe-area-inset-bottom, 0px) + 196px));
   }
 
-  .hud-top-left,
+  .hud-top-left {
+    margin-top: env(safe-area-inset-top, 0px);
+    left: max(14px, env(safe-area-inset-left, 0px));
+  }
+
   .hud-top-right {
     margin-top: env(safe-area-inset-top, 0px);
+    right: max(14px, env(safe-area-inset-right, 0px));
   }
 
   .hud-tool-btn {
@@ -362,6 +369,11 @@
 
   .hud-bottom-left {
     left: max(16px, env(safe-area-inset-left, 0px));
+    padding: 8px 12px;
+  }
+
+  .hud-bottom-left .radar-bezel {
+    display: none;
   }
 }
 
@@ -445,8 +457,11 @@
 
 body.reduced-motion :is(
   .overlay-screen,
+  .overlay-screen.is-leaving,
   .photo-overlay,
+  .photo-overlay.is-leaving,
   .observatory-overlay,
+  .observatory-overlay.is-leaving,
   .phase-banner-inner,
   .hud-scan-prompt,
   .result-star.is-earned,

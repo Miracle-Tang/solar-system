@@ -7,6 +7,7 @@ import { BODIES, BODIES_BY_ID } from '../core/codexData.js';
 
 export function createObservatoryOverlay({
   setOverlayVisible,
+  isReducedMotion,
   onClickSound,
   onSelectBody,
   onSelectSpeed,
@@ -90,7 +91,10 @@ export function createObservatoryOverlay({
     }
     if (bodyMetaEl && body) {
       const parts = [body.dist, body.dia ? `直径 ${body.dia}` : '', body.type];
-      if (freePilot) parts.push('WASD 飞行 · S 制动 · Shift 曲速 · Space 扫描');
+      if (freePilot) {
+        const isCoarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+        parts.push(isCoarse ? '触控虚拟按键飞行与扫描' : 'WASD 飞行 · S 制动 · Shift 曲速 · Space 扫描');
+      }
       bodyMetaEl.textContent = parts.filter(Boolean).join(' · ');
     }
     for (const { body: candidate, chip } of bodyChips) {
@@ -110,8 +114,8 @@ export function createObservatoryOverlay({
   }
 
   return {
-    show: () => setOverlayVisible(screenEl, true),
-    hide: () => setOverlayVisible(screenEl, false),
+    show: () => setOverlayVisible(screenEl, true, isReducedMotion),
+    hide: () => setOverlayVisible(screenEl, false, isReducedMotion),
     updateInfo,
   };
 }

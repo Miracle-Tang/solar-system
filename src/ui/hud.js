@@ -122,7 +122,11 @@ export function createHud(callbacks = {}) {
     button.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
-      button.setPointerCapture(event.pointerId);
+      try {
+        button.setPointerCapture?.(event.pointerId);
+      } catch {
+        // ignore synthetic or cancelled pointer capture failures
+      }
       pressedPointers.set(event.pointerId, button);
       button.classList.add('is-pressed');
       callbacks.onTouchInput?.(code, event.pointerId, true);
@@ -159,6 +163,7 @@ export function createHud(callbacks = {}) {
   let lastPhaseIndex = -1;
   let lastShield = -1;
   let lastMaxShield = -1;
+  let lastShieldRenderKey = '';
   let lastAudio = null;
   let lastCameraMode = null;
   let hasFlown = false;
@@ -205,13 +210,20 @@ export function createHud(callbacks = {}) {
     lastFlightStateKey = '';
     lastThermalPct = -1;
     lastThermalMode = '';
+    lastShieldRenderKey = '';
     radar.reset();
+  }
+
+  function setTouchControlsVisible(bool) {
+    if (touchControlsEl) touchControlsEl.hidden = !bool;
+    if (!bool) clearTouchControls();
   }
 
   function setVisible(bool) {
     overlays.invalidateLayout();
     visible = Boolean(bool);
     if (hudRoot) hudRoot.hidden = !visible;
+    setTouchControlsVisible(visible);
     if (!visible) {
       overlays.clearPointers();
       overlays.clearCallouts();
@@ -266,6 +278,7 @@ export function createHud(callbacks = {}) {
       }
       lastMaxShield = maxS;
       lastShield = -1;
+      lastShieldRenderKey = '';
     }
 
     const segs = shieldBarsEl.children;
@@ -275,6 +288,10 @@ export function createHud(callbacks = {}) {
         ? Math.min(1, (Number(timeSinceDamage) - 1.5) / 5)
         : 0;
     const isRegen = curS < maxS && regen01 > 0.01;
+    const regenPct = isRegen ? Math.round(regen01 * 100) : -1;
+    const shieldRenderKey = `${curS}:${maxS}:${regenPct}`;
+    if (shieldRenderKey === lastShieldRenderKey) return;
+    lastShieldRenderKey = shieldRenderKey;
 
     for (let i = 0; i < segs.length; i++) {
       const active = i < curS;
@@ -282,7 +299,7 @@ export function createHud(callbacks = {}) {
       segs[i].classList.toggle('active', active);
       segs[i].classList.toggle('is-low', curS === 1);
       segs[i].classList.toggle('is-regen', regenThis);
-      if (regenThis) segs[i].style.setProperty('--regen', `${Math.round(regen01 * 100)}%`);
+      if (regenThis) segs[i].style.setProperty('--regen', (regenPct / 100).toFixed(2));
       else segs[i].style.removeProperty('--regen');
     }
 
@@ -684,6 +701,7 @@ export function createHud(callbacks = {}) {
 
   return {
     setVisible,
+    setTouchControlsVisible,
     setCameraMode,
     clearTouchControls,
     update,

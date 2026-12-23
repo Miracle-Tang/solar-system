@@ -45,6 +45,7 @@ export function createModesController({
     getWallpaperFrame,
     getExportFrame: scene.getPhotoExportFrame,
     setOverlayVisible,
+    isReducedMotion: reducedMotionEnabled,
     onClickSound: () => sound.playClick(),
     onOrbit: (dAz, dEl) => {
       scene.orbitPhoto(dAz, dEl);
@@ -86,6 +87,7 @@ export function createModesController({
 
   const observatoryOverlay = createObservatoryOverlay({
     setOverlayVisible,
+    isReducedMotion: reducedMotionEnabled,
     onClickSound: () => sound.playClick(),
     onSelectBody: (bodyId) => {
       obsBodyId = bodyId;
@@ -94,6 +96,7 @@ export function createModesController({
         session.snapToBody(bodyId);
         scene.resetShipEffects?.();
         scene.setCameraMode('chase', bodyId);
+        canvas.focus({ preventScroll: true });
       } else {
         scene.setCameraMode('observatory', bodyId);
       }
@@ -103,6 +106,7 @@ export function createModesController({
     onSelectSpeed: (speed) => {
       obsTimeScale = speed;
       updateObservatoryInfo();
+      if (obsFreePilot) canvas.focus({ preventScroll: true });
     },
     onToggleFreePilot: () => toggleObservatoryFreePilot(),
     onOpenPhoto: () => enterPhotoMode(),
@@ -154,7 +158,11 @@ export function createModesController({
 
     const { session, cameraViewMode, currentLevel } = getAppContext();
     if (photoPrevState === 'observatory') {
-      if (obsFreePilot && session) session.resume();
+      if (obsFreePilot && session) {
+        session.resume();
+        hud.setTouchControlsVisible?.(true);
+        canvas.focus({ preventScroll: true });
+      }
       observatoryOverlay.show();
       scene.setCameraMode(obsFreePilot && session ? 'chase' : 'observatory', obsBodyId);
     } else if (photoPrevState === 'playing' && session) {
@@ -225,9 +233,11 @@ export function createModesController({
       nextSession.snapToBody(obsBodyId);
       scene.syncSession(nextSession, 0.016);
       scene.setCameraMode('chase', obsBodyId);
+      hud.setTouchControlsVisible?.(true);
       canvas.focus({ preventScroll: true });
     } else {
       setAppContext({ session: null });
+      hud.setTouchControlsVisible?.(false);
       scene.setCameraMode('observatory', obsBodyId);
     }
     updateObservatoryInfo();
@@ -237,6 +247,7 @@ export function createModesController({
   function leaveSpecialModes() {
     if (photoMode) exitPhotoMode(true);
     observatoryOverlay.hide();
+    hud.setTouchControlsVisible?.(false);
     obsFreePilot = false;
   }
 

@@ -1,5 +1,6 @@
 import { ALL_CODEX, CODEX_BY_ID } from '../../core/codexData.js';
 import { LEVELS, getLevelById } from '../../game/levels.js';
+import { getMasteryRule } from '../../game/constants.js';
 import { getFlightRuleset, getLevelRecord } from '../../core/save.js';
 import { formatTime, formatScore, getOrbModifierClass } from '../../core/format.js';
 import {
@@ -13,6 +14,7 @@ import {
 const FLIGHT_FAILURES = {
   heatwave: ['热浪', '等热浪通过，再沿亮边后方穿过。'],
   plume: ['冰泉喷流', '看到预警环时先绕开，等喷流消退后接近。'],
+  plume_io: ['硫磺火山喷发', '看到预警环时先绕开，等火山喷发平息后再通过。'],
   solar_flare: ['太阳喷发', '看到扇形预警后，先向扇区外侧撤离。'],
   rock: ['漂移碎石', '减速看清碎石方向，从其移动路线后方通过。'],
   asteroid: ['小行星', '提前绕开小行星，留出滑行和制动距离。'],
@@ -117,9 +119,11 @@ export function createMissionScreens(callbacks = {}) {
     }
 
     if (briefingTipBox && briefingTip) {
-      if (level.tip) {
+      const masteryLabel = getMasteryRule(level)?.label;
+      const tipParts = [level.tip, masteryLabel ? `三星条件：${masteryLabel}` : ''].filter(Boolean);
+      if (tipParts.length > 0) {
         briefingTipBox.hidden = false;
-        briefingTip.textContent = level.tip;
+        briefingTip.textContent = tipParts.join(' · ');
       } else {
         briefingTipBox.hidden = true;
       }
@@ -184,6 +188,7 @@ export function createMissionScreens(callbacks = {}) {
 
     if (resultStarsWrap) {
       resultStarsWrap.hidden = Boolean(result.practice);
+      resultStarsWrap.setAttribute('aria-label', victory ? `获得 ${stars} / 3 星` : '未获得星级');
       const starEls = resultStarsWrap.querySelectorAll('.result-star');
       starEls.forEach((el, i) => {
         el.classList.remove('is-earned');
